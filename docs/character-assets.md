@@ -2,8 +2,8 @@
 
 M06a covers CPU import, validation, development cache publication and reload.
 See [ADR 0070](architecture/0070-character-assets.md) and the
-[M06 checkpoints](roadmap/character-animation-plan.md). Playback, rendering,
-attachments and placement in scenes follow in later checkpoints.
+[M06 checkpoints](roadmap/character-animation-plan.md). M06b evaluates poses
+and playback from the checked Core value. See [Character animation](character-animation.md).
 
 ## Import a rig
 

@@ -31,5 +31,6 @@ Both character formats start at version 1. Existing static cache keys, mesh
 bytes, Scene schemas and player protocols are unchanged. Import a rig with the
 new kind and importer. No migration or automatic conversion of existing assets
 is required. Unknown versions and mismatched identities reject. A static
-`MeshRenderer` cannot consume the character artifact. M06b begins playback,
-M06c connects the renderer and assignment 31 owns final cooked packaging.
+`MeshRenderer` cannot consume the character artifact. M06b evaluates poses
+from these assets. M06c connects the renderer and assignment 31 owns final
+cooked packaging. See [ADR 0071](0071-character-animation.md).

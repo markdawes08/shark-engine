@@ -871,7 +871,7 @@
       "planned_fixture": "SkinnedCharacterProfile, AnimationBlendLOD, MMOWorld/Crowd32 and AnimatedOriginCorrection fixtures.",
       "verification": {
         "status": "NOT_RUN",
-        "reason": "M06a implements explicit client glTF character import, bounded skins and TRS clip storage, shared importer discovery, last-valid replacement and independent Core reload. See docs/handoffs/M06a-character-assets.md. Full REQ-M06 remains NOT_RUN pending playback, rendering, attachments, replicated state, LOD, authoring and connected crowd acceptance."
+        "reason": "M06a implements explicit client glTF character import, bounded skins and TRS clip storage, shared importer discovery, last-valid replacement and independent Core reload. M06b implements CPU poses, ordered skin palettes, STEP and LINEAR sampling, clamp and loop playback and checked crossfades. Full REQ-M06 remains NOT_RUN pending GPU skinning, attachments, replicated state, LOD, authoring and connected crowd acceptance. See docs/handoffs/M06a-character-assets.md and docs/handoffs/M06b-character-animation.md."
       }
     },
     {
@@ -1012,6 +1012,17 @@
   ],
   "implemented_surface": {
     "features": [
+      {
+        "id": "core.character-animation",
+        "name": "CPU character poses, joint palettes and clip playback",
+        "requirement_ids": ["REQ-M06"],
+        "test_ids": ["shark.core.character-animation", "shark.tools.gltf-character"],
+        "test_sources": ["tests/character_animation_tests.cpp", "tests/gltf_character_tests.cpp"],
+        "fixtures": ["tests/fixtures/gltf_character/rig.gltf", "tests/fixtures/gltf_character/rig.bin", "tests/fixtures/gltf_character/LICENSE", "docs/character-animation.md"],
+        "fixture_reason": "Numeric rig expectations exercise hierarchy composition, inverse-bind order, signed scales, key sampling, clamp, loop, transitions and publication on pose failure. The licensed saved strip exercises playback from a reloaded character asset.",
+        "external_fixture_reason": "Isolated Core and glTF tests drive the CPU playback API directly with controlled times and palettes. Renderer and authoring integration belong to later M06 checkpoints.",
+        "featureworld_cases": []
+      },
       {
         "id": "tools.gltf-character",
         "name": "Skeletal glTF import, checked clip data and Core character reload",

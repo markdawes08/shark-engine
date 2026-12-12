@@ -8,11 +8,14 @@ evidence effort; historical full-profile counts are not recurring run lists.
 
 ## Current state
 
+M06b covers CPU pose evaluation, joint palettes, clip sampling and crossfades
+with numerical fixtures and a licensed rig reload. M06c connects GPU skinning.
+Full REQ-M06 remains NOT_RUN. See the [M06b handoff](../handoffs/M06b-character-animation.md).
+
 M06a's [handoff](../handoffs/M06a-character-assets.md) records the
 [character importer and Core storage](../character-assets.md), licensed fixture,
 shared importer discovery and cache recovery. The feature mapping uses focused
-parser, file, job, panel and process cases. Full REQ-M06 remains NOT_RUN.
-[M06b](../roadmap/character-animation-plan.md) adds CPU poses and playback next.
+parser, file, job, panel and process cases.
 
 M05g's [handoff](../handoffs/M05g-connected-world-acceptance.md) connects saved
 authored terrain to live child-process residency, native pursuit, lossless staged

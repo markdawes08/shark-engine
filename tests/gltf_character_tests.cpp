@@ -1,4 +1,5 @@
 // Original Shark fixtures and in-memory variants, MIT, see fixtures/gltf_character/LICENSE.
+#include "shark/character_animation.hpp"
 #include "shark/tools/gltf_asset.hpp"
 #include "shark/tools/gltf_character.hpp"
 
@@ -145,6 +146,19 @@ TEST_CASE("Character conversion keeps joint and track references through node an
     CHECK(translation.path == CharacterPath::translation);
     CHECK(translation.interpolation == CharacterInterpolation::step);
     CHECK(translation.keys == std::vector<CharacterKey>{{0, {0, 0, 0, 0}}, {1, {.25F, 0, 0, 0}}});
+
+    const auto loaded = take(decode_character_asset(take(encode_character_asset(result))));
+    const auto animation = take(CharacterAnimation::create(loaded));
+    REQUIRE(animation->rest_pose().skin_palettes.size() == 1);
+    CHECK(animation->rest_pose().skin_palettes[0] ==
+          std::vector<math::Mat4>{math::Mat4{1.0}, math::Mat4{1.0}});
+    const auto mid = take(animation->sample({0, 0.5}));
+    // A quarter turn about the tip's bind location at (0, 1, 0).
+    const auto moved = mid.skin_palettes.at(0).at(1) * glm::dvec4{1.0, 1.0, 0.0, 1.0};
+    CHECK(glm::length(moved - glm::dvec4{0.0, 2.0, 0.0, 1.0}) < 1e-9);
+    const auto endpoint = take(animation->sample({0, 1.0}));
+    CHECK(endpoint.node_to_asset.at(1)[3][0] == 0.25);
+    CHECK(take(animation->sample({0, 1.0, CharacterPlaybackMode::loop})) == animation->rest_pose());
 }
 
 TEST_CASE("A textured GLB keeps the skin through tangent generation and cache reload",

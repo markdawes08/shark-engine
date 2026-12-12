@@ -54,16 +54,23 @@ native interactive checks to [BL-20D-UI-01](docs/backlog.md#deferred-items) and
 authorized 20e; unperformed checks remain NOT_RUN and full REQ-20 stays NOT_RUN.
 Preserve prior evidence and failures.
 
-**Current handoff: [M06a, skeletal character assets](docs/handoffs/M06a-character-assets.md).**
+**Current handoff: [M06b, CPU character animation](docs/handoffs/M06b-character-animation.md).**
+Follow the [animation contract](docs/character-animation.md) and
+[ADR 0071](docs/architecture/0071-character-animation.md).
+Share the immutable character definition and keep each animator's pose and clocks
+local to that animator. Compose full local TRS parent first. Preserve ordered
+`joint_to_asset * inverse_bind` palettes, clamp/loop endpoints, shortest-arc
+rotation and atomic transition rejection. M06c adds GPU skinning. Apply actor
+placement once to the skinned asset-space geometry. Gameplay retains movement
+and effects authority. Full REQ-M06 remains NOT_RUN and manual UI stays paused.
+
+The [M06a handoff](docs/handoffs/M06a-character-assets.md) remains applicable.
 Follow the [M06 checkpoints](docs/roadmap/character-animation-plan.md),
 [ADR 0070](docs/architecture/0070-character-assets.md) and
 [character contract](docs/character-assets.md). Keep static glTF separate from
 the explicit client character importer. Preserve dense parent-first nodes,
 palette order, inverse binds, split-vertex influences, exact local TRS, original
 clip keys and checked Core reload. The Tools cache retains the richer appearance.
-M06b is next for CPU pose evaluation, shortest-arc playback, loops and blending.
-Visual animation cannot authorize movement or gameplay effects. Full REQ-M06
-remains NOT_RUN and the manual UI pause still applies.
 
 The [M05g handoff](docs/handoffs/M05g-connected-world-acceptance.md) remains applicable.
 Follow [ADR 0069](docs/architecture/0069-connected-world-streaming.md), the

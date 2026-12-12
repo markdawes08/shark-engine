@@ -367,6 +367,13 @@ shark_classify_target(PreparedAssetsTests test)
 add_test(NAME shark.core.prepared-assets COMMAND PreparedAssetsTests "[prepared-assets]" --rng-seed 1337)
 set_tests_properties(shark.core.prepared-assets PROPERTIES LABELS "cpu;unit" TIMEOUT 60)
 
+add_executable(CharacterAnimationTests character_animation_tests.cpp)
+target_link_libraries(CharacterAnimationTests PRIVATE EngineCore Catch2::Catch2WithMain)
+shark_configure_target(CharacterAnimationTests)
+shark_classify_target(CharacterAnimationTests test)
+add_test(NAME shark.core.character-animation COMMAND CharacterAnimationTests "[character-animation]" --rng-seed 1337)
+set_tests_properties(shark.core.character-animation PROPERTIES LABELS "cpu;unit" TIMEOUT 60)
+
 add_executable(PreparedStartupTests prepared_startup_tests.cpp)
 target_link_libraries(PreparedStartupTests PRIVATE EngineCore Catch2::Catch2WithMain)
 shark_configure_target(PreparedStartupTests)
