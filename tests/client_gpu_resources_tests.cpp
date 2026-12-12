@@ -2,6 +2,7 @@
 #include <shark/stable_id.hpp>
 
 #include "gpu_shader_fixture.hpp"
+#include "skinned_shader_fixture.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -185,6 +186,53 @@ TEST_CASE("Scene shader layout requires the exact matrix and material constant m
         shader.words[instruction(shader, 71, 33, 2) + 3] = 257;
     }
     REQUIRE_FALSE(validate_shader_artifact(shader, ShaderInterface::scene_unlit));
+}
+
+TEST_CASE("Skinned vertex shader requires a read-only bounded palette interface",
+          "[client][gpu-resources]") {
+    ShaderArtifact shader{ShaderStage::vertex,
+                          "vsSkinned",
+                          {scene_skinned_vs_words.begin(), scene_skinned_vs_words.end()}};
+    REQUIRE(validate_shader_artifact(shader, ShaderInterface::scene_skinned));
+    const auto bytes = encode(shader);
+    const auto decoded =
+        decode_shader_artifact(bytes, ShaderStage::vertex, ShaderInterface::scene_skinned);
+    REQUIRE(decoded);
+    CHECK(decoded.value().words == shader.words);
+    CHECK_FALSE(decode_shader_artifact(bytes, ShaderStage::pixel, ShaderInterface::scene_skinned));
+    CHECK_FALSE(decode_shader_artifact(bytes, ShaderStage::vertex, ShaderInterface::scene_unlit));
+
+    SECTION("array stride") {
+        shader.words[instruction(shader, 71, 6, 2) + 3] = 32;
+    }
+    SECTION("member offset") {
+        const auto read_only = instruction(shader, 72, 24, 3);
+        const auto block = shader.words[read_only + 1];
+        const auto offset = instruction(shader, 72, block);
+        REQUIRE(shader.words[offset + 3] == 35);
+        shader.words[offset + 4] = 16;
+    }
+    SECTION("write permission") {
+        const auto offset = instruction(shader, 72, 24, 3);
+        const auto count = shader.words[offset] >> 16U;
+        shader.words.erase(shader.words.begin() + static_cast<std::ptrdiff_t>(offset),
+                           shader.words.begin() + static_cast<std::ptrdiff_t>(offset + count));
+    }
+    SECTION("signed joint attributes") {
+        shader.words[instruction(shader, 21, 0, 3) + 3] = 1;
+    }
+    SECTION("descriptor binding") {
+        for (std::size_t offset = 5; offset < shader.words.size();) {
+            const auto count = shader.words[offset] >> 16U;
+            if ((shader.words[offset] & 0xffffU) == 71U && count == 4 &&
+                shader.words[offset + 2] == 33 && shader.words[offset + 3] == 0) {
+                shader.words[offset + 3] = 1;
+                break;
+            }
+            offset += count;
+        }
+    }
+    CHECK_FALSE(validate_shader_artifact(shader, ShaderInterface::scene_skinned));
 }
 
 TEST_CASE("Scene shader stages require color interfaces and no pixel descriptors",

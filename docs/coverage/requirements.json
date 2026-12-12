@@ -871,7 +871,7 @@
       "planned_fixture": "SkinnedCharacterProfile, AnimationBlendLOD, MMOWorld/Crowd32 and AnimatedOriginCorrection fixtures.",
       "verification": {
         "status": "NOT_RUN",
-        "reason": "M06a implements explicit client glTF character import, bounded skins and TRS clip storage, shared importer discovery, last-valid replacement and independent Core reload. M06b implements CPU poses, ordered skin palettes, STEP and LINEAR sampling, clamp and loop playback and checked crossfades. Full REQ-M06 remains NOT_RUN pending GPU skinning, attachments, replicated state, LOD, authoring and connected crowd acceptance. See docs/handoffs/M06a-character-assets.md and docs/handoffs/M06b-character-animation.md."
+        "reason": "M06a implements explicit client glTF character import, bounded skins and TRS clip storage, shared importer discovery, last-valid replacement and independent Core reload. M06b implements CPU poses, ordered skin palettes, STEP and LINEAR sampling, clamp and loop playback and checked crossfades. M06c connects the prepared CPU poses to bounded GPU skinning with normal viewport ownership and independent RGBA8 and D32 comparisons. Full REQ-M06 remains NOT_RUN pending attachments, replicated state, LOD, authoring and connected crowd acceptance. See docs/handoffs/M06c-character-rendering.md."
       }
     },
     {
@@ -1012,6 +1012,17 @@
   ],
   "implemented_surface": {
     "features": [
+      {
+        "id": "client.character-rendering",
+        "name": "GPU character skinning and scene frame ownership",
+        "requirement_ids": ["REQ-M06"],
+        "test_ids": ["shark.client.scene-viewport", "shark.client.gpu-resources", "shark.client.gui-draw", "shark.client.scene-render-cli", "shark.tooling.scene-render-smoke", "shark.tooling.shader-pipeline"],
+        "test_sources": ["tests/client_scene_viewport_tests.cpp", "tests/client_gpu_resources_tests.cpp", "tests/gui_draw_tests.cpp", "tests/scene_render_smoke.cpp", "tools/tests/test_scene_render_smoke.py", "tools/tests/test_shader_pipeline.py"],
+        "fixtures": ["docs/character-rendering.md", "shaders/character_scene_recipe.json", "shaders/scene_skinned.hlsl", "tests/skinned_shader_fixture.hpp", "tools/scene_render_smoke.py"],
+        "fixture_reason": "CPU checks cover shared geometry, per-actor palettes, packed transforms, shader interface, request bounds and sampled viewport cache equality. Explicit character mode captures bind and animated scenes with rigid and static depth overlap and checks resize, palette allocation failure, timeout, drain and teardown under GPU validation.",
+        "external_fixture_reason": "GPU shader execution, live upload and retirement, and raw color/depth readback require the Windows Client device. The existing scene supervisor compares native results with an independent CPU reference on both available GPUs.",
+        "featureworld_cases": []
+      },
       {
         "id": "core.character-animation",
         "name": "CPU character poses, joint palettes and clip playback",

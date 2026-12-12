@@ -1,4 +1,5 @@
 #include "engine/client/src/graphics_native_test.hpp"
+#include <shark/character_animation.hpp>
 #include <shark/client/graphics.hpp>
 #include <shark/client/scene_viewport.hpp>
 #include <shark/physics.hpp>
@@ -148,7 +149,7 @@ struct Options {
     std::string mode{"describe"};
     std::string fault;
     GraphicsConfig config;
-    std::filesystem::path vertex, pixel, output;
+    std::filesystem::path vertex, pixel, output, skinned_vertex;
 };
 Options parse(int argc, char* argv[]) {
     Options options;
@@ -158,12 +159,14 @@ Options parse(int argc, char* argv[]) {
         return std::filesystem::path(std::u8string(value.begin(), value.end()));
     };
     const auto invalid = [] {
-        throw Failure({ErrorCode::invalid_argument,
-                       "Use --describe, --render|--physics|--spawning --device UUID --vertex PATH "
-                       "--pixel PATH --output "
-                       "FRESH_DIRECTORY --validation required|off, or --native-fault NAME --device "
-                       "UUID --vertex PATH --pixel PATH",
-                       {.operation = "scene-render-smoke.arguments"}});
+        throw Failure(
+            {ErrorCode::invalid_argument,
+             "Use --describe, --render|--physics|--spawning|--character --device UUID --vertex "
+             "PATH "
+             "--pixel PATH --output "
+             "FRESH_DIRECTORY --validation required|off, or --native-fault NAME --device "
+             "UUID --vertex PATH --pixel PATH. Character mode also requires --skinned-vertex PATH",
+             {.operation = "scene-render-smoke.arguments"}});
     };
     if (argc == 2 &&
         (std::string_view(argv[1]) == "--describe" || std::string_view(argv[1]) == "--help"))
@@ -183,9 +186,10 @@ Options parse(int argc, char* argv[]) {
             invalid();
         return options;
     }
-    if (argc != 12 ||
+    const bool character = argc > 1 && std::string_view(argv[1]) == "--character";
+    if (argc != (character ? 14 : 12) ||
         (std::string_view(argv[1]) != "--render" && std::string_view(argv[1]) != "--physics" &&
-         std::string_view(argv[1]) != "--spawning"))
+         std::string_view(argv[1]) != "--spawning" && !character))
         invalid();
     options.mode = std::string_view(argv[1]).substr(2);
     std::set<std::string_view> seen;
@@ -199,6 +203,8 @@ Options parse(int argc, char* argv[]) {
             options.vertex = path(value);
         else if (key == "--pixel")
             options.pixel = path(value);
+        else if (key == "--skinned-vertex" && character)
+            options.skinned_vertex = path(value);
         else if (key == "--output")
             options.output = path(value);
         else if (key == "--validation" && (value == "required" || value == "off"))
@@ -208,7 +214,8 @@ Options parse(int argc, char* argv[]) {
             invalid();
     }
     if (options.config.adapter_uuid.empty() || options.vertex.empty() || options.pixel.empty() ||
-        options.output.empty() || !seen.contains("--validation"))
+        options.output.empty() || !seen.contains("--validation") ||
+        (character && options.skinned_vertex.empty()))
         invalid();
     return options;
 }
@@ -864,6 +871,184 @@ int fault_run(const Options& options, const SceneViewportRequest& request) {
     require(control.teardown_calls == 5, "Scene-only device did not close all owners");
     return 1;
 }
+SceneViewportRequest character_request(std::size_t ordinal, const ShaderArtifact& vertex,
+                                       const ShaderArtifact& pixel,
+                                       const ShaderArtifact& skinned_vertex) {
+    const auto character = id<AssetId>(400);
+    CharacterAsset rig{
+        {character, {{{quad({1, 0, 0, 1})}}, {{quad({0, 1, 0, 1})}}}}, {}, {}, {}, {}};
+    rig.nodes = {{0, "root", {}, {}, {}, {}},
+                 {1, "tip", 0, {}, {}, translated({0, .5, 0})},
+                 {2, "body", {}, 0, 0, translated({8, 5, 2})},
+                 {3, "prop", 1, 1, {}, translated({0, 1, 0})}};
+    rig.nodes[3].local.scale = {.5, .5, .5};
+    auto inverse_tip = math::Mat4{1.0};
+    inverse_tip[3][1] = -.5;
+    rig.skins = {{0, "rig", 0, {1, 0}, {inverse_tip, math::Mat4{1.0}}}};
+    rig.meshes.resize(2);
+    // Exercise each of the four lanes while retaining a two-joint oracle.
+    rig.meshes[0].primitives = {{{
+        {{0, 0, 0, 1}, {0, 0, 0, 1}},
+        {{1, 0, 0, 1}, {.75F, 0, .25F, 0}},
+        {{1, 1, 1, 0}, {0, 0, 0, 1}},
+        {{0, 0, 1, 0}, {0, .75F, .25F, 0}},
+    }}};
+    rig.meshes[1].primitives.resize(1);
+    rig.clips = {{0,
+                  "bend",
+                  {{1,
+                    CharacterPath::translation,
+                    CharacterInterpolation::linear,
+                    {{0, {0, .5F, 0, 0}}, {1, {.5F, .5F, .5F, 0}}}}}}};
+    const auto reloaded = take(decode_character_asset(take(encode_character_asset(rig))));
+    auto animator_owner = take(CharacterAnimation::create(reloaded));
+    auto first = take(CharacterAnimator::create(animator_owner));
+    auto second = take(CharacterAnimator::create(animator_owner));
+    if (ordinal > 0) {
+        take(first.play({0, .5}));
+        take(second.play({0, 1.0}));
+    }
+    const auto static_mesh = id<AssetId>(401);
+    const auto static_bytes = take(encode_prepared_mesh({static_mesh, {{{quad({0, 0, 1, 1})}}}}));
+    const std::array static_inputs{PreparedAssetInput{static_mesh, static_bytes}};
+    auto assets = take(PreparedAssets::create(static_inputs));
+    auto scene = take(Scene::create(AuthoredSceneScope{id<SceneId>(400)}));
+    EntitySeed camera{id<AuthoredEntityId>(400)};
+    camera.camera = Camera{CameraProjection::orthographic, 1.0, 4.0, 1.0, 9.0};
+    camera.transform.translation.x = 1000;
+    const auto camera_handle = take(scene->create_entity(camera));
+    EntitySeed backdrop{id<AuthoredEntityId>(401)};
+    backdrop.transform.translation = {1000, 0, -2.9375};
+    backdrop.transform.scale = {4, .5, 1};
+    backdrop.mesh_renderer = MeshRenderer{static_mesh, 0, true};
+    take(scene->create_entity(backdrop));
+    const auto state = take(scene->stats());
+    RenderExtractionOptions extraction{camera_handle, {state.instance, state.revision}};
+    extraction.viewport = ordinal >= 2 ? RenderViewport{96, 80} : RenderViewport{128, 96};
+    extraction.origin = {{1000, 0, 0}, 2, {}};
+    const auto snapshot = take(extract_render_scene(*scene, *assets, extraction));
+    require(snapshot.records().size() == 1, "Character backdrop did not survive extraction");
+    if (ordinal == 3)
+        return take(make_scene_viewport_request(snapshot, vertex, pixel));
+
+    math::Mat4 first_actor{1.0}, second_actor{1.0};
+    first_actor[3] = {999, 0, -3, 1};
+    second_actor[0][0] = -1;
+    second_actor[3] = {1001, 0, -3, 1};
+    const std::array actors{SceneViewportCharacter{&first, first_actor},
+                            SceneViewportCharacter{&second, second_actor}};
+    auto request =
+        take(make_scene_viewport_request(snapshot, vertex, pixel, actors, skinned_vertex));
+    require(request.draws.size() == 5 && request.vertices.size() == 12 &&
+                request.indices.size() == 18 && request.skin_vertices.size() == 12 &&
+                request.skin_palettes.size() == 2 && request.skin_palettes[0].size() == 2 &&
+                request.skin_palettes[1].size() == 2,
+            "Character poses did not share geometry or mixed draw ranges");
+    // The packed request must own its data after all source owners leave scope.
+    take(scene->close());
+    return request;
+}
+
+int character_run(const Options& options, const ShaderArtifact& vertex,
+                  const ShaderArtifact& pixel) {
+    const auto skinned_vertex = take(load_shader_artifact(
+        options.skinned_vertex, ShaderStage::vertex, ShaderInterface::scene_skinned));
+    require(!std::filesystem::exists(options.output), "Readback directory must be fresh");
+    std::filesystem::create_directories(options.output);
+    NativeGraphicsTestControl control;
+    auto backend = make_fault_graphics_backend(control);
+    auto* observed = backend.get();
+    auto device = take(create_graphics(options.config, std::move(backend)));
+    emit({{"kind", "adapter"}, {"adapter", adapter_json(take(device->adapter()))}});
+    constexpr std::array names{"bind", "animated", "resized", "static"};
+    std::uint64_t previous = 0;
+    for (std::size_t ordinal = 0; ordinal < names.size(); ++ordinal) {
+        const auto request = character_request(ordinal, vertex, pixel, skinned_vertex);
+        if (ordinal == 1) {
+            const auto original = take(device->scene_viewport_stats());
+            control.fault = NativeGraphicsFault::scene_partial_creation;
+            control.armed = true;
+            const auto failed = device->render_scene_offscreen(request);
+            const auto after = take(device->scene_viewport_stats());
+            require(
+                !failed && control.fired &&
+                    failed.error().context.operation == "graphics.test.scene_partial_creation" &&
+                    after.extent == original.extent && after.generation == original.generation &&
+                    after.retired_generations == original.retired_generations &&
+                    after.rendered_frames == original.rendered_frames && !after.pending,
+                "Partial skin frame creation displaced the viewport or admitted a draw");
+            check_spawn_resources(observed->presentation_resources(), 5);
+            control.fired = false;
+            control.fault = NativeGraphicsFault::scene_submission_timeout;
+            const auto timeout = device->render_scene_offscreen(request);
+            const auto pending = observed->presentation_resources();
+            require(!timeout && control.fired &&
+                        timeout.error().context.operation == "graphics.scene.wait_timeout" &&
+                        take(device->scene_viewport_stats()).pending &&
+                        pending.scene_target_resources == 5 && pending.scene_frame_resources > 0 &&
+                        pending.scene_submissions == 1 && pending.scene_recordings == 0,
+                    "Skin frame timeout released its incomplete submission");
+            const auto blocked = device->render_scene_offscreen(request);
+            require(!blocked && blocked.error().code == ErrorCode::conflict &&
+                        control.teardown_calls == 0,
+                    "Pending skin frame admitted a new request or released its device");
+            control.armed = false;
+            take(device->drain());
+            check_spawn_resources(observed->presentation_resources(), 5);
+        }
+        const auto captured = take(device->render_scene_offscreen(request));
+        const auto& pixels = captured.pixels;
+        require(pixels.extent == request.extent && pixels.submitted > previous &&
+                    pixels.completed == pixels.submitted &&
+                    pixels.created_resources == pixels.retired_resources &&
+                    captured.scene_revision == request.scene_revision &&
+                    captured.origin == request.origin,
+                "Character readback lost packed frame identity or submission lifetime");
+        previous = pixels.submitted;
+        const auto resources = observed->presentation_resources();
+        check_spawn_resources(resources, 5);
+        const std::string name = names[ordinal];
+        write_file(options.output / (name + ".rgba8"), pixels.rgba8.data(), pixels.rgba8.size());
+        write_file(options.output / (name + ".d32f"), pixels.depth.data(),
+                   pixels.depth.size() * sizeof(float));
+        emit({{"kind", "character-case"},
+              {"name", name},
+              {"extent", extent_json(pixels.extent)},
+              {"draw_count", captured.draw_count},
+              {"submitted", pixels.submitted},
+              {"vertices", request.vertices.size()},
+              {"palettes", request.skin_palettes.size()},
+              {"completed", pixels.completed},
+              {"created_resources", pixels.created_resources},
+              {"retired_resources", pixels.retired_resources},
+              {"subpixel_precision_bits", pixels.subpixel_precision_bits},
+              {"resources", resources_json(resources)},
+              {"viewport", viewport_json(captured.viewport)},
+              {"color_file", name + ".rgba8"},
+              {"depth_file", name + ".d32f"}});
+    }
+    take(device->drain());
+    take(device->close());
+    const auto diagnostics = take(device->diagnostics());
+    require(clean(diagnostics) && control.teardown_calls == 5,
+            "Character graphics owner did not close cleanly");
+    const auto resources = observed->presentation_resources();
+    check_spawn_resources(resources, 0);
+    const auto status =
+        options.config.validation == GraphicsValidation::required ? "PASS" : "NOT_RUN";
+    emit({{"kind", "complete"},
+          {"status", status},
+          {"qualification", status},
+          {"requirement_m06", "NOT_RUN"},
+          {"cases", names.size()},
+          {"recovered_faults", 2U},
+          {"teardown_calls", control.teardown_calls},
+          {"diagnostics", diagnostics_json(diagnostics)},
+          {"resources", resources_json(resources)},
+          {"viewport", viewport_json(take(device->scene_viewport_stats()))}});
+    return 0;
+}
+
 int run(const Options& options) {
     emit(identity(options));
     if (options.mode == "describe") {
@@ -884,6 +1069,8 @@ int run(const Options& options) {
         return physics_run(options, vertex, pixel);
     if (options.mode == "spawning")
         return spawning_run(options, vertex, pixel);
+    if (options.mode == "character")
+        return character_run(options, vertex, pixel);
     auto source = fixture();
     if (options.mode == "fault")
         return fault_run(options, request(source, 0, vertex, pixel));

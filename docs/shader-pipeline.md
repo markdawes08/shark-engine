@@ -39,6 +39,9 @@ and `slot`. Stages are `vertex`, `pixel` and `compute`, using shader-model 6.0
 profiles. IDs are unique lowercase identifiers, at most 64 characters; entry
 points are C-style identifiers with the same length limit. Unknown fields,
 duplicate JSON keys, nonfinite numbers and unsupported versions are rejected.
+Read-only `structured_buffer` bindings share the `texture` register namespace.
+Both map slot zero to binding zero and a recipe cannot declare both at the
+same slot.
 
 Compilation fixes `-spirv -fspv-target-env=vulkan1.3 -O3 -Ges -WX -Zpc` and the
 declared stage/entry. There are no user-supplied compiler flags, include search
@@ -81,6 +84,24 @@ block and position/color vertices. The [scene viewport contract](scene-viewport.
 defines the exact interface and single-Y-flip behavior. The original cube recipe,
 profile and distribution bundle remain unchanged. Scene artifact loading is
 explicit; no generic bundle/export or Runtime launch workflow is added here.
+
+M06c adds the `scene-skinned-vs` artifact as a separate build. Load it in Client
+as `ShaderInterface::scene_skinned` and pair it with the scene recipe's
+`scene-unlit-ps`. The `vsSkinned` entry accepts position, color, four unsigned
+joint slots and four float weights at vertex locations zero through three.
+Its read-only palette at set zero, binding zero stores four consecutive
+float4 columns per joint. The scene transform and color factor retain their
+80-byte vertex constant block at binding 256. See
+[character_scene_recipe.json](../shaders/character_scene_recipe.json).
+
+```powershell
+.tools/venv/Scripts/python.exe tools/shader_pipeline.py build --recipe shaders/character_scene_recipe.json --output out/shaders/characters --validation-manifest out/21e-work/validation-tools/summary.json
+.tools/venv/Scripts/python.exe tools/shader_pipeline.py verify --output out/shaders/characters
+```
+
+Use the existing passing local validation receipt for this checkout. Both
+recipes publish precompiled artifacts for explicit loading. The existing scene
+launch and export recipes continue to select the original static pair.
 
 ## Prepare and distribute the cube sample
 

@@ -344,4 +344,43 @@ class SpawnLifetimeEvidenceTests(unittest.TestCase):
         self.assertTrue(self.inspect(result=replace(process(spawning_rows()), timed_out=True))[1])
 
 
+class CharacterEvidenceTests(unittest.TestCase):
+    def test_readback_checks_pose_and_frame_retirement(self):
+        records = [identity("character"), {"kind": "adapter", "adapter": adapter()}]
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for case in range(len(smoke.CHARACTER_NAMES)):
+                expected = smoke.character_fixture(case)
+                reference = smoke.character_reference(case)
+                (root / expected["color_file"]).write_bytes(reference.color)
+                (root / expected["depth_file"]).write_bytes(
+                    struct.pack(f"<{len(reference.depth)}f", *reference.depth))
+                generation = smoke.CHARACTER_GENERATIONS[case]
+                records.append({"kind": "character-case", **expected,
+                                "submitted": case+1, "completed": case+1,
+                                "created_resources": 10, "retired_resources": 10,
+                                "subpixel_precision_bits": 8, "resources": resources(5),
+                                "viewport": {"extent": expected["extent"],
+                                             "generation": generation, "retired_generations": generation-1,
+                                             "rendered_frames": case+1,
+                                             "live_target_resources": 5, "pending": False}})
+            records.append({"kind": "complete", "status": "PASS", "qualification": "PASS",
+                            "requirement_m06": "NOT_RUN", "cases": len(smoke.CHARACTER_NAMES),
+                            "recovered_faults": 2, "teardown_calls": 5,
+                            "diagnostics": diagnostics(), "resources": resources(),
+                            "viewport": {"extent": {"width": 0, "height": 0}, "generation": 2,
+                                         "retired_generations": 2, "rendered_frames": len(smoke.CHARACTER_NAMES),
+                                         "live_target_resources": 0, "pending": False}})
+
+            def errors():
+                return smoke.inspect_character(process(records), UUID, "required", LOCK, SOURCE, root)[1]
+
+            self.assertEqual(errors(), [])
+            records[3]["resources"]["frame"] = 1
+            self.assertTrue(errors())
+            records[3]["resources"]["frame"] = 0
+            (root / "animated.rgba8").write_bytes(smoke.character_reference(0).color)
+            self.assertIn("animated failed fixed character color/depth tolerances", errors())
+
+
 if __name__=="__main__": unittest.main()

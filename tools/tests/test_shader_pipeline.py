@@ -262,6 +262,17 @@ class ShaderPipelineTests(unittest.TestCase):
         with self.assertRaises(pipeline.ShaderError):
             pipeline.inspect_spirv(shader_binary(bindings=(0,)), with_binding)
 
+    def test_read_only_structured_buffer_uses_texture_register_namespace(self):
+        definition = copy.deepcopy(self.definition)
+        shader = definition["shaders"][0]
+        shader["bindings"] = [{"kind": "structured_buffer", "slot": 0},
+                              {"kind": "constant_buffer", "slot": 0}]
+        pipeline.validate_recipe_value(definition)
+        pipeline.inspect_spirv(shader_binary(bindings=(0, 256)), shader)
+        shader["bindings"].append({"kind": "texture", "slot": 0})
+        with self.assertRaisesRegex(pipeline.ShaderError, "Duplicate shader binding"):
+            pipeline.validate_recipe_value(definition)
+
     def test_manifest_strict_schema_digest_and_inventory(self):
         self.build()
         path = self.output / "shader-manifest.json"

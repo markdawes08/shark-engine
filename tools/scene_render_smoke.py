@@ -31,6 +31,9 @@ PHYSICS_NAMES = ("initial", "reset", "previous", "interpolated", "current",
 PHYSICS_EXTENT = (128, 96)
 SPAWNING_LIFETIMES, SPAWNING_CYCLES = 2, 4
 SPAWNING_CASES = SPAWNING_LIFETIMES * SPAWNING_CYCLES * 2
+CHARACTER_NAMES = ("bind", "animated", "resized", "static")
+CHARACTER_EXTENTS = ((128, 96), (128, 96), (96, 80), (96, 80))
+CHARACTER_GENERATIONS = (1, 1, 2, 2)
 TIMEOUT_SECONDS = 45
 require = raster.require
 integer = raster.integer
@@ -241,6 +244,136 @@ def check_identity(row: dict, mode: str, device: str, validation: str, lock: str
                 "validation":validation,"fault":fault}
     require(set(row)=={*expected,"compiler"} and raster.close_values({key:row[key] for key in expected},expected)
             and isinstance(row["compiler"],str) and bool(row["compiler"]), "Native identity does not match inputs")
+
+
+def character_fixture(case: int) -> dict:
+    name = CHARACTER_NAMES[case]
+    width, height = CHARACTER_EXTENTS[case]
+    static = name == "static"
+    return {"name": name, "extent": {"width": width, "height": height},
+            "draw_count": 1 if static else 5, "vertices": 4 if static else 12,
+            "palettes": 0 if static else 2,
+            "color_file": name + ".rgba8", "depth_file": name + ".d32f"}
+
+
+@lru_cache(maxsize=4)
+def character_reference(case: int) -> raster.Reference:
+    """Rasterize analytically deformed geometry without reading rig/pose outputs."""
+    width, height = CHARACTER_EXTENTS[case]
+    count = width * height
+    rgba = bytearray((0, 0, 0, 255) * count)
+    depth, checked = [1.] * count, [True] * count
+    overlap = [False] * count
+    corners = ((-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5))
+    backdrop = tuple((4 * x, .5 * y, -2.9375) for x, y in corners)
+    draws = [(backdrop, bytes((0, 0, 255, 255)))]
+    if case != 3:
+        for center, sign, tip_delta in ((-1, 1, .25), (1, -1, .5)):
+            if case == 0:
+                tip_delta = 0
+            # The tip moves by the same amount on X and Z. The first slot is
+            # the tip, so a vertex moves by that slot's weight times the delta.
+            body = tuple((center + sign * (x + tip_delta * weight), y, -3 + tip_delta * weight)
+                         for (x, y), weight in zip(corners, (0., .25, 1., .75), strict=True))
+            prop = tuple((center + sign * (.5 * x + tip_delta), .5 * y + 1.5, -3 + tip_delta)
+                         for x, y in corners)
+            draws.extend(((body, bytes((255, 0, 0, 255))), (prop, bytes((0, 255, 0, 255)))))
+    for coordinates, color in draws:
+        projected = [raster.snap_vertex((width / 2 + x * height / 4, height / 2 - y * height / 4,
+                                        (-z - 1) / 8)) for x, y, z in coordinates]
+        for triangle in ((0, 1, 2), (0, 2, 3)):
+            a, b, c = (projected[index] for index in triangle)
+            area = raster.edge(a, b, c)
+            edges = ((b, c), (c, a), (a, b))
+            lengths = [math.hypot(q[0] - p[0], q[1] - p[1]) for p, q in edges]
+            for y in range(math.floor(min(a[1], b[1], c[1]) - 1),
+                           math.ceil(max(a[1], b[1], c[1]) + 1)):
+                for x in range(math.floor(min(a[0], b[0], c[0]) - 1),
+                               math.ceil(max(a[0], b[0], c[0]) + 1)):
+                    require(0 <= x < width and 0 <= y < height, "Character oracle needs no clipping")
+                    pixel = y * width + x
+                    weights = [raster.edge(p, q, (x+.5, y+.5)) / area for p, q in edges]
+                    distances = [weight * abs(area) / length
+                                 for weight, length in zip(weights, lengths, strict=True)]
+                    if min(distances) >= -1 and min(abs(value) for value in distances) <= 1:
+                        checked[pixel] = False
+                    if min(weights) < 0:
+                        continue
+                    z_value = sum(weight * vertex[2]
+                                  for weight, vertex in zip(weights, (a, b, c), strict=True))
+                    overlap[pixel] |= depth[pixel] < 1 and abs(z_value - depth[pixel]) > 1e-4
+                    if z_value <= depth[pixel]:
+                        depth[pixel] = z_value
+                        rgba[pixel*4:pixel*4+4] = color
+    foreground = sum(ok and z < 1 for ok, z in zip(checked, depth, strict=True))
+    background = sum(ok and z == 1 for ok, z in zip(checked, depth, strict=True))
+    occlusion = sum(ok and crossed for ok, crossed in zip(checked, overlap, strict=True))
+    color_counts = {channel: sum(ok and rgba[index*4+channel] == 255
+                                 for index, ok in enumerate(checked)) for channel in range(3)}
+    require(foreground + background >= count * .85 and color_counts[2] > 100 and
+            (color_counts[0] > 100 and color_counts[1] > 60 and occlusion >= 100
+             if case != 3 else color_counts[0] == color_counts[1] == occlusion == 0),
+            "Character oracle lost deformed, rigid, static or overlap coverage")
+    return raster.Reference(width, height, bytes(rgba), tuple(depth), tuple(checked),
+                            foreground, background, occlusion)
+
+
+def inspect_character(result: ProcessResult, device: str, validation: str, lock: str,
+                      digest: str, readbacks: Path) -> tuple[list[dict], list[str], list[dict]]:
+    rows, errors, comparisons = [], [], []
+    try:
+        require(result.returncode == 0 and not result.stderr,
+                "Character rendering failed or emitted diagnostics")
+        rows = rows_from(result)
+        require(len(rows) == len(CHARACTER_NAMES) + 3, "Character readback omitted a phase")
+        check_identity(rows[0], "character", device, validation, lock, digest)
+        require(set(rows[1]) == {"kind", "adapter"} and rows[1]["kind"] == "adapter" and
+                not foundation.adapter_errors(rows[1]["adapter"], require_supported=True) and
+                rows[1]["adapter"]["uuid"] == device, "Wrong character rendering adapter")
+        previous, files = 0, set()
+        extra = {"kind", "submitted", "completed", "created_resources", "retired_resources",
+                 "subpixel_precision_bits", "resources", "viewport"}
+        for case, row in enumerate(rows[2:-1]):
+            expected = character_fixture(case)
+            require(set(row) == {*expected, *extra} and row["kind"] == "character-case" and
+                    raster.close_values({key: row[key] for key in expected}, expected),
+                    "Character draw counts or readback identity differ")
+            require(integer(row["submitted"]) and row["submitted"] > previous and
+                    integer(row["completed"]) and row["completed"] == row["submitted"] and
+                    integer(row["created_resources"]) and row["created_resources"] > 0 and
+                    integer(row["retired_resources"]) and row["retired_resources"] == row["created_resources"] and
+                    row["subpixel_precision_bits"] == 8, "Character frame did not complete and retire")
+            previous = row["submitted"]
+            resource_state(row["resources"], 5)
+            check_viewport(row["viewport"], CHARACTER_EXTENTS[case], CHARACTER_GENERATIONS[case], case+1)
+            paths = [shader_pipeline.contained(readbacks, expected[field])
+                     for field in ("color_file", "depth_file")]
+            for path in paths:
+                files.add(path.name)
+                require(path.is_file() and
+                        path.stat().st_size == math.prod(CHARACTER_EXTENTS[case]) * 4,
+                        "Wrong character readback extent or format")
+            comparison = raster.compare_readback(paths[0].read_bytes(), paths[1].read_bytes(),
+                                                character_reference(case))
+            comparison.update(name=expected["name"], color_sha256=sha256(paths[0]),
+                              depth_sha256=sha256(paths[1]))
+            comparisons.append(comparison)
+            if comparison["status"] != "PASS":
+                errors.append(expected["name"] + " failed fixed character color/depth tolerances")
+        require({path.name for path in readbacks.iterdir()} == files, "Unexpected character readback files")
+        status = "PASS" if validation == "required" else "NOT_RUN"
+        expected = {"kind": "complete", "status": status, "qualification": status,
+                    "requirement_m06": "NOT_RUN", "cases": len(CHARACTER_NAMES), "recovered_faults": 2,
+                    "teardown_calls": 5}
+        require(set(rows[-1]) == {*expected, "diagnostics", "viewport", "resources"} and
+                raster.close_values({key: rows[-1][key] for key in expected}, expected),
+                "Character lifecycle or fault recovery incomplete")
+        clean(rows[-1]["diagnostics"])
+        resource_state(rows[-1]["resources"], 0)
+        check_viewport(rows[-1]["viewport"], CHARACTER_EXTENTS[-1], 2, len(CHARACTER_NAMES), True)
+    except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError) as error:
+        errors.append(str(error))
+    return rows, errors, comparisons
 
 
 def check_viewport(value: object, extent: tuple[int,int], generation: int, frames: int, closed: bool=False) -> None:
@@ -474,16 +607,26 @@ def inspect_fault(result: ProcessResult, fault: str, device: str, lock: str, dig
     return rows,errors
 
 
-def shader_inputs(root: Path) -> tuple[dict,Path,Path]:
+def verified_shader_recipe(root: Path, recipe_name: str) -> tuple[dict, dict[str, dict]]:
     manifest=shader_pipeline.verify(root)
-    recipe=shader_pipeline.recipe(ROOT/"shaders/scene_recipe.json")
+    recipe=shader_pipeline.recipe(ROOT/"shaders"/recipe_name)
     require(manifest["inputs"]["recipe"]==recipe and manifest["inputs"]["toolchain"]["lock_sha256"]==sha256(ROOT/"dependencies.lock.json") and
             manifest["inputs"]["pipeline_sha256"]==sha256(ROOT/"tools/shader_pipeline.py"),"Stale scene shader recipe/toolchain")
     sources=shader_pipeline.source_closure(ROOT/"shaders",recipe)
     require(manifest["inputs"]["sources"]=={name:{"sha256":shader_pipeline.digest(data),"bytes":len(data)} for name,data in sources.items()},"Stale scene shader sources")
-    rows={row["id"]:row for row in manifest["shaders"]}
+    return manifest, {row["id"]:row for row in manifest["shaders"]}
+
+
+def shader_inputs(root: Path) -> tuple[dict,Path,Path]:
+    manifest, rows = verified_shader_recipe(root, "scene_recipe.json")
     require(set(rows)=={"scene-unlit-vs","scene-unlit-ps"},"Wrong scene shader pair")
     return manifest,shader_pipeline.contained(root,rows["scene-unlit-vs"]["file"]),shader_pipeline.contained(root,rows["scene-unlit-ps"]["file"])
+
+
+def skin_shader_inputs(root: Path) -> tuple[dict, Path]:
+    manifest, rows = verified_shader_recipe(root, "character_scene_recipe.json")
+    require(set(rows) == {"scene-skinned-vs"}, "Wrong character vertex shader")
+    return manifest, shader_pipeline.contained(root, rows["scene-skinned-vs"]["file"])
 
 
 def cli_checks(executable: Path) -> int:
@@ -492,7 +635,7 @@ def cli_checks(executable: Path) -> int:
     for flag in ("--describe","--help"):
         result=run_process([str(executable),flag],cwd=executable.parent,timeout=5)
         errors.extend(inspect_result(result,"describe","auto","required",lock,digest)[1])
-    for arguments in ([],["--render"],["--physics"],["--spawning"],["--describe","extra"],["--native-fault","unknown","--device","0"*32,"--vertex","x","--pixel","y"]):
+    for arguments in ([],["--render"],["--physics"],["--spawning"],["--character"],["--describe","extra"],["--native-fault","unknown","--device","0"*32,"--vertex","x","--pixel","y"]):
         result=run_process([str(executable),*arguments],cwd=executable.parent,timeout=5)
         try:
             rows=rows_from(result)
@@ -505,10 +648,11 @@ def cli_checks(executable: Path) -> int:
 def main() -> int:
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--executable",type=Path,required=True)
-    parser.add_argument("--mode",choices=("describe","render","physics","spawning","faults"),default="describe")
+    parser.add_argument("--mode",choices=("describe","render","physics","spawning","character","faults"),default="describe")
     parser.add_argument("--cli-only",action="store_true")
     parser.add_argument("--device",default="auto")
     parser.add_argument("--shaders",type=Path)
+    parser.add_argument("--skin-shaders",type=Path)
     parser.add_argument("--validation",choices=("required","off"),default="required")
     parser.add_argument("--validation-manifest",type=Path)
     parser.add_argument("--build-dir",type=Path)
@@ -516,6 +660,8 @@ def main() -> int:
     args=parser.parse_args()
     executable=args.executable.resolve()
     if not executable.is_file(): parser.error("Requires built SceneRenderSmoke executable")
+    if (args.mode == "character") != (args.skin_shaders is not None):
+        parser.error("Only character mode needs --skin-shaders")
     if args.cli_only:
         if args.mode!="describe" or args.device!="auto" or args.shaders or args.output or args.validation_manifest or args.validation!="required": parser.error("CLI-only accepts no native inputs")
         return cli_checks(executable)
@@ -527,7 +673,8 @@ def main() -> int:
     try:
         shader_pipeline.no_links(output); output.mkdir(parents=True,exist_ok=False)
     except (OSError,ValueError) as error: parser.error(str(error))
-    summary={"schema_version":1,"checkpoint":"21e" if args.mode=="spawning" else "18e" if args.mode=="physics" else "13d","assignment_13":"NOT_RUN","status":"FAIL","qualification":"NOT_RUN","mode":args.mode,
+    checkpoint = {"spawning": "21e", "physics": "18e", "character": "M06c"}.get(args.mode, "13d")
+    summary={"schema_version":1,"checkpoint":checkpoint,"assignment_13":"NOT_RUN","status":"FAIL","qualification":"NOT_RUN","mode":args.mode,
              "started_utc":datetime.now(timezone.utc).isoformat(),"timeout_seconds_per_child":TIMEOUT_SECONDS,"runs":[],"errors":[]}
     started=time.monotonic(); exit_code=1
     try:
@@ -537,6 +684,10 @@ def main() -> int:
         tool_names=("scene_render_smoke.py","offscreen_smoke.py","offscreen_faults.py","presentation_faults.py","shader_pipeline.py","graphics_device_smoke.py","graphics_probe.py","process_runner.py","toolchain_report.py","windows_unelevated.py")
         summary["tool_inputs"]={name:sha256(ROOT/"tools"/name) for name in tool_names}
         manifest=None; validation=None
+        skin_manifest = skinned_vertex = None
+        if args.mode == "character":
+            skin_manifest, skinned_vertex = skin_shader_inputs(args.skin_shaders.absolute())
+            summary["skin_shader_manifest"] = skin_manifest
         if args.mode!="describe":
             manifest,vertex,pixel=shader_inputs(args.shaders.absolute()); summary["shader_manifest"]=manifest
             if args.validation=="required":
@@ -552,20 +703,28 @@ def main() -> int:
         for mode in modes:
             command=[str(executable),"--native-fault",mode] if args.mode=="faults" else [str(executable),"--"+mode]
             if args.mode!="describe": command += ["--device",args.device,"--vertex",str(vertex),"--pixel",str(pixel)]
-            if args.mode in ("render", "physics", "spawning"): command += ["--output",str(output/"readbacks"),"--validation",args.validation]
+            if args.mode in ("render", "physics", "spawning", "character"): command += ["--output",str(output/"readbacks"),"--validation",args.validation]
+            if args.mode == "character":
+                command += ["--skinned-vertex", str(skinned_vertex)]
             result=run_process(command,cwd=executable.parent,timeout=TIMEOUT_SECONDS,env=environment)
             (output/(mode+".jsonl")).write_text(result.stdout,encoding="utf-8"); (output/(mode+".stderr.log")).write_text(result.stderr,encoding="utf-8")
             comparisons=[]
             if args.mode=="faults": rows,errors=inspect_fault(result,mode,args.device,lock,digest)
             elif args.mode=="physics": rows,errors,comparisons=inspect_physics(result,args.device,args.validation,lock,digest,output/"readbacks")
             elif args.mode=="spawning": rows,errors,comparisons=inspect_spawning(result,args.device,args.validation,lock,digest,output/"readbacks")
+            elif args.mode == "character":
+                rows, errors, comparisons = inspect_character(
+                    result, args.device, args.validation, lock, digest, output/"readbacks")
             else: rows,errors,comparisons=inspect_result(result,mode,args.device,args.validation,lock,digest,output/"readbacks")
             summary["runs"].append({"mode":mode,"command":command,"process_exit_code":result.returncode,"timed_out":result.timed_out,"cleanup_errors":list(result.cleanup_errors),"records":rows,"comparisons":comparisons,"errors":errors})
             summary["errors"].extend(errors)
-            if args.mode in ("render", "physics", "spawning"):
+            if args.mode in ("render", "physics", "spawning", "character"):
+                fixtures = {"spawning": spawning_fixture, "physics": physics_fixture,
+                            "render": fixture, "character": character_fixture}
+                oracles = {"spawning": lambda case: spawning_reference(spawning_fixture(case)["phase"] == "occupied"),
+                           "physics": physics_reference, "render": reference, "character": character_reference}
                 for case in range(len(comparisons)):
-                    expected = spawning_fixture(case) if args.mode=="spawning" else physics_fixture(case) if args.mode=="physics" else fixture(case)
-                    oracle = spawning_reference(expected["phase"]=="occupied") if args.mode=="spawning" else physics_reference(case) if args.mode=="physics" else reference(case)
+                    expected, oracle = fixtures[args.mode](case), oracles[args.mode](case)
                     raw=(output/"readbacks"/expected["color_file"]).read_bytes()
                     raster.write_png(output/(expected["name"]+".png"),oracle.width,oracle.height,raw)
                     raster.write_png(output/(expected["name"]+"-reference.png"),oracle.width,oracle.height,oracle.color)
@@ -573,6 +732,9 @@ def main() -> int:
         require({name:sha256(ROOT/"tools"/name) for name in tool_names}==summary["tool_inputs"],"Verification tools changed during run")
         if validation is not None: require(validation_tools(args.validation_manifest.resolve(),lock)==validation,"Validation tools changed during run")
         if manifest is not None: require(shader_inputs(args.shaders.absolute())[0]==manifest,"Shaders changed during run")
+        if skin_manifest is not None:
+            require(skin_shader_inputs(args.skin_shaders.absolute())[0] == skin_manifest,
+                    "Character shader changed during run")
         if not summary["errors"]:
             summary["status"]="NOT_RUN" if args.validation=="off" else "PASS"
             if args.mode!="describe" and args.validation=="required": summary["qualification"]="PASS"

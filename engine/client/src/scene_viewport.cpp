@@ -51,6 +51,57 @@ Result<std::array<float, 16>> pack_matrix(const math::Mat4& matrix) {
     }
     return result;
 }
+
+using PositionBound = std::array<double, 3>;
+constexpr double float_margin = 1.0 + 32.0 * std::numeric_limits<float>::epsilon();
+constexpr double skin_weight_tolerance = 1e-5;
+
+bool normal_float(float value) {
+    return std::isfinite(value) && std::fpclassify(value) != FP_SUBNORMAL;
+}
+
+double row_bound(const std::array<float, 16>& matrix, const PositionBound& position,
+                 std::size_t row) {
+    double magnitude = std::abs(static_cast<double>(matrix[12 + row]));
+    for (std::size_t axis = 0; axis < position.size(); ++axis)
+        magnitude += std::abs(static_cast<double>(matrix[axis * 4 + row])) * position[axis];
+    return magnitude;
+}
+
+using PaletteBounds = std::array<PositionBound, scene_viewport_maximum_skin_palettes>;
+Result<PaletteBounds> skin_bounds(const SceneViewportRequest& request,
+                                  const PositionBound& position) {
+    PaletteBounds bounds{};
+    std::size_t joints = 0;
+    for (std::size_t i = 0; i < request.skin_palettes.size(); ++i) {
+        const auto& palette = request.skin_palettes[i];
+        if (palette.empty() || palette.size() > character_maximum_joints ||
+            palette.size() > scene_viewport_maximum_joint_matrices - joints)
+            return invalid("Scene joint palette exceeds its upload budget");
+        joints += palette.size();
+        auto& bound = bounds[i];
+        for (const auto& packed : palette) {
+            if (!std::ranges::all_of(packed, normal_float))
+                return invalid("Scene joint matrix requires finite normal floats or zero");
+            math::Mat4 matrix{1.0};
+            for (int column = 0; column < 4; ++column)
+                for (int row = 0; row < 4; ++row)
+                    matrix[column][row] = packed[static_cast<std::size_t>(column * 4 + row)];
+            if (auto valid = validate_transform_matrix(matrix); !valid)
+                return valid.error();
+            for (std::size_t axis = 0; axis < bound.size(); ++axis)
+                bound[axis] = std::max(bound[axis], row_bound(packed, position, axis));
+        }
+        for (auto& axis : bound) {
+            // Bound the absolute sum before cancellation, with allowance for
+            // four weighted lanes and rounding in the vertex shader.
+            axis *= (1.0 + skin_weight_tolerance) * float_margin;
+            if (axis > render_coordinate_limit)
+                return invalid("Scene joint palette can exceed the asset-space coordinate bound");
+        }
+    }
+    return bounds;
+}
 } // namespace
 
 Result<void> validate_scene_viewport_request(const SceneViewportRequest& request) {
@@ -67,7 +118,15 @@ Result<void> validate_scene_viewport_request(const SceneViewportRequest& request
                request.indices.size() % 3 != 0) {
         return invalid("Scene viewport geometry must contain complete indexed triangles");
     }
-    std::array<double, 3> maximum_position{};
+    const bool skinned = !request.skin_palettes.empty();
+    if (request.skin_palettes.size() > scene_viewport_maximum_skin_palettes ||
+        request.skinned_vertex_shader.has_value() != skinned ||
+        (skinned ? request.skin_vertices.size() != request.vertices.size()
+                 : !request.skin_vertices.empty()))
+        return invalid("Scene joint palettes, shader and influence rows must agree");
+
+    PositionBound maximum_position{};
+    PositionBound maximum_skin_position{};
     for (const auto& vertex : request.vertices) {
         for (std::size_t axis = 0; axis < vertex.position.size(); ++axis) {
             const auto position = vertex.position[axis];
@@ -79,6 +138,39 @@ Result<void> validate_scene_viewport_request(const SceneViewportRequest& request
         if (!factor(vertex.color))
             return invalid("Scene viewport vertex color must be finite in [0,1]");
     }
+    for (std::size_t i = 0; i < request.skin_vertices.size(); ++i) {
+        const auto& influence = request.skin_vertices[i];
+        if (!factor(influence.weights))
+            return invalid("Scene skin weights must be finite in [0,1]");
+        double sum = 0.0;
+        for (std::size_t lane = 0; lane < influence.weights.size(); ++lane) {
+            if (influence.joints[lane] >= character_maximum_joints)
+                return invalid("Scene skin influence exceeds the maximum joint slot");
+            const auto weight = influence.weights[lane];
+            sum += weight;
+            if (weight == 0.0F)
+                continue;
+            for (std::size_t prior = 0; prior < lane; ++prior)
+                if (influence.weights[prior] > 0.0F &&
+                    influence.joints[prior] == influence.joints[lane])
+                    return invalid("Scene vertex repeats a positively weighted joint");
+        }
+        if (sum == 0.0) {
+            if (influence.joints != std::array<std::uint16_t, 4>{})
+                return invalid("Rigid vertex rows must carry zero joint slots");
+        } else {
+            if (std::abs(sum - 1.0) > skin_weight_tolerance)
+                return invalid("Scene skin weights must sum to one");
+            for (std::size_t axis = 0; axis < maximum_skin_position.size(); ++axis)
+                maximum_skin_position[axis] =
+                    std::max(maximum_skin_position[axis],
+                             std::abs(static_cast<double>(request.vertices[i].position[axis])));
+        }
+    }
+    auto bounds = skin_bounds(request, maximum_skin_position);
+    if (!bounds)
+        return std::move(bounds).error();
+    std::array<bool, scene_viewport_maximum_skin_palettes> used_palettes{};
     for (const auto index : request.indices)
         if (index >= request.vertices.size())
             return invalid("Scene viewport index does not address an uploaded vertex");
@@ -91,32 +183,204 @@ Result<void> validate_scene_viewport_request(const SceneViewportRequest& request
         if (draw.index_count > scene_viewport_maximum_submitted_indices - submitted_indices)
             return invalid("Scene viewport exceeds its submitted triangle work budget");
         submitted_indices += draw.index_count;
-        for (const auto value : draw.transform)
-            if (!std::isfinite(value) || std::fpclassify(value) == FP_SUBNORMAL)
-                return invalid(
-                    "Scene viewport transform must contain finite normal floats or zero");
+        if (!std::ranges::all_of(draw.transform, normal_float))
+            return invalid("Scene viewport transform must contain finite normal floats or zero");
+        auto position_bound = maximum_position;
+        if (draw.palette_index) {
+            const auto palette = *draw.palette_index;
+            if (palette >= request.skin_palettes.size() || !draw.double_sided || draw.mirrored)
+                return invalid("Skinned draw requires a valid palette and disabled face culling");
+            used_palettes[palette] = true;
+            position_bound = bounds.value()[palette];
+            for (const auto index :
+                 std::span{request.indices}.subspan(draw.first_index, draw.index_count)) {
+                const auto& influence = request.skin_vertices[index];
+                if (influence.weights == std::array<float, 4>{} ||
+                    std::ranges::any_of(influence.joints, [&](std::uint16_t joint) {
+                        return joint >= request.skin_palettes[palette].size();
+                    }))
+                    return invalid(
+                        "Skinned draw vertex exceeds its joint palette or lacks weights");
+            }
+        } else if (skinned) {
+            for (const auto index :
+                 std::span{request.indices}.subspan(draw.first_index, draw.index_count))
+                if (request.skin_vertices[index].weights != std::array<float, 4>{})
+                    return invalid("Rigid draw refers to a skinned vertex");
+        }
         // Preclude overflow in shader products/sums, including cancellation in
         // the final value. Use actual uploaded coordinate maxima and a float
-        // arithmetic margin; no per-draw vertex traversal is needed.
+        // arithmetic margin. Skinned draws use their palette's output bound.
         constexpr double safe_sum =
             std::numeric_limits<float>::max() / (1.0 + 8.0 * std::numeric_limits<float>::epsilon());
-        for (std::size_t row = 0; row < 4; ++row) {
-            double magnitude = std::abs(static_cast<double>(draw.transform[12 + row]));
-            for (std::size_t axis = 0; axis < 3; ++axis)
-                magnitude += std::abs(static_cast<double>(draw.transform[axis * 4 + row])) *
-                             maximum_position[axis];
-            if (magnitude > safe_sum)
+        for (std::size_t row = 0; row < 4; ++row)
+            if (row_bound(draw.transform, position_bound, row) > safe_sum)
                 return invalid("Scene viewport transform can overflow shader clip arithmetic");
-        }
         if (!factor(draw.base_color))
             return invalid("Scene viewport base color must be finite in [0,1]");
     }
+    if (!std::ranges::all_of(std::span{used_palettes}.first(request.skin_palettes.size()),
+                             [](bool used) { return used; }))
+        return invalid("Scene viewport contains an unused joint palette");
+    if (request.skinned_vertex_shader)
+        if (auto valid = validate_shader_artifact(*request.skinned_vertex_shader,
+                                                  ShaderInterface::scene_skinned);
+            !valid)
+            return valid;
     return shader_pair(request.vertex_shader, request.pixel_shader);
 }
 
-Result<SceneViewportRequest> make_scene_viewport_request(const RenderScene& scene,
-                                                         const ShaderArtifact& vertex_shader,
-                                                         const ShaderArtifact& pixel_shader) {
+namespace {
+
+struct DrawSource {
+    const PreparedPrimitive* primitive;
+    std::span<const CharacterInfluence> influences;
+    SceneViewportDraw draw;
+};
+
+struct GeometryUpload {
+    std::uint32_t first_index{};
+    std::uint32_t index_count{};
+    bool packed{false};
+};
+
+struct ScenePacking {
+    std::vector<DrawSource> draws;
+    std::map<const PreparedPrimitive*, GeometryUpload> uploads;
+    std::size_t vertices{};
+    std::size_t indices{};
+    std::size_t submitted_indices{};
+    std::size_t joints{};
+
+    Result<void> add(const PreparedPrimitive& primitive, SceneViewportDraw draw,
+                     std::span<const CharacterInfluence> influences = {}) {
+        if (draws.size() == scene_viewport_maximum_draws)
+            return invalid("Scene viewport exceeds its draw budget");
+        if (primitive.indices.size() > scene_viewport_maximum_submitted_indices - submitted_indices)
+            return invalid("Scene viewport exceeds its submitted triangle work budget");
+        submitted_indices += primitive.indices.size();
+        if (!uploads.contains(&primitive)) {
+            if (primitive.vertices.size() > scene_viewport_maximum_vertices - vertices ||
+                primitive.indices.size() > scene_viewport_maximum_indices - indices)
+                return invalid("Scene viewport exceeds its unique geometry budget");
+            vertices += primitive.vertices.size();
+            indices += primitive.indices.size();
+            uploads.emplace(&primitive, GeometryUpload{});
+        }
+        draw.base_color = primitive.material.base_color;
+        draw.double_sided = draw.palette_index.has_value() || primitive.material.double_sided;
+        draws.push_back({&primitive, influences, draw});
+        return {};
+    }
+
+    Result<void> add_character(SceneViewportRequest& request, const RenderCameraMatrices& camera,
+                               const SceneViewportCharacter& character) {
+        if (!character.animator || !character.animator->animation())
+            return invalid("Scene character requires a live animator");
+        if (auto valid = validate_transform_matrix(character.actor_to_scene); !valid)
+            return valid;
+        auto placement = character.actor_to_scene;
+        const auto translation = math::Vec3{placement[3]} - request.origin.scene_local_offset;
+        for (int axis = 0; axis < 3; ++axis)
+            if (!std::isfinite(translation[axis]) ||
+                std::abs(translation[axis]) > render_coordinate_limit)
+                return invalid("Character render placement exceeds its origin-relative bound");
+        placement[3] = glm::dvec4{translation, 1.0};
+        const auto& asset = character.animator->animation()->asset();
+        const auto& pose = character.animator->pose();
+        std::array<std::optional<std::uint32_t>, character_maximum_skins> palettes{};
+        const auto actor_clip = camera.view_projection * placement;
+        for (std::size_t i = 0; i < asset.nodes.size(); ++i) {
+            const auto& node = asset.nodes[i];
+            if (!node.mesh)
+                continue;
+            SceneViewportDraw draw;
+            if (node.skin) {
+                auto& slot = palettes[*node.skin];
+                if (!slot) {
+                    const auto& palette = pose.skin_palettes[*node.skin];
+                    if (request.skin_palettes.size() == scene_viewport_maximum_skin_palettes ||
+                        palette.size() > scene_viewport_maximum_joint_matrices - joints)
+                        return invalid("Scene viewport exceeds its joint palette upload budget");
+                    slot = static_cast<std::uint32_t>(request.skin_palettes.size());
+                    joints += palette.size();
+                    auto& packed = request.skin_palettes.emplace_back();
+                    packed.reserve(palette.size());
+                    for (const auto& matrix : palette) {
+                        auto value = pack_matrix(matrix);
+                        if (!value)
+                            return std::move(value).error();
+                        packed.push_back(value.value());
+                    }
+                }
+                draw.palette_index = slot;
+            } else {
+                const auto world = placement * pose.node_to_asset[i];
+                if (auto valid = validate_transform_matrix(world); !valid)
+                    return valid;
+                // Normalized columns preserve orientation through scale/shear.
+                glm::dmat3 basis{world};
+                for (int column = 0; column < 3; ++column) {
+                    const auto& v = basis[column];
+                    basis[column] /= std::max({std::abs(v.x), std::abs(v.y), std::abs(v.z)});
+                }
+                draw.mirrored = (glm::determinant(basis) < 0.0) != camera.mirrored;
+            }
+            auto transform =
+                pack_matrix(node.skin ? actor_clip : actor_clip * pose.node_to_asset[i]);
+            if (!transform)
+                return std::move(transform).error();
+            draw.transform = transform.value();
+            const auto& mesh = asset.geometry.meshes[*node.mesh];
+            const auto& skinning = asset.meshes[*node.mesh];
+            for (std::size_t primitive = 0; primitive < mesh.primitives.size(); ++primitive)
+                if (auto added = add(mesh.primitives[primitive], draw,
+                                     skinning.primitives[primitive].influences);
+                    !added)
+                    return added;
+        }
+        return {};
+    }
+
+    void pack(SceneViewportRequest& request) {
+        const bool skinned = !request.skin_palettes.empty();
+        request.vertices.reserve(vertices);
+        request.indices.reserve(indices);
+        request.draws.reserve(draws.size());
+        if (skinned)
+            request.skin_vertices.reserve(vertices);
+        // Pack in draw order. A primitive shared by multiple actors is uploaded once.
+        for (auto& source : draws) {
+            auto& range = uploads.at(source.primitive);
+            if (!range.packed) {
+                const auto base = static_cast<std::uint32_t>(request.vertices.size());
+                range.first_index = static_cast<std::uint32_t>(request.indices.size());
+                range.index_count = static_cast<std::uint32_t>(source.primitive->indices.size());
+                for (const auto& vertex : source.primitive->vertices)
+                    request.vertices.push_back({vertex.position, vertex.color});
+                for (const auto index : source.primitive->indices)
+                    request.indices.push_back(base + index);
+                if (skinned) {
+                    if (source.influences.empty())
+                        request.skin_vertices.resize(request.vertices.size());
+                    else
+                        for (const auto& influence : source.influences)
+                            request.skin_vertices.push_back({influence.joints, influence.weights});
+                }
+                range.packed = true;
+            }
+            source.draw.first_index = range.first_index;
+            source.draw.index_count = range.index_count;
+            request.draws.push_back(source.draw);
+        }
+    }
+};
+
+Result<SceneViewportRequest> prepare_request(const RenderScene& scene,
+                                             const ShaderArtifact& vertex_shader,
+                                             const ShaderArtifact& pixel_shader,
+                                             std::span<const SceneViewportCharacter> characters,
+                                             const ShaderArtifact* skinned_vertex_shader) {
     try {
         const WindowExtent extent{scene.viewport().width, scene.viewport().height};
         if (auto valid = metadata(extent, scene.revision(), scene.origin()); !valid)
@@ -145,49 +409,15 @@ Result<SceneViewportRequest> make_scene_viewport_request(const RenderScene& scen
         if (!close_clip(near_clip, source_near) || !close_clip(far_clip, source_far))
             return invalid(
                 "Float projection moves clip distances beyond the declared precision budget");
-        struct Range {
-            std::uint32_t first;
-            std::uint32_t count;
-        };
-        std::map<const PreparedPrimitive*, Range> ranges;
-        std::size_t vertices = 0;
-        std::size_t indices = 0;
-        std::size_t draws = 0;
-        std::size_t submitted_indices = 0;
-        // Charge every instance and distinct primitive before allocating output
-        // geometry. Asset references come from an immutable checked RenderScene.
-        for (const auto& record : scene.records()) {
-            for (const auto& primitive : record.asset->meshes[record.mesh_index].primitives) {
-                if (draws == scene_viewport_maximum_draws)
-                    return invalid("Scene viewport exceeds its draw budget");
-                ++draws;
-                if (primitive.indices.size() >
-                    scene_viewport_maximum_submitted_indices - submitted_indices)
-                    return invalid("Scene viewport exceeds its submitted triangle work budget");
-                submitted_indices += primitive.indices.size();
-                if (ranges.contains(&primitive))
-                    continue;
-                if (primitive.vertices.size() > scene_viewport_maximum_vertices - vertices ||
-                    primitive.indices.size() > scene_viewport_maximum_indices - indices)
-                    return invalid("Scene viewport exceeds its unique geometry budget");
-                ranges.emplace(&primitive,
-                               Range{static_cast<std::uint32_t>(indices),
-                                     static_cast<std::uint32_t>(primitive.indices.size())});
-                vertices += primitive.vertices.size();
-                indices += primitive.indices.size();
-            }
-        }
+        if (characters.size() > scene_viewport_maximum_characters)
+            return invalid("Scene viewport exceeds its character budget");
         SceneViewportRequest result;
         result.extent = extent;
         result.scene_revision = scene.revision();
         result.origin = scene.origin();
         result.vertex_shader = vertex_shader;
         result.pixel_shader = pixel_shader;
-        result.vertices.reserve(vertices);
-        result.indices.reserve(indices);
-        result.draws.reserve(draws);
-        // Pack in stable scene/dense-primitive order, not pointer-map order.
-        ranges.clear();
+        ScenePacking packing;
         for (const auto& record : scene.records()) {
             auto transform = pack_matrix(scene.camera().view_projection * record.world_matrix);
             if (!transform) {
@@ -197,24 +427,22 @@ Result<SceneViewportRequest> make_scene_viewport_request(const RenderScene& scen
                     [](const auto& id) { return id.value().to_string(); }, record.entity.identity);
                 return error;
             }
-            for (const auto& primitive : record.asset->meshes[record.mesh_index].primitives) {
-                auto found = ranges.find(&primitive);
-                if (found == ranges.end()) {
-                    const auto base_vertex = static_cast<std::uint32_t>(result.vertices.size());
-                    const Range range{static_cast<std::uint32_t>(result.indices.size()),
-                                      static_cast<std::uint32_t>(primitive.indices.size())};
-                    for (const auto& vertex : primitive.vertices)
-                        result.vertices.push_back({vertex.position, vertex.color});
-                    for (const auto index : primitive.indices)
-                        result.indices.push_back(base_vertex + index);
-                    found = ranges.emplace(&primitive, range).first;
-                }
-                result.draws.push_back({found->second.first, found->second.count, transform.value(),
-                                        primitive.material.base_color,
-                                        record.mirrored != scene.camera().mirrored,
-                                        primitive.material.double_sided});
-            }
+            SceneViewportDraw draw;
+            draw.transform = transform.value();
+            draw.mirrored = record.mirrored != scene.camera().mirrored;
+            for (const auto& primitive : record.asset->meshes[record.mesh_index].primitives)
+                if (auto added = packing.add(primitive, draw); !added)
+                    return std::move(added).error();
         }
+        for (const auto& character : characters)
+            if (auto added = packing.add_character(result, scene.camera(), character); !added)
+                return std::move(added).error();
+        if (!result.skin_palettes.empty()) {
+            if (!skinned_vertex_shader)
+                return invalid("Scene characters require a precompiled skinning shader");
+            result.skinned_vertex_shader = *skinned_vertex_shader;
+        }
+        packing.pack(result);
         if (auto valid = validate_scene_viewport_request(result); !valid)
             return valid.error();
         return result;
@@ -224,4 +452,20 @@ Result<SceneViewportRequest> make_scene_viewport_request(const RenderScene& scen
                      {.operation = "graphics.scene.prepare"}};
     }
 }
+} // namespace
+
+Result<SceneViewportRequest> make_scene_viewport_request(const RenderScene& scene,
+                                                         const ShaderArtifact& vertex_shader,
+                                                         const ShaderArtifact& pixel_shader) {
+    return prepare_request(scene, vertex_shader, pixel_shader, {}, nullptr);
+}
+
+Result<SceneViewportRequest>
+make_scene_viewport_request(const RenderScene& scene, const ShaderArtifact& vertex_shader,
+                            const ShaderArtifact& pixel_shader,
+                            std::span<const SceneViewportCharacter> characters,
+                            const ShaderArtifact& skinned_vertex_shader) {
+    return prepare_request(scene, vertex_shader, pixel_shader, characters, &skinned_vertex_shader);
+}
+
 } // namespace shark::client

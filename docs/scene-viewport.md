@@ -1,5 +1,8 @@
 # Offscreen scene viewport
 
+M06c extends the viewport with an explicit character packing overload, animated
+rigid nodes and GPU skinning. See [GPU character rendering](character-rendering.md).
+
 13d adds [scene_viewport.hpp](../engine/client/include/shark/client/scene_viewport.hpp)
 and `GraphicsDevice::render_scene_offscreen` in EngineClient. It consumes the
 existing [CPU extraction](scene-rendering.md) without borrowing a mutable Scene.

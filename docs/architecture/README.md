@@ -124,6 +124,7 @@ not establish file or gameplay-wire formats.
 | [0069](0069-connected-world-streaming.md) | Immutable streamed cell catalogs, native pursuit, lossless staged frames and connected authored-world acceptance |
 | [0070](0070-character-assets.md) | Explicit glTF character import, skin bindings, clip storage and independent Core reload |
 | [0071](0071-character-animation.md) | CPU poses, asset-space skin palettes, clip sampling and atomic transitions |
+| [0072](0072-character-rendering.md) | Skinned viewport draws, bounded GPU palettes and shared frame ownership |
 
 The [machine-readable requirements](../coverage/requirements.json) assign
 implementation and verification ownership. A later assignment may refine an

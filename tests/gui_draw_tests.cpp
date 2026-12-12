@@ -152,3 +152,35 @@ TEST_CASE("GUI viewport reuse compares camera content and ownership beyond scene
     REQUIRE_FALSE(shark::client::detail::same_gui_viewport(original, changed));
     REQUIRE(shark::client::detail::same_gui_viewport(std::nullopt, std::nullopt));
 }
+
+TEST_CASE("GUI viewport reuse recognizes animated pose and skin data changes", "[client][gui]") {
+    std::optional<SceneViewportRequest> original =
+        shark::client::test::scene_viewport_request_fixture();
+    // Exercise equivalence of already packed fields. Shader validation is separate
+    // from equality, so these fields need no additional fixture artifact.
+    original->skinned_vertex_shader = original->vertex_shader;
+    original->skin_vertices.resize(original->vertices.size());
+    original->skin_palettes.resize(2, {{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}});
+    original->draws[0].palette_index = 0;
+    auto changed = original;
+    REQUIRE(shark::client::detail::same_gui_viewport(original, changed));
+    SECTION("palette moves with playback") {
+        changed->skin_palettes[0][0][12] = 0.5F;
+    }
+    SECTION("draw selects a different palette") {
+        changed->draws[0].palette_index = 1;
+    }
+    SECTION("joint bytes change") {
+        changed->skin_vertices[0].joints[0] = 1;
+    }
+    SECTION("weight bytes change") {
+        changed->skin_vertices[0].weights[0] = 1.0F;
+    }
+    SECTION("skinning shader bytes change") {
+        changed->skinned_vertex_shader->words.back() ^= 1;
+    }
+    SECTION("skinning shader removed") {
+        changed->skinned_vertex_shader.reset();
+    }
+    REQUIRE_FALSE(shark::client::detail::same_gui_viewport(original, changed));
+}

@@ -25,16 +25,23 @@ struct SceneDrawResources final {
     nvrhi::BindingSetHandle bindings;
 };
 
+struct ScenePipelineResources final {
+    nvrhi::ShaderHandle vertex_shader;
+    nvrhi::InputLayoutHandle input_layout;
+    nvrhi::BindingLayoutHandle binding_layout;
+    std::array<nvrhi::GraphicsPipelineHandle, 3> pipelines;
+};
+
 // One bounded submission, retained together with its target through any failed
 // completion observation. No device, queue, scheduler or mutable Scene is owned.
 struct SceneFrameResources final {
-    nvrhi::ShaderHandle vertex_shader;
     nvrhi::ShaderHandle pixel_shader;
-    nvrhi::InputLayoutHandle input_layout;
-    nvrhi::BindingLayoutHandle binding_layout;
+    ScenePipelineResources rigid;
+    ScenePipelineResources skinned;
     nvrhi::BufferHandle vertices;
     nvrhi::BufferHandle indices;
-    std::array<nvrhi::GraphicsPipelineHandle, 3> pipelines;
+    nvrhi::BufferHandle skin_vertices;
+    std::vector<nvrhi::BufferHandle> skin_palettes;
     std::vector<SceneDrawResources> draws;
     nvrhi::CommandListHandle commands;
     std::uint64_t submitted{0};

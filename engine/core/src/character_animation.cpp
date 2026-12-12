@@ -233,6 +233,10 @@ CharacterAnimator::create(std::shared_ptr<const CharacterAnimation> animation) {
     }
 }
 
+const CharacterAnimation* CharacterAnimator::animation() const noexcept {
+    return animation_.get();
+}
+
 const CharacterPose& CharacterAnimator::pose() const noexcept {
     return pose_;
 }

@@ -62,4 +62,5 @@ or a rejected pose preserve the displayed pose, clip phases and transition
 progress. A successful immediate `play` can recover from a rejected fade step.
 Serialize calls on each animator and copy `pose()` for an independently owned
 observation. Clip transforms apply within the visual asset. Actor displacement
-and gameplay effects remain under their existing gameplay owners.
+and gameplay effects remain under their existing gameplay owners. EngineClient
+consumes the animator's pose through the [character viewport overload](character-rendering.md).

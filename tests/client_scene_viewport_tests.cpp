@@ -1,6 +1,7 @@
 #include "shark/client/scene_viewport.hpp"
 
 #include "gpu_shader_fixture.hpp"
+#include "skinned_shader_fixture.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -87,6 +88,87 @@ SceneViewportRequest scene_viewport_request_fixture() {
     return simple_request();
 }
 } // namespace shark::client::test
+
+TEST_CASE("Scene viewport owns shared character geometry and separate actor palettes",
+          "[scene-viewport]") {
+    const auto asset = id<AssetId>(42);
+    CharacterAsset rig{{asset, {{{triangle({1, 1, 1, 1})}}}}, {}, {}, {}, {}};
+    rig.nodes = {{0, "joint", {}, {}, {}, {}}, {1, "mesh", {}, 0, 0, {}}};
+    rig.nodes[1].local.translation.x = 99;
+    rig.skins = {{0, "skin", 0, {0}, {math::Mat4{1.0}}}};
+    CharacterPrimitive skinning;
+    skinning.influences.resize(3, {{0, 0, 0, 0}, {1, 0, 0, 0}});
+    rig.meshes = {{{std::move(skinning)}}};
+    rig.clips = {{0,
+                  "move",
+                  {{0,
+                    CharacterPath::translation,
+                    CharacterInterpolation::linear,
+                    {{0, {0, 0, 0, 0}}, {1, {4, 0, 0, 0}}}}}}};
+    auto owner = take(Scene::create(AuthoredSceneScope{id<SceneId>(3)}));
+    const auto camera = add_camera(*owner);
+    const auto assets = take(PreparedAssets::create());
+    const auto scene =
+        take(extract_render_scene(*owner, *assets, {camera, revision(*owner), {64, 48}}));
+    const auto& words = shark::test::shaders::scene_skinned_vs_words;
+    const ShaderArtifact skin{ShaderStage::vertex, "vsSkinned", {words.begin(), words.end()}};
+    const auto request = [&] {
+        const auto animation = take(CharacterAnimation::create(rig));
+        const auto first = take(CharacterAnimator::create(animation));
+        auto second = take(CharacterAnimator::create(animation));
+        REQUIRE(second.play({0, 0.5}));
+        math::Mat4 placement{1.0};
+        placement[3][2] = -3.0;
+        const std::array characters{SceneViewportCharacter{&first, placement},
+                                    SceneViewportCharacter{&second, placement}};
+        CHECK_FALSE(make_scene_viewport_request(scene, vertex_shader(), pixel_shader(), characters,
+                                                vertex_shader()));
+        const std::array invalid{SceneViewportCharacter{}};
+        CHECK_FALSE(
+            make_scene_viewport_request(scene, vertex_shader(), pixel_shader(), invalid, skin));
+        const std::vector<SceneViewportCharacter> crowded(scene_viewport_maximum_characters + 1,
+                                                          characters.front());
+        CHECK_FALSE(
+            make_scene_viewport_request(scene, vertex_shader(), pixel_shader(), crowded, skin));
+        return take(
+            make_scene_viewport_request(scene, vertex_shader(), pixel_shader(), characters, skin));
+    }();
+    REQUIRE(validate_scene_viewport_request(request));
+    REQUIRE(request.draws.size() == 2);
+    CHECK(request.vertices.size() == 3);
+    CHECK(request.indices.size() == 3);
+    CHECK(request.draws[0].first_index == request.draws[1].first_index);
+    CHECK(request.draws[0].transform == request.draws[1].transform);
+    CHECK(request.draws[0].transform[12] == 0);
+    CHECK(request.draws[0].double_sided);
+    CHECK(request.draws[0].palette_index == 0);
+    CHECK(request.draws[1].palette_index == 1);
+    CHECK(request.skin_palettes.at(0).at(0)[12] == 0);
+    CHECK(request.skin_palettes.at(1).at(0)[12] == 2);
+
+    auto malformed = request;
+    SECTION("every slot including a zero-weight lane must address the submitted palette") {
+        malformed.skin_vertices[0].joints[3] = 1;
+    }
+    SECTION("a skinned range cannot select the rigid pipeline") {
+        malformed.draws[0].palette_index.reset();
+    }
+    SECTION("the request needs one influence row per vertex") {
+        malformed.skin_vertices.pop_back();
+    }
+    SECTION("palette matrix packing must preserve an affine basis") {
+        malformed.skin_palettes[0][0][0] = 0.0F;
+    }
+    SECTION("the total palette inventory is bounded independently of each skin") {
+        malformed.skin_palettes.resize(33, std::vector(128, request.skin_palettes[0][0]));
+        for (auto& palette : malformed.skin_palettes)
+            palette.resize(128, request.skin_palettes[0][0]);
+    }
+    SECTION("bounds reject unsafe shader intermediates before submission") {
+        malformed.skin_palettes[0][0][12] = std::numeric_limits<float>::max();
+    }
+    CHECK_FALSE(validate_scene_viewport_request(malformed));
+}
 
 TEST_CASE("Scene viewport preparation shares primitive uploads and preserves draw semantics",
           "[scene-viewport]") {

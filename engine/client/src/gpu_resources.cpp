@@ -21,16 +21,36 @@ Error resource_error(std::string message, std::string operation = "shader.artifa
     return {ErrorCode::invalid_argument, std::move(message), {std::move(operation)}};
 }
 
+const char* entry_point(ShaderStage stage, ShaderInterface shader_interface) {
+    if (stage != ShaderStage::vertex && stage != ShaderStage::pixel)
+        return nullptr;
+    const bool vertex = stage == ShaderStage::vertex;
+    switch (shader_interface) {
+    case ShaderInterface::textured_cube:
+        return vertex ? "vsMain" : "psMain";
+    case ShaderInterface::scene_unlit:
+        return vertex ? "vsScene" : "psScene";
+    case ShaderInterface::gui:
+        return vertex ? "vsGui" : "psGui";
+    case ShaderInterface::scene_skinned:
+        return vertex ? "vsSkinned" : nullptr;
+    }
+    return nullptr;
+}
+
 struct Decoration {
-    std::optional<std::uint32_t> location;
-    std::optional<std::uint32_t> binding;
-    std::optional<std::uint32_t> descriptor_set;
-    std::optional<std::uint32_t> builtin;
-    std::optional<std::uint32_t> offset;
-    std::optional<std::uint32_t> stride;
+    std::optional<std::uint32_t> location{};
+    std::optional<std::uint32_t> binding{};
+    std::optional<std::uint32_t> descriptor_set{};
+    std::optional<std::uint32_t> builtin{};
+    std::optional<std::uint32_t> offset{};
+    std::optional<std::uint32_t> stride{};
+    std::optional<std::uint32_t> array_stride{};
     bool block{false};
     bool row_major{false};
+    bool non_writable{false};
     bool unsupported{false};
+    bool operator==(const Decoration&) const = default;
 };
 
 struct Node {
@@ -49,7 +69,7 @@ bool assign(std::optional<std::uint32_t>& target, std::span<const std::uint32_t>
 }
 
 bool decorate(Decoration& target, std::uint32_t kind, std::span<const std::uint32_t> values,
-              bool member) {
+              bool member, bool skinned) {
     switch (kind) {
     case 2: // Block
         if (member || target.block || !values.empty()) {
@@ -63,10 +83,22 @@ bool decorate(Decoration& target, std::uint32_t kind, std::span<const std::uint3
         }
         target.row_major = true;
         return true;
+    case 6: // ArrayStride
+        if (skinned)
+            return !member && assign(target.array_stride, values);
+        break;
     case 7:
         return member && assign(target.stride, values);
     case 11:
         return !member && assign(target.builtin, values);
+    case 24: // NonWritable
+        if (skinned) {
+            if (!member || target.non_writable || !values.empty())
+                return false;
+            target.non_writable = true;
+            return true;
+        }
+        break;
     case 30:
         return !member && assign(target.location, values);
     case 33:
@@ -76,9 +108,10 @@ bool decorate(Decoration& target, std::uint32_t kind, std::span<const std::uint3
     case 35:
         return member && assign(target.offset, values);
     default:
-        target.unsupported = true;
-        return true;
+        break;
     }
+    target.unsupported = true;
+    return true;
 }
 
 class InterfaceReader {
@@ -92,18 +125,10 @@ class InterfaceReader {
             words[1] != 0x00010600 || words[4] != 0 || words[3] == 0 || words[3] > max_shader_ids) {
             return resource_error("Expected bounded little-endian SPIR-V 1.6 with a valid header");
         }
-        if (artifact_.stage != ShaderStage::vertex && artifact_.stage != ShaderStage::pixel) {
-            return resource_error("Unsupported shader stage", "shader.layout");
+        const auto* expected = entry_point(artifact_.stage, interface_);
+        if (expected == nullptr) {
+            return resource_error("Unsupported shader stage or interface", "shader.layout");
         }
-        if (interface_ != ShaderInterface::textured_cube &&
-            interface_ != ShaderInterface::scene_unlit && interface_ != ShaderInterface::gui) {
-            return resource_error("Unsupported shader interface", "shader.layout");
-        }
-        const auto expected = interface_ == ShaderInterface::textured_cube
-                                  ? (artifact_.stage == ShaderStage::vertex ? "vsMain" : "psMain")
-                              : interface_ == ShaderInterface::scene_unlit
-                                  ? (artifact_.stage == ShaderStage::vertex ? "vsScene" : "psScene")
-                                  : (artifact_.stage == ShaderStage::vertex ? "vsGui" : "psGui");
         if (artifact_.entry_point != expected) {
             return resource_error("Shader entry point does not match the selected interface",
                                   "shader.layout");
@@ -132,6 +157,11 @@ class InterfaceReader {
     }
 
   private:
+    bool scene_interface() const {
+        return interface_ == ShaderInterface::scene_unlit ||
+               interface_ == ShaderInterface::scene_skinned;
+    }
+
     bool valid_id(std::uint32_t id) const {
         return id != 0 && id < nodes_.size();
     }
@@ -185,7 +215,7 @@ class InterfaceReader {
     }
 
     bool instruction(std::uint32_t opcode, std::span<const std::uint32_t> args) {
-        if (opcode == 17) { // OpCapability: both fixed profiles require only Shader.
+        if (opcode == 17) { // OpCapability: fixed profiles require only Shader.
             if (args.size() != 1 || args[0] != 1 || shader_capability_seen_) {
                 return false;
             }
@@ -228,11 +258,13 @@ class InterfaceReader {
             return record(opcode, args[1], values);
         } else if (opcode == 71) {
             return args.size() >= 2 && valid_id(args[0]) &&
-                   decorate(nodes_[args[0]].decoration, args[1], args.subspan(2), false);
+                   decorate(nodes_[args[0]].decoration, args[1], args.subspan(2), false,
+                            interface_ == ShaderInterface::scene_skinned);
         } else if (opcode == 72) {
-            const auto member_count = interface_ == ShaderInterface::scene_unlit ? 2U : 1U;
+            const auto member_count = scene_interface() ? 2U : 1U;
             return args.size() >= 3 && valid_id(args[0]) && args[1] < member_count &&
-                   decorate(nodes_[args[0]].members[args[1]], args[2], args.subspan(3), true);
+                   decorate(nodes_[args[0]].members[args[1]], args[2], args.subspan(3), true,
+                            interface_ == ShaderInterface::scene_skinned);
         } else if (opcode >= 73 && opcode <= 75) {
             // Decoration groups could hide a layout change from this reader.
             return false;
@@ -258,11 +290,19 @@ class InterfaceReader {
         return type != nullptr && type->operands[1] == width && float32(type->operands[0]);
     }
 
+    bool uint4(std::uint32_t id) const {
+        const auto* vector = node(id, 23, 2);
+        if (vector == nullptr || vector->operands[1] != 4)
+            return false;
+        const auto* scalar = node(vector->operands[0], 21, 2);
+        return scalar != nullptr && scalar->operands[0] == 32 && scalar->operands[1] == 0;
+    }
+
     bool globals(std::uint32_t id) const {
-        const bool scene = interface_ == ShaderInterface::scene_unlit;
+        const bool scene = scene_interface();
         const auto* structure = node(id, 30, scene ? 2 : 1);
         if (structure == nullptr || !structure->decoration.block ||
-            structure->decoration.unsupported) {
+            structure->decoration.unsupported || structure->decoration.array_stride) {
             return false;
         }
         const auto& transform = structure->members[0];
@@ -270,19 +310,30 @@ class InterfaceReader {
             return !transform.unsupported && transform.offset == 0 && !transform.stride &&
                    !transform.row_major && float_vector(structure->operands[0], 4);
         if (transform.unsupported || transform.offset != 0 || transform.stride != 16 ||
-            !transform.row_major) {
+            !transform.row_major || transform.non_writable) {
             return false;
         }
         if (scene) {
             const auto& factor = structure->members[1];
             if (factor.unsupported || factor.offset != 64 || factor.stride || factor.row_major ||
-                !float_vector(structure->operands[1], 4)) {
+                factor.non_writable || !float_vector(structure->operands[1], 4)) {
                 return false;
             }
         }
         const auto* matrix = node(structure->operands[0], 24, 2);
         return matrix != nullptr && matrix->operands[1] == 4 &&
                float_vector(matrix->operands[0], 4);
+    }
+
+    bool joint_columns(std::uint32_t id) const {
+        const auto* block = node(id, 30, 1);
+        if (block == nullptr || block->decoration != Decoration{.block = true} ||
+            block->members[0] != Decoration{.offset = 0, .non_writable = true} ||
+            block->members[1] != Decoration{})
+            return false;
+        const auto* columns = node(block->operands[0], 29, 1); // OpTypeRuntimeArray
+        return columns != nullptr && columns->decoration == Decoration{.array_stride = 16} &&
+               float_vector(columns->operands[0], 4);
     }
 
     bool texture(std::uint32_t id) const {
@@ -296,7 +347,8 @@ class InterfaceReader {
 
     Result<void> validate_variables() const {
         const bool vertex = artifact_.stage == ShaderStage::vertex;
-        const bool scene = interface_ == ShaderInterface::scene_unlit;
+        const bool scene = scene_interface();
+        const bool skinned = interface_ == ShaderInterface::scene_skinned;
         const bool gui = interface_ == ShaderInterface::gui;
         std::set<std::uint32_t> inputs;
         std::set<std::uint32_t> outputs;
@@ -311,7 +363,7 @@ class InterfaceReader {
             const auto storage = variable.operands[1];
             const auto* pointer = node(variable.operands[0], 32, 2);
             if (pointer == nullptr || pointer->operands[0] != storage ||
-                variable.decoration.unsupported) {
+                variable.decoration.unsupported || variable.decoration.array_stride) {
                 return resource_error("Shader variable has an invalid pointer or decoration",
                                       "shader.layout");
             }
@@ -341,12 +393,16 @@ class InterfaceReader {
                                                         : ((!vertex && storage == 3) || location == 1 ? 4U : 2U))
                         : vertex && storage == 1 ? (location == 0 ? 3U : (scene ? 4U : 2U))
                                                  : (scene || (!vertex && storage == 3) ? 4U : 2U);
-                    if (!locations.insert(location).second || !float_vector(type, width)) {
+                    const bool type_matches = skinned && storage == 1 && location == 2
+                                                  ? uint4(type)
+                                                  : float_vector(type, width);
+                    if (!locations.insert(location).second || !type_matches) {
                         return resource_error("Shader input/output type or location mismatch",
                                               "shader.layout");
                     }
                 }
-            } else if (storage == 0 || storage == 2) { // UniformConstant or Uniform.
+            } else if (storage == 0 || storage == 2 || storage == 12) {
+                // UniformConstant, Uniform or StorageBuffer.
                 if (decoration.location || decoration.builtin || decoration.block ||
                     decoration.descriptor_set != 0 || !decoration.binding ||
                     !bindings.insert(*decoration.binding).second) {
@@ -354,10 +410,12 @@ class InterfaceReader {
                                           "shader.layout");
                 }
                 const auto binding = *decoration.binding;
-                const bool valid = vertex ? storage == 2 && binding == 256 && globals(type)
-                                          : !scene && storage == 0 &&
-                                                ((binding == 0 && texture(type)) ||
-                                                 (binding == 128 && node(type, 26, 0) != nullptr));
+                const bool valid =
+                    vertex ? (storage == 2 && binding == 256 && globals(type)) ||
+                                 (skinned && storage == 12 && binding == 0 && joint_columns(type))
+                           : !scene && storage == 0 &&
+                                 ((binding == 0 && texture(type)) ||
+                                  (binding == 128 && node(type, 26, 0) != nullptr));
                 if (!valid) {
                     return resource_error(
                         "Shader descriptor type or constant-buffer layout mismatch",
@@ -368,13 +426,15 @@ class InterfaceReader {
             }
         }
         const std::set<std::uint32_t> expected_inputs =
-            gui ? (vertex ? std::set<std::uint32_t>{0, 1, 2} : std::set<std::uint32_t>{0, 1})
-                : (vertex ? std::set<std::uint32_t>{0, 1} : std::set<std::uint32_t>{0});
+            skinned ? std::set<std::uint32_t>{0, 1, 2, 3}
+            : gui   ? (vertex ? std::set<std::uint32_t>{0, 1, 2} : std::set<std::uint32_t>{0, 1})
+                    : (vertex ? std::set<std::uint32_t>{0, 1} : std::set<std::uint32_t>{0});
         const std::set<std::uint32_t> expected_outputs =
             gui && vertex ? std::set<std::uint32_t>{0, 1} : std::set<std::uint32_t>{0};
         const std::set<std::uint32_t> expected_bindings =
-            vertex ? std::set<std::uint32_t>{256}
-                   : (scene ? std::set<std::uint32_t>{} : std::set<std::uint32_t>{0, 128});
+            skinned  ? std::set<std::uint32_t>{0, 256}
+            : vertex ? std::set<std::uint32_t>{256}
+                     : (scene ? std::set<std::uint32_t>{} : std::set<std::uint32_t>{0, 128});
         if (inputs != expected_inputs || outputs != expected_outputs ||
             bindings != expected_bindings || positions != (vertex ? 1U : 0U) ||
             globals_seen != entry_interfaces_) {
@@ -413,11 +473,9 @@ Result<ShaderArtifact> decode_shader_artifact(std::span<const std::byte> bytes, 
         return resource_error(
             "Shader artifact must contain 20..4194304 bytes aligned to four bytes");
     }
-    const auto entry = shader_interface == ShaderInterface::scene_unlit
-                           ? (stage == ShaderStage::vertex ? "vsScene" : "psScene")
-                       : shader_interface == ShaderInterface::gui
-                           ? (stage == ShaderStage::vertex ? "vsGui" : "psGui")
-                           : (stage == ShaderStage::vertex ? "vsMain" : "psMain");
+    const auto* entry = entry_point(stage, shader_interface);
+    if (entry == nullptr)
+        return resource_error("Unsupported shader stage or interface", "shader.layout");
     ShaderArtifact artifact{stage, entry, {}};
     artifact.words.reserve(bytes.size() / 4);
     for (std::size_t offset = 0; offset < bytes.size(); offset += 4) {

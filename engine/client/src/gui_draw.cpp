@@ -78,8 +78,13 @@ bool detail::same_gui_viewport(const std::optional<SceneViewportRequest>& a,
         return left.stage == right.stage && left.entry_point == right.entry_point &&
                left.words == right.words;
     };
+    if (a->skinned_vertex_shader.has_value() != b->skinned_vertex_shader.has_value() ||
+        (a->skinned_vertex_shader &&
+         !same_shader(*a->skinned_vertex_shader, *b->skinned_vertex_shader)))
+        return false;
     return a->extent == b->extent && a->scene_revision == b->scene_revision &&
            a->origin == b->origin && a->indices == b->indices &&
+           a->skin_vertices == b->skin_vertices && a->skin_palettes == b->skin_palettes &&
            same_shader(a->vertex_shader, b->vertex_shader) &&
            same_shader(a->pixel_shader, b->pixel_shader) &&
            std::equal(a->vertices.begin(), a->vertices.end(), b->vertices.begin(),
@@ -94,7 +99,8 @@ bool detail::same_gui_viewport(const std::optional<SceneViewportRequest>& a,
                                  left.transform == right.transform &&
                                  left.base_color == right.base_color &&
                                  left.mirrored == right.mirrored &&
-                                 left.double_sided == right.double_sided;
+                                 left.double_sided == right.double_sided &&
+                                 left.palette_index == right.palette_index;
                       });
 }
 } // namespace shark::client

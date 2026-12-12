@@ -24,7 +24,7 @@ from process_runner import run_process
 ROOT = Path(__file__).resolve().parents[1]
 CONVENTION = "shark-vulkan-1"
 STAGES = {"vertex": ("vs_6_0", 0), "pixel": ("ps_6_0", 4), "compute": ("cs_6_0", 5)}
-BINDINGS = {"texture": 0, "sampler": 128, "constant_buffer": 256, "storage": 384}
+BINDINGS = {"texture": 0, "structured_buffer": 0, "sampler": 128, "constant_buffer": 256, "storage": 384}
 FLAGS = ["-spirv", "-fspv-target-env=vulkan1.3", "-O3", "-Ges", "-WX", "-Zpc"]
 MAX_SOURCE = 1024 * 1024
 MAX_TOTAL_SOURCE = 4 * 1024 * 1024
@@ -138,7 +138,7 @@ def validate_recipe_value(value: object, path: str = "") -> dict:
             exact(binding, {"kind", "slot"}, "Binding")
             if (not isinstance(binding["kind"], str) or binding["kind"] not in BINDINGS
                     or type(binding["slot"]) is not int or not 0 <= binding["slot"] < 128):
-                fail("shader.layout", "Bindings use set 0 and texture/sampler/constant_buffer/storage slots 0..127")
+                fail("shader.layout", "Unsupported set 0 binding kind or slot outside 0..127")
             number = BINDINGS[binding["kind"]] + binding["slot"]
             if number in seen:
                 fail("shader.layout", "Duplicate shader binding")

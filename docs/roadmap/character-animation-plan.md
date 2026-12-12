@@ -9,7 +9,7 @@ in the [backlog](../backlog.md). Manual UI testing remains paused.
 | --- | --- |
 | M06a | [Character assets](../character-assets.md). Import a licensed rig through the shared glTF pipeline. Check joint and clip limits, skin bindings, split vertices, invalid input, cache replacement and Core reload. See the [handoff](../handoffs/M06a-character-assets.md). |
 | M06b | CPU rest poses and joint palettes, STEP and LINEAR sampling, clamp and loop modes, and checked crossfades. See [Character animation](../character-animation.md) and the [handoff](../handoffs/M06b-character-animation.md). |
-| M06c | GPU skinning and animated rendering. Connect prepared assets, validate bind and animated output against CPU expectations, bound palette uploads and preserve static rendering and resource lifetimes. |
+| M06c | GPU skinning, shared static and animated viewport draws, bounded palette uploads, and bind and animated readbacks. See [GPU character rendering](../character-rendering.md) and the [handoff](../handoffs/M06c-character-rendering.md). |
 | M06d | Bone attachments, visual equipment and customization. Validate socket references, transforms and replacement while a pose changes. Inventory and durable ownership stay with gameplay. |
 | M06e | Replicate semantic animation state through existing gameplay and replica owners. Cover authoritative motion, corrections, life changes, origin shifts and streaming. Client root motion and clip events grant no displacement, damage or rewards. |
 | M06f | Actor, mesh and animation LOD. Define visibility, error thresholds, upload, memory, streaming and frame budgets before acceptance. Preserve gameplay-relevant visibility and test transitions at distance and under pressure. |

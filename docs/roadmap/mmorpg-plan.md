@@ -409,7 +409,9 @@ two disconnected scenes or rendering-only streaming.
 Follow the [seven implementation checkpoints](character-animation-plan.md).
 M06a adds [character assets](../character-assets.md) through the shared import
 service. M06b evaluates poses and plays clips from those owned values.
-M06c connects the renderer. See [Character animation](../character-animation.md).
+M06c draws skinned characters with the existing viewport renderer.
+See [Character animation](../character-animation.md) and
+[GPU character rendering](../character-rendering.md).
 
 After M05 and 12/13. Extend the static glTF milestone to the explicitly bounded
 skeletal profile in [ADR 0006](../architecture/0006-v1-profile.md). Add skinning,

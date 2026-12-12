@@ -1,5 +1,6 @@
 #pragma once
 
+#include "shark/character_animation.hpp"
 #include "shark/client/gpu_resources.hpp"
 #include "shark/scene_render.hpp"
 
@@ -10,12 +11,20 @@ inline constexpr std::size_t scene_viewport_maximum_draws = 4096;
 inline constexpr std::size_t scene_viewport_maximum_vertices = 262144;
 inline constexpr std::size_t scene_viewport_maximum_indices = 786432;
 inline constexpr std::size_t scene_viewport_maximum_submitted_indices = 3'145'728;
+inline constexpr std::size_t scene_viewport_maximum_characters = 64;
+inline constexpr std::size_t scene_viewport_maximum_skin_palettes = 128;
+inline constexpr std::size_t scene_viewport_maximum_joint_matrices = 4096;
 inline constexpr double scene_viewport_clip_absolute_tolerance = 1e-6;
 inline constexpr double scene_viewport_clip_relative_tolerance = 1e-3;
 
 struct SceneViewportVertex {
     std::array<float, 3> position{};
     std::array<float, 4> color{1, 1, 1, 1};
+};
+struct SceneViewportSkinVertex {
+    std::array<std::uint16_t, 4> joints{};
+    std::array<float, 4> weights{};
+    bool operator==(const SceneViewportSkinVertex&) const = default;
 };
 struct SceneViewportDraw {
     std::uint32_t first_index{0};
@@ -26,6 +35,7 @@ struct SceneViewportDraw {
     // Combined model XOR camera reflection; double-sided disables face culling.
     bool mirrored{false};
     bool double_sided{false};
+    std::optional<std::uint32_t> palette_index{};
 };
 struct SceneViewportRequest {
     WindowExtent extent{};
@@ -38,6 +48,18 @@ struct SceneViewportRequest {
     ShaderArtifact pixel_shader;
     SceneRevision scene_revision;
     RenderOrigin origin;
+    std::optional<ShaderArtifact> skinned_vertex_shader{};
+    // When present, one row per uploaded vertex. Rigid rows carry zero weights.
+    std::vector<SceneViewportSkinVertex> skin_vertices{};
+    // One float matrix per joint slot, in column-major asset space.
+    std::vector<std::vector<std::array<float, 16>>> skin_palettes{};
+};
+
+// Borrow a complete, asset-bound CPU pose on the caller's serialized thread.
+// Placement is in the scene's local frame before applying its render origin.
+struct SceneViewportCharacter {
+    const CharacterAnimator* animator{};
+    math::Mat4 actor_to_scene{1.0};
 };
 
 // CPU-only preparation. Finite representable float MVPs, complete draw/work
@@ -45,6 +67,11 @@ struct SceneViewportRequest {
 [[nodiscard]] Result<SceneViewportRequest>
 make_scene_viewport_request(const RenderScene& scene, const ShaderArtifact& vertex_shader,
                             const ShaderArtifact& pixel_shader);
+[[nodiscard]] Result<SceneViewportRequest>
+make_scene_viewport_request(const RenderScene& scene, const ShaderArtifact& vertex_shader,
+                            const ShaderArtifact& pixel_shader,
+                            std::span<const SceneViewportCharacter> characters,
+                            const ShaderArtifact& skinned_vertex_shader);
 // Mutable public requests are revalidated at the device boundary. Empty scenes
 // clear/read back the viewport; nonempty geometry requires complete draws.
 [[nodiscard]] Result<void> validate_scene_viewport_request(const SceneViewportRequest& request);

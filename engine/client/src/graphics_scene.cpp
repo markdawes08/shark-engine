@@ -1,5 +1,6 @@
 #include "graphics_scene.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstring>
 #include <limits>
@@ -37,6 +38,10 @@ struct Constants {
 static_assert(std::is_standard_layout_v<Constants> && sizeof(Constants) == 80);
 static_assert(offsetof(Constants, base_color) == 64);
 static_assert(std::is_standard_layout_v<SceneViewportVertex> && sizeof(SceneViewportVertex) == 28);
+static_assert(std::is_standard_layout_v<SceneViewportSkinVertex> &&
+              sizeof(SceneViewportSkinVertex) == 24);
+static_assert(offsetof(SceneViewportSkinVertex, weights) == 8);
+static_assert(sizeof(std::array<float, 16>) == 4 * sizeof(std::array<float, 4>));
 
 void read_rows(nvrhi::IDevice& device, nvrhi::IStagingTexture* staging, WindowExtent extent,
                void* destination) {
@@ -110,7 +115,7 @@ std::unique_ptr<SceneFrameResources> create_scene_frame(nvrhi::IDevice& device,
     auto& resources = *frame;
     if (own_commands)
         resources.commands = checked(device.createCommandList(), resources);
-    if (fail_partial)
+    if (fail_partial && request.skin_palettes.empty())
         throw failure("graphics.test.scene_partial_creation",
                       "Injected failure while creating a candidate scene frame");
     if (request.draws.empty())
@@ -126,7 +131,6 @@ std::unique_ptr<SceneFrameResources> create_scene_frame(nvrhi::IDevice& device,
                                            artifact.words.size() * sizeof(std::uint32_t)),
                        resources);
     };
-    resources.vertex_shader = shader(request.vertex_shader, nvrhi::ShaderType::Vertex);
     resources.pixel_shader = shader(request.pixel_shader, nvrhi::ShaderType::Pixel);
     const std::array attributes{
         nvrhi::VertexAttributeDesc()
@@ -139,14 +143,68 @@ std::unique_ptr<SceneFrameResources> create_scene_frame(nvrhi::IDevice& device,
             .setFormat(nvrhi::Format::RGBA32_FLOAT)
             .setOffset(static_cast<std::uint32_t>(offsetof(SceneViewportVertex, color)))
             .setElementStride(sizeof(SceneViewportVertex))};
-    resources.input_layout = checked(
-        device.createInputLayout(attributes.data(), static_cast<std::uint32_t>(attributes.size()),
-                                 resources.vertex_shader),
-        resources);
-    nvrhi::BindingLayoutDesc layout;
-    layout.setVisibility(nvrhi::ShaderType::Vertex | nvrhi::ShaderType::Pixel)
-        .addItem(nvrhi::BindingLayoutItem::ConstantBuffer(0));
-    resources.binding_layout = checked(device.createBindingLayout(layout), resources);
+    const auto create_layouts = [&](ScenePipelineResources& variant, const ShaderArtifact& artifact,
+                                    std::span<const nvrhi::VertexAttributeDesc> inputs,
+                                    bool skinned) {
+        variant.vertex_shader = shader(artifact, nvrhi::ShaderType::Vertex);
+        variant.input_layout = checked(
+            device.createInputLayout(inputs.data(), static_cast<std::uint32_t>(inputs.size()),
+                                     variant.vertex_shader),
+            resources);
+        nvrhi::BindingLayoutDesc layout;
+        layout
+            .setVisibility(skinned ? nvrhi::ShaderType::Vertex
+                                   : nvrhi::ShaderType::Vertex | nvrhi::ShaderType::Pixel)
+            .addItem(nvrhi::BindingLayoutItem::ConstantBuffer(0));
+        if (skinned)
+            layout.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(0));
+        variant.binding_layout = checked(device.createBindingLayout(layout), resources);
+    };
+    if (std::any_of(request.draws.begin(), request.draws.end(),
+                    [](const SceneViewportDraw& draw) { return !draw.palette_index; }))
+        create_layouts(resources.rigid, request.vertex_shader, attributes, false);
+    if (request.skinned_vertex_shader) {
+        const std::array skinned_attributes{
+            attributes[0], attributes[1],
+            nvrhi::VertexAttributeDesc()
+                .setName("BLENDINDICES")
+                .setFormat(nvrhi::Format::RGBA16_UINT)
+                .setOffset(static_cast<std::uint32_t>(offsetof(SceneViewportSkinVertex, joints)))
+                .setElementStride(sizeof(SceneViewportSkinVertex))
+                .setBufferIndex(1),
+            nvrhi::VertexAttributeDesc()
+                .setName("BLENDWEIGHT")
+                .setFormat(nvrhi::Format::RGBA32_FLOAT)
+                .setOffset(static_cast<std::uint32_t>(offsetof(SceneViewportSkinVertex, weights)))
+                .setElementStride(sizeof(SceneViewportSkinVertex))
+                .setBufferIndex(1)};
+        create_layouts(resources.skinned, *request.skinned_vertex_shader, skinned_attributes, true);
+        resources.skin_vertices = checked(
+            device.createBuffer(
+                nvrhi::BufferDesc()
+                    .setByteSize(request.skin_vertices.size() * sizeof(SceneViewportSkinVertex))
+                    .setIsVertexBuffer(true)
+                    .setDebugName("Shark scene skin influences")
+                    .enableAutomaticStateTracking(nvrhi::ResourceStates::VertexBuffer)),
+            resources);
+        resources.skin_palettes.reserve(request.skin_palettes.size());
+        for (const auto& palette : request.skin_palettes) {
+            // Each binding uses the entire buffer at offset zero. The shader
+            // reads four float4 columns per joint. Mesh instances sharing this
+            // palette bind the same buffer.
+            resources.skin_palettes.push_back(checked(
+                device.createBuffer(nvrhi::BufferDesc()
+                                        .setByteSize(palette.size() * sizeof(palette.front()))
+                                        .setStructStride(sizeof(std::array<float, 4>))
+                                        .setDebugName("Shark scene joint palette")
+                                        .enableAutomaticStateTracking(
+                                            nvrhi::ResourceStates::NonPixelShaderResource)),
+                resources));
+            if (fail_partial)
+                throw failure("graphics.test.scene_partial_creation",
+                              "Injected failure after creating a candidate skin palette");
+        }
+    }
     resources.vertices = checked(
         device.createBuffer(nvrhi::BufferDesc()
                                 .setByteSize(request.vertices.size() * sizeof(SceneViewportVertex))
@@ -164,13 +222,14 @@ std::unique_ptr<SceneFrameResources> create_scene_frame(nvrhi::IDevice& device,
 
     resources.draws.reserve(request.draws.size());
     for (const auto& draw : request.draws) {
+        auto& variant = draw.palette_index ? resources.skinned : resources.rigid;
         const auto index = pipeline_index(draw);
-        if (!resources.pipelines[index]) {
+        if (!variant.pipelines[index]) {
             nvrhi::GraphicsPipelineDesc pipeline;
-            pipeline.setVertexShader(resources.vertex_shader)
+            pipeline.setVertexShader(variant.vertex_shader)
                 .setPixelShader(resources.pixel_shader)
-                .setInputLayout(resources.input_layout)
-                .addBindingLayout(resources.binding_layout);
+                .setInputLayout(variant.input_layout)
+                .addBindingLayout(variant.binding_layout);
             pipeline.renderState.depthStencilState.setDepthTestEnable(true)
                 .setDepthWriteEnable(true)
                 .setDepthFunc(nvrhi::ComparisonFunc::LessOrEqual);
@@ -178,7 +237,7 @@ std::unique_ptr<SceneFrameResources> create_scene_frame(nvrhi::IDevice& device,
             raster.setFrontCounterClockwise(!draw.mirrored).setCullBack().enableDepthClip();
             if (draw.double_sided)
                 raster.setCullNone();
-            resources.pipelines[index] = checked(
+            variant.pipelines[index] = checked(
                 device.createGraphicsPipeline(pipeline, target.framebuffer->getFramebufferInfo()),
                 resources);
         }
@@ -191,11 +250,13 @@ std::unique_ptr<SceneFrameResources> create_scene_frame(nvrhi::IDevice& device,
                             .setDebugName("Shark scene draw constants")
                             .enableAutomaticStateTracking(nvrhi::ResourceStates::ConstantBuffer)),
                     resources);
-        value.bindings = checked(
-            device.createBindingSet(nvrhi::BindingSetDesc().addItem(
-                                        nvrhi::BindingSetItem::ConstantBuffer(0, value.constants)),
-                                    resources.binding_layout),
-            resources);
+        nvrhi::BindingSetDesc bindings;
+        bindings.addItem(nvrhi::BindingSetItem::ConstantBuffer(0, value.constants));
+        if (draw.palette_index)
+            bindings.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(
+                0, resources.skin_palettes[*draw.palette_index]));
+        value.bindings =
+            checked(device.createBindingSet(bindings, variant.binding_layout), resources);
         resources.draws.push_back(std::move(value));
     }
     return frame;
@@ -210,6 +271,15 @@ void record_frame(SceneFrameResources& resources, const SceneViewportRequest& re
                              request.vertices.size() * sizeof(SceneViewportVertex));
         commands.writeBuffer(resources.indices, request.indices.data(),
                              request.indices.size() * sizeof(std::uint32_t));
+        if (resources.skin_vertices) {
+            commands.writeBuffer(resources.skin_vertices, request.skin_vertices.data(),
+                                 request.skin_vertices.size() * sizeof(SceneViewportSkinVertex));
+            for (std::size_t index = 0; index < request.skin_palettes.size(); ++index) {
+                const auto& palette = request.skin_palettes[index];
+                commands.writeBuffer(resources.skin_palettes[index], palette.data(),
+                                     palette.size() * sizeof(palette.front()));
+            }
+        }
         for (std::size_t index = 0; index < request.draws.size(); ++index) {
             const Constants constants{request.draws[index].transform,
                                       request.draws[index].base_color};
@@ -221,8 +291,9 @@ void record_frame(SceneFrameResources& resources, const SceneViewportRequest& re
     commands.clearDepthStencilTexture(target.depth, nvrhi::AllSubresources, true, 1.0F, false, 0);
     for (std::size_t index = 0; index < request.draws.size(); ++index) {
         const auto& draw = request.draws[index];
+        const auto& variant = draw.palette_index ? resources.skinned : resources.rigid;
         nvrhi::GraphicsState state;
-        state.setPipeline(resources.pipelines[pipeline_index(draw)])
+        state.setPipeline(variant.pipelines[pipeline_index(draw)])
             .setFramebuffer(target.framebuffer)
             .addBindingSet(resources.draws[index].bindings)
             .addVertexBuffer(
@@ -231,6 +302,11 @@ void record_frame(SceneFrameResources& resources, const SceneViewportRequest& re
                                 .setBuffer(resources.indices)
                                 .setFormat(nvrhi::Format::R32_UINT)
                                 .setOffset(0));
+        if (draw.palette_index)
+            state.addVertexBuffer(nvrhi::VertexBufferBinding()
+                                      .setBuffer(resources.skin_vertices)
+                                      .setSlot(1)
+                                      .setOffset(0));
         // Cancel NVRHI's native Vulkan Y inversion; the supplied projection
         // already contains the sole Y flip. Native viewport height is positive.
         state.viewport.addViewport(nvrhi::Viewport(0.0F, static_cast<float>(target.extent.width),

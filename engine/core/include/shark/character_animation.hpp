@@ -58,6 +58,7 @@ class CharacterAnimator final {
     CharacterAnimator(CharacterAnimator&&) noexcept = default;
     CharacterAnimator& operator=(CharacterAnimator&&) noexcept = default;
 
+    [[nodiscard]] const CharacterAnimation* animation() const noexcept;
     [[nodiscard]] const CharacterPose& pose() const noexcept;
     // During a transition this is the destination's resolved time.
     [[nodiscard]] std::optional<CharacterPlayback> playback() const noexcept;

@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "convention": "shark-vulkan-1",
+  "shaders": [
+    {
+      "id": "scene-skinned-vs",
+      "source": "scene_skinned.hlsl",
+      "entry": "vsSkinned",
+      "stage": "vertex",
+      "bindings": [
+        {"kind": "structured_buffer", "slot": 0},
+        {"kind": "constant_buffer", "slot": 0}
+      ]
+    }
+  ]
+}

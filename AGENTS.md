@@ -54,13 +54,23 @@ native interactive checks to [BL-20D-UI-01](docs/backlog.md#deferred-items) and
 authorized 20e; unperformed checks remain NOT_RUN and full REQ-20 stays NOT_RUN.
 Preserve prior evidence and failures.
 
-**Current handoff: [M06b, CPU character animation](docs/handoffs/M06b-character-animation.md).**
+**Current handoff: [M06c, GPU character rendering](docs/handoffs/M06c-character-rendering.md).**
+Follow the [GPU character contract](docs/character-rendering.md) and
+[ADR 0072](docs/architecture/0072-character-rendering.md). Bind each borrowed
+animator to its own prepared rig and publish an owned viewport request. Preserve
+asset-space joint palettes, origin-relative actor placement, rigid full node
+transforms and the static path. Keep upload budgets and all skinned frame
+resources under the existing completion owner. GUI viewport equality includes
+influences, palettes and the skinned artifact. M06d adds bone attachments and
+visual equipment. Full REQ-M06 remains NOT_RUN. The manual UI pause applies.
+
+The [M06b handoff](docs/handoffs/M06b-character-animation.md) remains applicable.
 Follow the [animation contract](docs/character-animation.md) and
 [ADR 0071](docs/architecture/0071-character-animation.md).
 Share the immutable character definition and keep each animator's pose and clocks
 local to that animator. Compose full local TRS parent first. Preserve ordered
 `joint_to_asset * inverse_bind` palettes, clamp/loop endpoints, shortest-arc
-rotation and atomic transition rejection. M06c adds GPU skinning. Apply actor
+rotation and atomic transition rejection. Apply actor
 placement once to the skinned asset-space geometry. Gameplay retains movement
 and effects authority. Full REQ-M06 remains NOT_RUN and manual UI stays paused.
 
