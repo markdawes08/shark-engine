@@ -8,12 +8,18 @@ evidence effort; historical full-profile counts are not recurring run lists.
 
 ## Current state
 
+M06a's [handoff](../handoffs/M06a-character-assets.md) records the
+[character importer and Core storage](../character-assets.md), licensed fixture,
+shared importer discovery and cache recovery. The feature mapping uses focused
+parser, file, job, panel and process cases. Full REQ-M06 remains NOT_RUN.
+[M06b](../roadmap/character-animation-plan.md) adds CPU poses and playback next.
+
 M05g's [handoff](../handoffs/M05g-connected-world-acceptance.md) connects saved
 authored terrain to live child-process residency, native pursuit, lossless staged
 frames and recovery with stable client/replica frames. The
 [acceptance procedure](../seamless-world-acceptance.md) distinguishes sampled child
 RSS, logical charges and verified-observation faults. Full REQ-M05 remains NOT_RUN
-for deferred native World cells UI; M06 is next under the backlog amendment.
+for deferred native World cells UI under the backlog amendment.
 
 M05f's [handoff](../handoffs/M05f-process-region-execution.md) records real owned
 Server children, native reconstruction, portable Lua value state, atomic island

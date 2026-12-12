@@ -2,7 +2,7 @@
 
 #include "asset_cache_format.hpp"
 #include "authoring_asset_wire.hpp"
-#include "shark/tools/gltf_asset.hpp"
+#include "shark/tools/gltf_character.hpp"
 #include "shark/tools/prepared_content.hpp"
 
 #include <algorithm>
@@ -98,6 +98,7 @@ struct AuthoringAssets::Impl {
     ByteAssetImporter bytes;
     GltfResourceImporter resource;
     GltfAssetImporter gltf;
+    GltfCharacterImporter character;
     const std::vector<AssetImporterInfo> descriptors;
     std::unique_ptr<AssetCatalog> catalog;
     // Reverse destruction joins the worker before catalog or importer release.
@@ -111,12 +112,12 @@ struct AuthoringAssets::Impl {
 
     Impl(ProjectFiles& owner, const ProjectDocument& document, const ProjectPath& path)
         : files(owner), project(document), project_path(path),
-          descriptors{bytes.info(), resource.info(), gltf.info()},
+          descriptors{bytes.info(), resource.info(), gltf.info(), character.info()},
           catalog(take(AssetCatalog::create(files, project.project))) {}
 
     AssetImports& cache() {
         if (!imports) {
-            const std::array<AssetImporter*, 3> registry{&bytes, &resource, &gltf};
+            const std::array<AssetImporter*, 4> registry{&bytes, &resource, &gltf, &character};
             auto candidate = take(AssetImports::open(files, *catalog, project.project, registry));
             if (jobs_closed)
                 accept(candidate->close_jobs());

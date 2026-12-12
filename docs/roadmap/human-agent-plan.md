@@ -93,6 +93,11 @@ remain ready for those adapters. Assignment 13 follows the
 the same CPU schemas, checked queries, commands, history and source persistence
 for both audiences. Device-dependent rendering follows in later checkpoints.
 
+M06a exposes [glTF characters](../character-assets.md) through the same importer
+discovery, typed resource aliases, metadata and retained job service for both
+audiences. The [M06 checkpoints](character-animation-plan.md) keep character,
+clip, attachment and LOD editing on shared services as those capabilities land.
+
 ## Assessment of existing work
 
 | Reviewed area | Finding and action |

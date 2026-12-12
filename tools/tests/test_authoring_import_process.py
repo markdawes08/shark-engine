@@ -145,7 +145,8 @@ class AuthoringImportProcessTests(unittest.TestCase):
         with self.client() as client:
             importers = client.result("asset.importers")["importers"]
             self.assertEqual({row["id"] for row in importers},
-                             {"shark.bytes", "shark.gltf", "shark.gltf-resource"})
+                             {"shark.bytes", "shark.gltf", "shark.gltf-resource",
+                              "shark.gltf-character"})
             self.assertTrue(all(row["version"] == row["payload_version"] == 1 for row in importers))
             mutation = client.result("scene.mutation_status")
             edited = client.result("scene.mutate", {
@@ -315,6 +316,25 @@ class AuthoringImportProcessTests(unittest.TestCase):
                 self.assertEqual(self.cache_path.read_bytes(), cached_bytes)
             finally:
                 project.write_bytes(self.original["FeatureWorld.sharkproject"])
+            client.finish()
+
+    def test_character_import_through_retained_jobs(self):
+        rig = FIXTURES.parent / "gltf_character"
+        with self.client() as client:
+            self.add_asset(client, 1, "rig.gltf", (rig / "rig.gltf").read_bytes(),
+                           kind="gltf-character", audience="client",
+                           settings={"path": "models/rig.gltf", "resources": [
+                               {"path": "models/rig.bin", "asset": asset_id(2)}]},
+                           dependencies=[asset_id(2)])
+            self.add_asset(client, 2, "rig.bin", (rig / "rig.bin").read_bytes(),
+                           kind="gltf-resource")
+            self.refresh(client)
+            key = self.import_asset(client)["summary"]["root_key"]
+            artifact = self.inspect(client, key)
+            self.assertEqual(artifact["importer"], "shark.gltf-character")
+            self.assertEqual(artifact["dependencies"], [
+                {"asset_id": asset_id(2), "key": self.query(client, 2)["last_valid_key"]}])
+            self.assertEqual(self.query(client)["last_valid_key"], key)
             client.finish()
 
     def test_real_gltf_dependency_import_malformed_update_and_server_privacy(self):

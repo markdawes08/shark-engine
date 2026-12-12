@@ -1,4 +1,4 @@
-#include "shark/tools/gltf_asset.hpp"
+#include "gltf_character_geometry.hpp"
 
 #include "asset_cache_format.hpp"
 
@@ -298,32 +298,37 @@ template <typename A, typename T> void source_report(A& archive, T& source) {
     archive.items(source.diagnostics, gltf_source_maximum_diagnostics, 4,
                   [&](auto& value) { archive.text(value, gltf_source_maximum_diagnostic_bytes); });
 }
-template <typename A, typename T> void asset_body(A& archive, T& asset) {
+template <typename A, typename T>
+void asset_body(A& archive, T& asset, bool inline_geometry = true) {
     auto& geometry = asset.geometry;
     source_report(archive, geometry.source);
     archive.optional_index(geometry.selected_scene);
-    archive.items(geometry.primitives, gltf_source_maximum_total_entries, 78, [&](auto& p) {
-        archive.u32(p.source_mesh);
-        archive.u32(p.source_primitive);
-        archive.optional_index(p.source_material);
-        archive.items(p.vertices, gltf_geometry_maximum_vertices, 72, [&](auto& vertex) {
-            numbers(archive, vertex.position);
-            numbers(archive, vertex.normal);
-            numbers(archive, vertex.tangent);
-            numbers(archive, vertex.texcoord0);
-            numbers(archive, vertex.texcoord1);
-            numbers(archive, vertex.color);
-        });
-        archive.items(p.indices, gltf_geometry_maximum_indices, 4,
-                      [&](auto& value) { archive.u32(value); });
-        bounds(archive, p.bounds);
-        archive.flag(p.has_texcoord0);
-        archive.flag(p.has_texcoord1);
-        archive.flag(p.has_color);
-        archive.flag(p.has_tangents);
-        archive.flag(p.generated_normals);
-        archive.flag(p.generated_tangents);
-    });
+    archive.items(geometry.primitives, gltf_source_maximum_total_entries, inline_geometry ? 78 : 66,
+                  [&](auto& p) {
+                      archive.u32(p.source_mesh);
+                      archive.u32(p.source_primitive);
+                      archive.optional_index(p.source_material);
+                      if (inline_geometry) {
+                          archive.items(p.vertices, gltf_geometry_maximum_vertices, 72,
+                                        [&](auto& vertex) {
+                                            numbers(archive, vertex.position);
+                                            numbers(archive, vertex.normal);
+                                            numbers(archive, vertex.tangent);
+                                            numbers(archive, vertex.texcoord0);
+                                            numbers(archive, vertex.texcoord1);
+                                            numbers(archive, vertex.color);
+                                        });
+                          archive.items(p.indices, gltf_geometry_maximum_indices, 4,
+                                        [&](auto& value) { archive.u32(value); });
+                      }
+                      bounds(archive, p.bounds);
+                      archive.flag(p.has_texcoord0);
+                      archive.flag(p.has_texcoord1);
+                      archive.flag(p.has_color);
+                      archive.flag(p.has_tangents);
+                      archive.flag(p.generated_normals);
+                      archive.flag(p.generated_tangents);
+                  });
     archive.items(geometry.meshes, gltf_source_maximum_table_entries, 60, [&](auto& mesh) {
         archive.u32(mesh.source_mesh);
         archive.text(mesh.name);
@@ -811,6 +816,153 @@ void descriptor(const AssetArtifact& artifact, const AssetImporterInfo& info) {
             "Invalid glTF artifact descriptor");
     take(detail::validate_target(artifact.target));
 }
+
+std::vector<GltfExternalSource> capture_sources(const AssetImportInput& input,
+                                                const Settings& selected) {
+    require(input.dependencies.size() == selected.resources.size(),
+            "glTF resource aliases must match direct dependencies exactly");
+    std::map<AssetId, const AssetImportDependency*> dependencies;
+    for (const auto& dependency : input.dependencies) {
+        require(dependency.kind == "gltf-resource" &&
+                    dependency.importer == "shark.gltf-resource" &&
+                    dependency.importer_version == 1 && dependency.payload_version == 1 &&
+                    dependencies.emplace(dependency.asset, &dependency).second,
+                "glTF requires typed identity-only resource dependencies");
+    }
+    std::vector<GltfExternalSource> sources;
+    sources.reserve(selected.resources.size());
+    for (const auto& [path, id] : selected.resources) {
+        poll(input.stop);
+        const auto dependency = dependencies.find(id);
+        require(dependency != dependencies.end(), "glTF resource alias has no direct dependency");
+        const auto& value = *dependency->second;
+        sources.push_back({path, id, resource_body(value.payload, id, value.source_digest)});
+    }
+    return sources;
+}
+void validate_dependencies(const AssetArtifact& artifact, const GltfAsset& asset) {
+    std::set<AssetId> dependencies;
+    for (const auto& dependency : artifact.dependencies)
+        require(dependencies.insert(dependency.asset).second, "Duplicate glTF artifact dependency");
+    for (const auto& resource : asset.geometry.source.resources)
+        require(!resource.asset || dependencies.contains(*resource.asset),
+                "glTF payload refers to an undeclared dependency");
+    // Extra declared dependencies may be supplied ignored optional-extension
+    // resources. They still participate in the owner's keys and byte fences.
+}
+
+constexpr std::uint32_t character_payload_version = 1;
+
+// Static v1 stores vertices inline. Character v1 stores them once in the
+// self-contained Core payload, followed by the remaining Tools metadata.
+std::vector<std::byte> encode_payload(const GltfAsset& asset, Bytes character,
+                                      std::stop_token stop) {
+    Writer writer{{}, stop};
+    writer.raw(bytes(character.empty() ? "SHKGLT01" : "SHKGLC01"));
+    writer.u32(character.empty() ? gltf_asset_payload_version : character_payload_version);
+    writer.raw(ContentDigest{}.bytes);
+    if (!character.empty()) {
+        writer.u32(character.size());
+        writer.raw(character);
+    }
+    asset_body(writer, asset, character.empty());
+    const auto digest = take(sha256(Bytes{writer.output}.subspan(header_bytes)));
+    std::copy(digest.bytes.begin(), digest.bytes.end(), writer.output.begin() + 12);
+    return std::move(writer.output);
+}
+Reader open_payload(Bytes payload, std::string_view magic, std::uint32_t version,
+                    std::stop_token stop) {
+    poll(stop);
+    require(payload.size() >= header_bytes && payload.size() <= gltf_asset_maximum_payload_bytes,
+            "Invalid glTF payload length");
+    Reader reader{payload, stop};
+    require(std::ranges::equal(reader.raw(8), bytes(magic)) && reader.integer(4) == version,
+            "Unsupported glTF asset payload version");
+    ContentDigest stored;
+    reader.digest(stored);
+    require(stored == take(sha256(payload.subspan(header_bytes))), "glTF payload digest mismatch");
+    return reader;
+}
+void finish_payload(Reader& reader, GltfAsset& asset) {
+    require(reader.position == reader.input.size(), "Unreferenced trailing glTF payload bytes");
+    validate_asset(asset, reader.stop);
+    // Source reports are bounded; charge both retained copies before making
+    // them. Capacity of transient validator containers is separate.
+    std::size_t report_bytes =
+        asset.geometry.source.resources.size() * sizeof(GltfResourceReference);
+    for (const auto& resource : asset.geometry.source.resources)
+        report_bytes +=
+            resource.mime_type.size() + (resource.path ? resource.path->text().size() : 0);
+    report_bytes += asset.geometry.source.diagnostics.size() * sizeof(std::string);
+    for (const auto& diagnostic : asset.geometry.source.diagnostics)
+        report_bytes += diagnostic.size();
+    reader.charge(report_bytes, 2);
+    asset.textures.source = asset.geometry.source;
+    asset.materials.source = asset.geometry.source;
+}
+
+GltfCharacterAsset read_character(Bytes payload, std::stop_token stop, Bytes& prepared) {
+    auto reader = open_payload(payload, "SHKGLC01", character_payload_version, stop);
+    prepared = reader.raw(static_cast<std::size_t>(reader.integer(4)));
+    auto character = take(decode_character_asset(prepared));
+    GltfAsset appearance{};
+    asset_body(reader, appearance, false);
+    auto& geometry = appearance.geometry;
+    require(geometry.meshes.size() == character.geometry.meshes.size() &&
+                geometry.nodes.size() == character.nodes.size(),
+            "Character geometry inventory mismatch");
+    for (std::size_t i = 0; i < character.nodes.size(); ++i) {
+        const auto& node = character.nodes[i];
+        const auto& source = geometry.nodes[i];
+        // Equal matrices can hide opposite scale signs and a half-turn.
+        // A clip replacing only the rotation would then produce a different pose.
+        require(source.source_node == node.source_node && source.name == node.name &&
+                    source.parent == node.parent && source.mesh == node.mesh &&
+                    source.local == node.local,
+                "Character hierarchy mismatch");
+    }
+    // Rebuild the authoring view by a one-to-one mapping. Never let a repeated
+    // or out-of-range reference trigger another copy of a vertex buffer.
+    std::size_t index = 0;
+    for (std::size_t i = 0; i < geometry.meshes.size(); ++i) {
+        const auto& mesh = geometry.meshes[i];
+        const auto& primitives = character.geometry.meshes[i].primitives;
+        require(mesh.primitives.size() == primitives.size(), "Character primitive count mismatch");
+        for (std::size_t j = 0; j < primitives.size(); ++j) {
+            poll(stop);
+            require(index < geometry.primitives.size() && mesh.primitives[j] == index,
+                    "Invalid character primitive order");
+            auto& target = geometry.primitives[index++];
+            const auto& source = primitives[j];
+            reader.charge(source.vertices.size(), sizeof(GltfGeometryVertex));
+            reader.charge(source.indices.size(), sizeof(std::uint32_t));
+            target.vertices.reserve(source.vertices.size());
+            for (const auto& v : source.vertices)
+                target.vertices.push_back(
+                    {v.position, v.normal, v.tangent, v.texcoord0, v.texcoord1, v.color});
+            target.indices = source.indices;
+        }
+    }
+    require(index == geometry.primitives.size(), "Unexpected character primitives");
+    finish_payload(reader, appearance);
+    // The checked Tools inventory is sorted and includes every referenced material.
+    const auto& materials = appearance.materials.materials;
+    index = 0;
+    for (const auto& mesh : character.geometry.meshes)
+        for (const auto& primitive : mesh.primitives) {
+            const auto source = geometry.primitives[index++].source_material;
+            PreparedMaterial expected;
+            if (source) {
+                const auto found = std::ranges::lower_bound(materials, *source, {},
+                                                            &GltfMaterial::source_material);
+                require(found != materials.end() && found->source_material == *source,
+                        "Missing character material");
+                expected = {found->base_color, found->double_sided};
+            }
+            require(expected == primitive.material, "Character material mismatch");
+        }
+    return {std::move(character), std::move(appearance)};
+}
 } // namespace
 
 Result<GltfAsset> convert_gltf_asset(const GltfSourceInput& input,
@@ -828,47 +980,15 @@ Result<std::vector<std::byte>> encode_gltf_asset(const GltfAsset& asset, std::st
     return boundary<std::vector<std::byte>>("asset.gltf.asset.encode", [&] {
         poll(stop);
         validate_asset(asset, stop);
-        Writer writer{{}, stop};
-        writer.raw(bytes("SHKGLT01"));
-        writer.u32(gltf_asset_payload_version);
-        writer.raw(ContentDigest{}.bytes);
-        asset_body(writer, asset);
-        const auto digest = take(sha256(Bytes{writer.output}.subspan(header_bytes)));
-        std::copy(digest.bytes.begin(), digest.bytes.end(), writer.output.begin() + 12);
-        return std::move(writer.output);
+        return encode_payload(asset, {}, stop);
     });
 }
 Result<GltfAsset> decode_gltf_asset(Bytes payload, std::stop_token stop) {
     return boundary<GltfAsset>("asset.gltf.asset.decode", [&] {
-        poll(stop);
-        require(payload.size() >= header_bytes &&
-                    payload.size() <= gltf_asset_maximum_payload_bytes,
-                "Invalid glTF payload length");
-        Reader reader{payload, stop};
-        require(std::ranges::equal(reader.raw(8), bytes("SHKGLT01")) &&
-                    reader.integer(4) == gltf_asset_payload_version,
-                "Unsupported glTF asset payload version");
-        ContentDigest stored;
-        reader.digest(stored);
-        require(stored == take(sha256(payload.subspan(header_bytes))),
-                "glTF payload digest mismatch");
+        auto reader = open_payload(payload, "SHKGLT01", gltf_asset_payload_version, stop);
         GltfAsset asset{};
         asset_body(reader, asset);
-        require(reader.position == payload.size(), "Unreferenced trailing glTF payload bytes");
-        validate_asset(asset, stop);
-        // Source reports are bounded; charge both retained copies before making
-        // them. Capacity of transient validator containers is separate.
-        std::size_t report_bytes =
-            asset.geometry.source.resources.size() * sizeof(GltfResourceReference);
-        for (const auto& resource : asset.geometry.source.resources)
-            report_bytes +=
-                resource.mime_type.size() + (resource.path ? resource.path->text().size() : 0);
-        report_bytes += asset.geometry.source.diagnostics.size() * sizeof(std::string);
-        for (const auto& diagnostic : asset.geometry.source.diagnostics)
-            report_bytes += diagnostic.size();
-        reader.charge(report_bytes, 2);
-        asset.textures.source = asset.geometry.source;
-        asset.materials.source = asset.geometry.source;
+        finish_payload(reader, asset);
         return asset;
     });
 }
@@ -929,26 +1049,7 @@ Result<std::vector<std::byte>> GltfAssetImporter::import(const AssetImportInput&
                 "Invalid glTF importer source");
         take(detail::validate_target(input.target));
         const auto selected = settings(input.settings_json);
-        require(input.dependencies.size() == selected.resources.size(),
-                "glTF resource aliases must match direct dependencies exactly");
-        std::map<AssetId, const AssetImportDependency*> dependencies;
-        for (const auto& dependency : input.dependencies) {
-            require(dependency.kind == "gltf-resource" &&
-                        dependency.importer == "shark.gltf-resource" &&
-                        dependency.importer_version == 1 && dependency.payload_version == 1 &&
-                        dependencies.emplace(dependency.asset, &dependency).second,
-                    "glTF requires typed identity-only resource dependencies");
-        }
-        std::vector<GltfExternalSource> sources;
-        sources.reserve(selected.resources.size());
-        for (const auto& [path, id] : selected.resources) {
-            poll(input.stop);
-            const auto dependency = dependencies.find(id);
-            require(dependency != dependencies.end(),
-                    "glTF resource alias has no direct dependency");
-            const auto& value = *dependency->second;
-            sources.push_back({path, id, resource_body(value.payload, id, value.source_digest)});
-        }
+        const auto sources = capture_sources(input, selected);
         const auto asset = take(convert_gltf_asset(
             {selected.path, input.source, sources, input.stop}, {selected.scene}));
         return take(encode_gltf_asset(asset, input.stop));
@@ -958,15 +1059,64 @@ Result<void> GltfAssetImporter::validate_payload(const AssetArtifact& artifact) 
     return boundary<void>("asset.gltf.validate", [&] {
         descriptor(artifact, info());
         const auto asset = take(decode_gltf_asset(artifact.payload));
-        std::set<AssetId> dependencies;
-        for (const auto& dependency : artifact.dependencies)
-            require(dependencies.insert(dependency.asset).second,
-                    "Duplicate glTF artifact dependency");
-        for (const auto& resource : asset.geometry.source.resources)
-            require(!resource.asset || dependencies.contains(*resource.asset),
-                    "glTF payload refers to an undeclared dependency");
-        // Extra declared dependencies may be supplied ignored optional-extension
-        // resources. They still participate in the owner's keys and byte fences.
+        validate_dependencies(artifact, asset);
+    });
+}
+
+Result<CharacterAsset> convert_gltf_character(const GltfSourceInput& input, AssetId asset,
+                                              const GltfGeometrySettings& selection) {
+    return detail::convert_character_source(input, asset, selection, nullptr);
+}
+Result<GltfCharacterAsset> decode_gltf_character_asset(Bytes payload, std::stop_token stop) {
+    return boundary<GltfCharacterAsset>("asset.gltf.character.decode", [&] {
+        Bytes prepared;
+        return read_character(payload, stop, prepared);
+    });
+}
+Result<std::vector<std::byte>> prepare_character_asset(AssetId asset, Bytes payload) {
+    return boundary<std::vector<std::byte>>("content.character.prepare", [&] {
+        Bytes prepared;
+        const auto decoded = read_character(payload, {}, prepared);
+        require(decoded.character.geometry.asset == asset, "Character asset identity mismatch");
+        return std::vector<std::byte>(prepared.begin(), prepared.end());
+    });
+}
+const AssetImporterInfo& GltfCharacterImporter::info() const noexcept {
+    static const AssetImporterInfo value{"shark.gltf-character", 1, "gltf-character",
+                                         character_payload_version,
+                                         GltfAssetImporter{}.info().settings_schema_json};
+    return value;
+}
+Result<std::string> GltfCharacterImporter::normalize_settings(std::string_view json) const {
+    return GltfAssetImporter{}.normalize_settings(json);
+}
+Result<std::vector<std::byte>> GltfCharacterImporter::import(const AssetImportInput& input) {
+    return boundary<std::vector<std::byte>>("asset.gltf.character.import", [&] {
+        poll(input.stop);
+        require(input.kind == info().kind && input.target.side == AssetAudience::client &&
+                    input.source.size() <= asset_import_maximum_source_bytes,
+                "Expected a client glTF character source");
+        take(detail::validate_target(input.target));
+        const auto selected = settings(input.settings_json);
+        const auto sources = capture_sources(input, selected);
+        GltfAsset appearance{};
+        const auto character = take(
+            detail::convert_character_source({selected.path, input.source, sources, input.stop},
+                                             input.asset, {selected.scene}, &appearance));
+        validate_asset(appearance, input.stop);
+        const auto prepared = take(encode_character_asset(character));
+        return encode_payload(appearance, prepared, input.stop);
+    });
+}
+Result<void> GltfCharacterImporter::validate_payload(const AssetArtifact& artifact) const {
+    return boundary<void>("asset.gltf.character.validate", [&] {
+        descriptor(artifact, info());
+        require(artifact.target.side == AssetAudience::client,
+                "Expected a client character target");
+        const auto decoded = take(decode_gltf_character_asset(artifact.payload));
+        require(decoded.character.geometry.asset == artifact.asset,
+                "Character artifact identity mismatch");
+        validate_dependencies(artifact, decoded.appearance);
     });
 }
 } // namespace shark::tools

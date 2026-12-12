@@ -443,6 +443,16 @@ if(TARGET EngineTools)
     add_test(NAME shark.tools.gltf-assets COMMAND GltfAssetTests "[gltf-assets]" --rng-seed 1337)
     set_tests_properties(shark.tools.gltf-assets PROPERTIES LABELS "cpu;unit;tooling;integration" TIMEOUT 90)
 
+    add_executable(GltfCharacterTests gltf_character_tests.cpp character_asset_tests.cpp)
+    target_link_libraries(GltfCharacterTests PRIVATE EngineTools nlohmann_json::nlohmann_json Catch2::Catch2WithMain)
+    target_include_directories(GltfCharacterTests PRIVATE "${PROJECT_SOURCE_DIR}/engine_tools/src")
+    target_compile_definitions(GltfCharacterTests PRIVATE
+        SHARK_CHARACTER_FIXTURE_DIRECTORY="${PROJECT_SOURCE_DIR}/tests/fixtures/gltf_character")
+    shark_configure_target(GltfCharacterTests)
+    shark_classify_target(GltfCharacterTests test)
+    add_test(NAME shark.tools.gltf-character COMMAND GltfCharacterTests "[gltf-character]" --rng-seed 1337)
+    set_tests_properties(shark.tools.gltf-character PROPERTIES LABELS "cpu;unit;tooling;integration" TIMEOUT 90)
+
     add_executable(GltfImportTests gltf_import_tests.cpp)
     target_link_libraries(GltfImportTests PRIVATE EngineTools Catch2::Catch2WithMain)
     target_compile_definitions(GltfImportTests PRIVATE

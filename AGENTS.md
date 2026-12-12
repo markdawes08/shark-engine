@@ -54,7 +54,18 @@ native interactive checks to [BL-20D-UI-01](docs/backlog.md#deferred-items) and
 authorized 20e; unperformed checks remain NOT_RUN and full REQ-20 stays NOT_RUN.
 Preserve prior evidence and failures.
 
-**Current handoff: [M05g, connected authored-world acceptance](docs/handoffs/M05g-connected-world-acceptance.md).**
+**Current handoff: [M06a, skeletal character assets](docs/handoffs/M06a-character-assets.md).**
+Follow the [M06 checkpoints](docs/roadmap/character-animation-plan.md),
+[ADR 0070](docs/architecture/0070-character-assets.md) and
+[character contract](docs/character-assets.md). Keep static glTF separate from
+the explicit client character importer. Preserve dense parent-first nodes,
+palette order, inverse binds, split-vertex influences, exact local TRS, original
+clip keys and checked Core reload. The Tools cache retains the richer appearance.
+M06b is next for CPU pose evaluation, shortest-arc playback, loops and blending.
+Visual animation cannot authorize movement or gameplay effects. Full REQ-M06
+remains NOT_RUN and the manual UI pause still applies.
+
+The [M05g handoff](docs/handoffs/M05g-connected-world-acceptance.md) remains applicable.
 Follow [ADR 0069](docs/architecture/0069-connected-world-streaming.md), the
 [acceptance procedure](docs/seamless-world-acceptance.md) and
 [process contract](docs/region-process-execution.md). Real Server children stream
@@ -69,8 +80,7 @@ paths and preserve existing tolerances and native progress checks.
 Image v2 retains v1 compatibility. Staged cell-aligned origin changes must preserve
 complete global and packed native values exactly, including pending body targets.
 The gateway retains its original client frame and existing wire/session/replica
-identities. Post-effect capture/publication failures require recovery. M06 is next
-in manifest order under the existing UI backlog amendment. Full REQ-M05 stays
+identities. Post-effect capture/publication failures require recovery. Full REQ-M05 stays
 NOT_RUN for native World cells interaction under BL-M05D-UI-01; manual UI remains
 paused and independent backlog statuses are unchanged.
 

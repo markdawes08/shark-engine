@@ -46,8 +46,10 @@ policy. Required extensions reject by name; optional extensions produce bounded
 diagnostics. 12d adds usable core fallback for optional compressed texture sources:
 recognized extension-only images are omitted from effective core resources, while
 every core image reference retains its checks. See the [asset contract](gltf-assets.md).
-Unsupported skins/animations/morph
-content rejects. Camera/light content has explicit diagnostics, retaining later
+Static inspection and conversion reject skins, animations and morphs. Only the
+[character importer](character-assets.md) enables bounded skins and TRS clips
+on the shared source reader. Morphs remain unsupported in both profiles.
+Camera/light content has explicit diagnostics, retaining later
 engine component ownership.
 
 | Bound | Fixed limit |

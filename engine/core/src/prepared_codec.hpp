@@ -17,11 +17,17 @@
 #include <utility>
 #include <vector>
 
-// Small private wire primitives shared by the two prepared development formats.
+namespace shark {
+struct PreparedMeshAsset;
+}
+
+// Small private wire primitives shared by the prepared development formats.
 // These do not parse authoring source or define the later cooked format.
 namespace shark::prepared_detail {
 
 using Bytes = std::span<const std::byte>;
+// Check nested geometry without serializing it or imposing a wire-size limit.
+[[nodiscard]] Result<std::size_t> validated_mesh_bytes(const PreparedMeshAsset& asset);
 inline constexpr std::size_t envelope_bytes = 44;
 struct Failure {
     Error error;

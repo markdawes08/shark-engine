@@ -19,6 +19,7 @@ const corpus = {
                   'sparse.gltf', 'repaired-indices.gltf'],
     gltf_geometry: ['shared-strip.gltf', 'embedded-strip.gltf', 'shared-strip.glb'],
     gltf_textures: ['external.gltf', 'embedded.gltf', 'embedded.glb'],
+    gltf_character: ['rig.gltf'],
 };
 
 function requireThat(condition, message) {

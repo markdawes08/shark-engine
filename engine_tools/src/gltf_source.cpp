@@ -3,6 +3,7 @@
 #include "shark/tools/gltf_materials.hpp"
 #include "shark/tools/gltf_textures.hpp"
 
+#include "gltf_character_geometry.hpp"
 #include "gltf_image_decoder.hpp"
 #include "gltf_source_test_port.hpp"
 #include "source_json.hpp"
@@ -317,6 +318,7 @@ struct Accessor {
 
 struct Inspection {
     const GltfSourceInput& input;
+    const bool character;
     Container source;
     Json document;
     GltfSourceInspection result;
@@ -334,9 +336,10 @@ struct Inspection {
     std::size_t resolved_bytes{};
     std::size_t accessor_elements{};
 
-    explicit Inspection(const GltfSourceInput& value)
-        : input(value), source(container(value)), document(parse_json(source.json)),
-          result{source.kind, {}, {}, {}, {}}, used(value.external_sources.size(), false) {}
+    explicit Inspection(const GltfSourceInput& value, bool character_profile = false)
+        : input(value), character(character_profile), source(container(value)),
+          document(parse_json(source.json)), result{source.kind, {}, {}, {}, {}},
+          used(value.external_sources.size(), false) {}
 
     void charge(std::size_t count) {
         if (count > gltf_source_maximum_table_entries ||
@@ -592,7 +595,8 @@ struct Inspection {
         if (array(document, "buffers").size() + array(document, "images").size() >
             gltf_source_maximum_resources)
             fail("glTF resource references exceed their bound");
-        if (!array(document, "skins").empty() || !array(document, "animations").empty())
+        if (!character &&
+            (!array(document, "skins").empty() || !array(document, "animations").empty()))
             fail("Skins and animations are outside the static glTF profile");
         const auto& required = array(document, "extensionsRequired");
         if (!required.empty())
@@ -882,10 +886,19 @@ struct Inspection {
                     accessors[index(attributes.at("POSITION"), accessors.size())];
                 if (position.type != "VEC3" || position.component != 5126)
                     fail("glTF POSITION requires floating point VEC3 data");
+                if (character &&
+                    attributes.contains("JOINTS_0") != attributes.contains("WEIGHTS_0"))
+                    fail("glTF skin requires paired JOINTS_0 and WEIGHTS_0 attributes");
                 for (const auto& [name, attribute] : attributes.items()) {
-                    if (name == "JOINTS_0" || name == "WEIGHTS_0" || name == "JOINTS_1" ||
-                        name == "WEIGHTS_1")
+                    if (!character && (name == "JOINTS_0" || name == "WEIGHTS_0" ||
+                                       name == "JOINTS_1" || name == "WEIGHTS_1"))
                         fail("Skin vertex attributes are outside the static glTF profile");
+                    if (character &&
+                        (name.starts_with("JOINTS_") || name.starts_with("WEIGHTS_"))) {
+                        if (name != "JOINTS_0" && name != "WEIGHTS_0")
+                            fail("Additional glTF skin influence sets are unsupported");
+                        skin_attribute(index(attribute, accessors.size()), name == "JOINTS_0");
+                    }
                     const auto& accessor = accessors[index(attribute, accessors.size())];
                     if (accessor.count != position.count)
                         fail("glTF primitive attribute counts disagree");
@@ -921,8 +934,13 @@ struct Inspection {
         std::vector<std::optional<std::size_t>> parents(nodes.size());
         for (std::size_t i = 0; i < nodes.size(); ++i) {
             const auto& node = nodes[i];
-            if (node.contains("skin") || node.contains("weights"))
+            if ((!character && node.contains("skin")) || node.contains("weights"))
                 fail("Skin or morph node data is outside the static glTF profile");
+            if (node.contains("skin")) {
+                if (!node.contains("mesh"))
+                    fail("A glTF skin binding requires a mesh");
+                static_cast<void>(index(node.at("skin"), array(document, "skins").size()));
+            }
             if (node.contains("matrix") && (node.contains("translation") ||
                                             node.contains("rotation") || node.contains("scale")))
                 fail("glTF node cannot combine matrix and TRS transforms");
@@ -1001,6 +1019,8 @@ struct Inspection {
                 static_cast<void>(index(texture.at("sampler"), result.counts.samplers));
         }
     }
+    void skin_attribute(std::size_t position, bool joints) const;
+    void character_tables();
     void parser() {
         cancelled(input.stop);
         // Parsed core JSON has already passed all native index/range checks.
@@ -1043,6 +1063,8 @@ struct Inspection {
         accessor_tables();
         meshes();
         graph();
+        if (character)
+            character_tables();
         parser();
     }
     GltfSourceInspection run() {
@@ -1050,6 +1072,112 @@ struct Inspection {
         return std::move(result);
     }
 };
+
+void Inspection::skin_attribute(std::size_t position, bool joints) const {
+    const auto& accessor = accessors[position];
+    const auto normalized = array(document, "accessors")[position].value("normalized", false);
+    const bool unsigned_integer = accessor.component == 5121 || accessor.component == 5123;
+    if (accessor.type != "VEC4" ||
+        (joints ? (!unsigned_integer || normalized)
+                : !(accessor.component == 5126 || (unsigned_integer && normalized))))
+        fail(joints
+                 ? "glTF JOINTS_0 requires unnormalized unsigned byte or short VEC4 data"
+                 : "glTF WEIGHTS_0 requires float or normalized unsigned byte or short VEC4 data");
+    if (accessor.view) {
+        const auto& view = views[*accessor.view];
+        // All supported VEC4 records also have a four-aligned implicit stride.
+        if (accessor.offset % 4 != 0 || add(view.offset, accessor.offset) % 4 != 0 ||
+            (view.has_target &&
+             integer(array(document, "bufferViews")[*accessor.view].at("target")) != 34962))
+            fail("Invalid glTF skin attribute alignment or bufferView target");
+    }
+}
+
+// Bound nested skin and clip tables and validate every reference before cgltf
+// parses the character profile. Limit expanded keys by channel, even when many
+// channels share one sampler or one source accessor.
+void Inspection::character_tables() {
+    const auto& skins = array(document, "skins");
+    const auto& clips = array(document, "animations");
+    if (skins.empty() || skins.size() > character_maximum_skins ||
+        clips.size() > character_maximum_clips)
+        fail("glTF character skin or animation inventory is outside its bounds");
+    const auto data_accessor = [&](const Json& value) -> const Accessor& {
+        const auto& accessor = accessors[index(value, accessors.size())];
+        if (accessor.view && (views[*accessor.view].has_stride || views[*accessor.view].has_target))
+            fail("Inverse binds and animation data require unstrided, untargeted bufferViews");
+        return accessor;
+    };
+    for (const auto& skin : skins) {
+        cancelled(input.stop);
+        const auto& joints = array(skin, "joints");
+        if (joints.empty() || joints.size() > character_maximum_joints)
+            fail("glTF skin requires between 1 and 128 joints");
+        charge(joints.size());
+        std::set<std::size_t> unique;
+        for (const auto& joint : joints)
+            if (!unique.insert(index(joint, result.counts.nodes)).second)
+                fail("glTF skin contains a duplicate joint");
+        if (skin.contains("skeleton"))
+            static_cast<void>(index(skin.at("skeleton"), result.counts.nodes));
+        if (skin.contains("inverseBindMatrices")) {
+            const auto& matrices = data_accessor(skin.at("inverseBindMatrices"));
+            if (matrices.type != "MAT4" || matrices.component != 5126 ||
+                matrices.count < joints.size())
+                fail("glTF inverse binds require a float MAT4 for every joint");
+        }
+    }
+    std::size_t tracks = 0;
+    std::size_t keys = 0;
+    for (const auto& clip : clips) {
+        const auto& samplers = array(clip, "samplers");
+        const auto& channels = array(clip, "channels");
+        if (samplers.empty() || channels.empty() ||
+            channels.size() > character_maximum_tracks - tracks)
+            fail("glTF animation sampler or channel inventory is outside its bounds");
+        tracks += channels.size();
+        charge(samplers.size());
+        charge(channels.size());
+        for (const auto& sampler : samplers) {
+            cancelled(input.stop);
+            object(sampler);
+            if (sampler.contains("interpolation")) {
+                const auto interpolation = string(sampler.at("interpolation"), 32);
+                if (interpolation != "LINEAR" && interpolation != "STEP")
+                    fail("Unsupported glTF animation interpolation: " + interpolation);
+            }
+            const auto& times = data_accessor(sampler.at("input"));
+            const auto& values = data_accessor(sampler.at("output"));
+            if (times.component != 5126 || times.type != "SCALAR" || times.count != values.count)
+                fail("glTF animation requires matching float scalar times and key values");
+        }
+        for (const auto& channel : channels) {
+            cancelled(input.stop);
+            object(channel);
+            const auto& sampler = samplers[index(channel.at("sampler"), samplers.size())];
+            const auto& target = channel.at("target");
+            object(target);
+            const auto node = index(target.at("node"), result.counts.nodes);
+            if (array(document, "nodes")[node].contains("matrix"))
+                fail("glTF animation cannot target a matrix node");
+            const auto path = string(target.at("path"), 32);
+            if (path != "translation" && path != "rotation" && path != "scale")
+                fail("Unsupported glTF animation target path: " + path);
+            const auto& values = data_accessor(sampler.at("output"));
+            if (path == "rotation") {
+                const auto& descriptor =
+                    array(document, "accessors")[integer(sampler.at("output"))];
+                if (values.type != "VEC4" ||
+                    (values.component != 5126 && !descriptor.value("normalized", false)))
+                    fail("glTF rotation keys require float or normalized byte or short VEC4 data");
+            } else if (values.type != "VEC3" || values.component != 5126)
+                fail("glTF translation and scale keys require float VEC3 data");
+            if (values.count > character_maximum_keys - keys)
+                fail("glTF animation keys exceed their aggregate bound");
+            keys += values.count;
+        }
+    }
+}
 
 // Geometry stays on the validated source owner. No parser/data pointer crosses
 // this boundary, and neither cgltf's aligned reads nor its file helpers are used.
@@ -1062,6 +1190,9 @@ struct GeometryConversion {
     std::size_t work_items{};
     std::size_t vertices{};
     std::size_t indices{};
+    // Character-only output vertex correspondence. Empty rows retain the
+    // original vertex order. Split rows own the surviving source corner list.
+    std::vector<std::vector<std::uint32_t>> source_corners{};
 
     void charge(std::size_t bytes) {
         if (bytes > gltf_geometry_maximum_output_bytes - output_bytes)
@@ -1242,6 +1373,8 @@ struct GeometryConversion {
             if (semantic == "POSITION" || semantic == "NORMAL" || semantic == "TANGENT" ||
                 semantic == "TEXCOORD_0" || semantic == "TEXCOORD_1" || semantic == "COLOR_0")
                 continue;
+            if (source.character && (semantic == "JOINTS_0" || semantic == "WEIGHTS_0"))
+                continue;
             if (!semantic.starts_with('_'))
                 fail("Unsupported glTF vertex semantic: " + semantic);
             source.diagnostic("Ignored custom glTF vertex attribute: " + semantic);
@@ -1290,6 +1423,13 @@ struct GeometryConversion {
             components += 2;
         if (color)
             components += source.accessors[*color].type == "VEC3" ? 3U : 4U;
+        if (source.character) {
+            charge(sizeof(std::vector<std::uint32_t>));
+            if (split)
+                charge(multiply(triangle_indices, sizeof(std::uint32_t)));
+            if (attributes.contains("JOINTS_0"))
+                components += 8;
+        }
         work(add(multiply(count, components), add(source_count, triangle_indices)));
 
         GltfGeometryPrimitive converted;
@@ -1475,6 +1615,11 @@ struct GeometryConversion {
         }
         if (degenerate_uv)
             source.diagnostic("Used orthogonal fallback for degenerate glTF tangent UVs");
+        if (source.character) {
+            source_corners.emplace_back();
+            if (split)
+                source_corners.back() = std::move(triangles);
+        }
         converted.bounds = *bounds;
         return converted;
     }
@@ -1499,6 +1644,8 @@ struct GeometryConversion {
             const auto& rotation = value.at("rotation");
             local.rotation = math::Quat{rotation[3].get<double>(), rotation[0].get<double>(),
                                         rotation[1].get<double>(), rotation[2].get<double>()};
+            if (source.character && std::abs(glm::length(local.rotation) - 1.0) > 1e-4)
+                fail("glTF character rest rotation must be a unit quaternion");
         }
         return take(canonicalize_transform(local));
     }
@@ -2086,6 +2233,300 @@ struct MaterialConversion {
     }
 };
 
+struct CharacterConversion {
+    GeometryConversion& conversion;
+    const GltfGeometry& geometry;
+    Inspection& source;
+    std::string& field;
+    std::map<std::size_t, std::uint32_t> node_indices{};
+    std::size_t bytes{sizeof(CharacterAsset)};
+
+    void charge(std::size_t count, std::size_t size) {
+        const auto amount = multiply(count, size);
+        if (amount > character_maximum_decoded_bytes - bytes)
+            fail("glTF character exceeds its decoded byte bound");
+        bytes += amount;
+    }
+    std::string name(const Json& value) {
+        auto text = value.contains("name") ? string(value.at("name"), character_maximum_name_bytes)
+                                           : std::string{};
+        charge(text.size() + 1, 1);
+        return text;
+    }
+    std::uint32_t node_index(const Json& reference) const {
+        const auto found = node_indices.find(integer(reference));
+        if (found == node_indices.end())
+            fail("glTF joint, skeleton or animation target is outside the selected scene");
+        return found->second;
+    }
+    CharacterSkin skin(std::size_t source_index) {
+        field = "skins[" + std::to_string(source_index) + "]";
+        const auto& value = array(source.document, "skins")[source_index];
+        const auto& joints = array(value, "joints");
+        CharacterSkin result;
+        result.source_skin = static_cast<std::uint32_t>(source_index);
+        result.name = name(value);
+        if (value.contains("skeleton"))
+            result.skeleton = node_index(value.at("skeleton"));
+        charge(joints.size(), sizeof(std::uint32_t) + sizeof(math::Mat4));
+        result.joints.reserve(joints.size());
+        result.inverse_bind_matrices.reserve(joints.size());
+        const auto* accessor = value.contains("inverseBindMatrices")
+                                   ? &source.accessors[integer(value.at("inverseBindMatrices"))]
+                                   : nullptr;
+        for (std::size_t i = 0; i < joints.size(); ++i) {
+            conversion.poll(i);
+            result.joints.push_back(node_index(joints[i]));
+            math::Mat4 matrix{1.0};
+            if (accessor) {
+                const auto data = conversion.element(*accessor, i);
+                if (data.empty())
+                    fail("glTF sparse inverse bind has a singular zero base");
+                for (int column = 0; column < 4; ++column)
+                    for (int row = 0; row < 4; ++row) {
+                        const auto offset = static_cast<std::size_t>(column * 4 + row) * 4;
+                        matrix[column][row] = std::bit_cast<float>(little(data, offset, 4));
+                    }
+            }
+            result.inverse_bind_matrices.push_back(matrix);
+        }
+        return result;
+    }
+
+    CharacterPrimitive influences(std::size_t primitive_index, std::size_t palette_size) {
+        const auto& primitive = geometry.primitives[primitive_index];
+        field = "meshes[" + std::to_string(primitive.source_mesh) + "].primitives[" +
+                std::to_string(primitive.source_primitive) + "]";
+        const auto& mesh = array(source.document, "meshes")[primitive.source_mesh];
+        const auto& attributes =
+            array(mesh, "primitives")[primitive.source_primitive].at("attributes");
+        if (attributes.contains("JOINTS_0") != (palette_size != 0))
+            fail("glTF JOINTS_0 and WEIGHTS_0 must match the mesh skin binding");
+        if (!palette_size)
+            return {};
+        const auto& joints = source.accessors[integer(attributes.at("JOINTS_0"))];
+        const auto& weights = source.accessors[integer(attributes.at("WEIGHTS_0"))];
+        charge(primitive.vertices.size(), sizeof(CharacterInfluence));
+        // Check all source vertices, including discarded faces and unreferenced
+        // vertices. Geometry already charged their eight scalar reads and bounded
+        // the source count and retained split-corner inventory.
+        std::vector<CharacterInfluence> base(joints.count);
+        for (std::size_t i = 0; i < joints.count; ++i) {
+            conversion.poll(i);
+            const auto joint_data = conversion.element(joints, i);
+            const auto weight_data = conversion.element(weights, i);
+            if (weight_data.empty())
+                fail("glTF skin has a zero weight sum");
+            auto& influence = base[i];
+            std::uint32_t integer_sum = 0;
+            double sum = 0;
+            for (std::size_t j = 0; j < 4; ++j) {
+                const auto joint =
+                    joint_data.empty()
+                        ? 0U
+                        : little(joint_data, j * joints.component_bytes, joints.component_bytes);
+                if (joint >= palette_size)
+                    fail("glTF joint index is outside a bound skin palette");
+                const auto raw =
+                    little(weight_data, j * weights.component_bytes, weights.component_bytes);
+                const auto weight =
+                    weights.component == 5126 ? std::bit_cast<float>(raw) : static_cast<float>(raw);
+                if (!std::isfinite(weight) || weight < 0.0F ||
+                    (weights.component == 5126 && weight > 1.0F))
+                    fail("glTF skin weights must be finite and in the unit interval");
+                if (weight > 0.0F)
+                    for (std::size_t k = 0; k < j; ++k)
+                        if (influence.weights[k] > 0.0F && influence.joints[k] == joint)
+                            fail("glTF vertex repeats a positively weighted joint");
+                influence.joints[j] = static_cast<std::uint16_t>(joint);
+                influence.weights[j] = weight;
+                sum += weight;
+                if (weights.component != 5126)
+                    integer_sum += raw;
+            }
+            if (weights.component == 5126
+                    ? std::abs(sum - 1.0) > 1e-5
+                    : integer_sum != (weights.component == 5121 ? 255U : 65535U))
+                fail("glTF skin weights are not normalized");
+            for (auto& w : influence.weights)
+                w = w == 0.0F ? 0.0F : static_cast<float>(w / sum);
+        }
+        const auto& corners = conversion.source_corners[primitive_index];
+        if (corners.empty())
+            return {std::move(base)};
+        CharacterPrimitive result;
+        result.influences.reserve(corners.size());
+        for (std::size_t i = 0; i < corners.size(); ++i) {
+            conversion.poll(i);
+            result.influences.push_back(base[corners[i]]);
+        }
+        return result;
+    }
+    std::array<float, 4> rotation(std::size_t accessor_index, std::size_t key) const {
+        const auto& accessor = source.accessors[accessor_index];
+        const auto type = accessor.component;
+        const auto data = conversion.element(accessor, key);
+        if (data.empty())
+            fail("glTF rotation key has a zero quaternion");
+        const double denominator = type == 5120   ? 127.0
+                                   : type == 5121 ? 255.0
+                                   : type == 5122 ? 32767.0
+                                                  : 65535.0;
+        std::array<float, 4> value{};
+        double squared = 0.0;
+        for (std::size_t i = 0; i < value.size(); ++i) {
+            const auto raw = little(data, i * accessor.component_bytes, accessor.component_bytes);
+            double component;
+            if (type == 5126)
+                component = std::bit_cast<float>(raw);
+            else {
+                const double integer_component =
+                    type == 5120 ? static_cast<double>(
+                                       std::bit_cast<std::int8_t>(static_cast<std::uint8_t>(raw)))
+                    : type == 5122 ? static_cast<double>(std::bit_cast<std::int16_t>(
+                                         static_cast<std::uint16_t>(raw)))
+                                   : static_cast<double>(raw);
+                component = std::max(-1.0, integer_component / denominator);
+            }
+            squared += component * component;
+            value[i] = static_cast<float>(component);
+        }
+        // For four rounded components the maximum norm error is one full
+        // quantization step. Keep the existing float unit check as a floor.
+        const auto tolerance = type == 5126 ? 1e-4 : std::max(1e-4, 1.0 / denominator);
+        const auto norm = std::sqrt(squared);
+        if (!std::isfinite(norm) || std::abs(norm - 1.0) > tolerance)
+            fail("glTF rotation key is not a unit quaternion");
+        for (auto& v : value)
+            v = v == 0.0F ? 0.0F : static_cast<float>(v / norm);
+        return value;
+    }
+    CharacterTrack track(const Json& channel, const Json& sampler) {
+        const auto& target = channel.at("target");
+        CharacterTrack result;
+        result.node = node_index(target.at("node"));
+        const auto& path = target.at("path");
+        result.path = path == "translation" ? CharacterPath::translation
+                      : path == "rotation"  ? CharacterPath::rotation
+                                            : CharacterPath::scale;
+        result.interpolation =
+            sampler.contains("interpolation") && sampler.at("interpolation") == "STEP"
+                ? CharacterInterpolation::step
+                : CharacterInterpolation::linear;
+        const auto times = integer(sampler.at("input"));
+        const auto values = integer(sampler.at("output"));
+        const auto count = source.accessors[times].count;
+        charge(count, sizeof(CharacterKey));
+        result.keys.reserve(count);
+        for (std::size_t i = 0; i < count; ++i) {
+            conversion.poll(i);
+            const auto time = conversion.values(times, i, 1)[0];
+            const auto value = result.path == CharacterPath::rotation
+                                   ? rotation(values, i)
+                                   : conversion.values(values, i, 3);
+            result.keys.push_back({time, value});
+        }
+        const auto& descriptor = array(source.document, "accessors")[times];
+        const auto check_bound = [&](const char* bound, float expected) {
+            const auto& values_json = array(descriptor, bound);
+            if (values_json.size() != 1 || !values_json[0].is_number())
+                fail("glTF animation times require scalar min and max bounds");
+            const auto declared = values_json[0].get<double>();
+            if (declared < 0.0 || declared > character_maximum_duration_seconds ||
+                static_cast<float>(declared) != expected)
+                fail("glTF animation time bounds disagree with effective keys");
+        };
+        check_bound("min", result.keys.front().time);
+        check_bound("max", result.keys.back().time);
+        return result;
+    }
+
+    CharacterAsset run(PreparedMeshAsset prepared) {
+        CharacterAsset result{std::move(prepared), {}, {}, {}, {}};
+        charge(geometry.meshes.size(), sizeof(PreparedMesh) + sizeof(CharacterMesh));
+        charge(geometry.primitives.size(), sizeof(PreparedPrimitive) + sizeof(CharacterPrimitive));
+        for (const auto& primitive : geometry.primitives) {
+            charge(primitive.vertices.size(), sizeof(PreparedVertex));
+            charge(primitive.indices.size(), sizeof(std::uint32_t));
+        }
+        const auto& nodes = array(source.document, "nodes");
+        charge(geometry.nodes.size(), sizeof(CharacterNode));
+        result.nodes.reserve(geometry.nodes.size());
+        std::set<std::size_t> used_skins;
+        for (std::size_t i = 0; i < geometry.nodes.size(); ++i) {
+            conversion.poll(i);
+            const auto source_node = geometry.nodes[i].source_node;
+            node_indices.emplace(source_node, static_cast<std::uint32_t>(i));
+            if (nodes[source_node].contains("skin"))
+                used_skins.insert(integer(nodes[source_node].at("skin")));
+        }
+        std::map<std::size_t, std::uint32_t> skin_indices;
+        charge(used_skins.size(), sizeof(CharacterSkin));
+        result.skins.reserve(used_skins.size());
+        for (const auto source_skin : used_skins) {
+            skin_indices.emplace(source_skin, static_cast<std::uint32_t>(result.skins.size()));
+            result.skins.push_back(skin(source_skin));
+        }
+        // The minimum bound palette checks every instance without rereading
+        // a shared mesh for each node or discarding invalid unreferenced slots.
+        std::vector<std::optional<std::size_t>> palettes(geometry.meshes.size());
+        for (const auto& node : geometry.nodes) {
+            conversion.poll(result.nodes.size());
+            field = "nodes[" + std::to_string(node.source_node) + "]";
+            const auto& value = nodes[node.source_node];
+            CharacterNode converted;
+            converted.source_node = static_cast<std::uint32_t>(node.source_node);
+            converted.name = name(value);
+            converted.local = node.local;
+            if (node.parent)
+                converted.parent = static_cast<std::uint32_t>(*node.parent);
+            if (node.mesh) {
+                converted.mesh = static_cast<std::uint32_t>(*node.mesh);
+                std::size_t size = 0;
+                if (value.contains("skin")) {
+                    converted.skin = skin_indices.at(integer(value.at("skin")));
+                    size = result.skins[*converted.skin].joints.size();
+                }
+                auto& minimum = palettes[*node.mesh];
+                if (minimum && ((*minimum == 0) != (size == 0)))
+                    fail("glTF mesh cannot mix rigid and skinned bindings");
+                minimum = minimum ? std::min(*minimum, size) : size;
+            }
+            result.nodes.push_back(std::move(converted));
+        }
+        result.meshes.reserve(geometry.meshes.size());
+        for (const auto& mesh : geometry.meshes) {
+            CharacterMesh converted;
+            converted.primitives.reserve(mesh.primitives.size());
+            const auto palette = palettes[result.meshes.size()].value();
+            for (const auto primitive : mesh.primitives) {
+                conversion.poll();
+                converted.primitives.push_back(influences(primitive, palette));
+            }
+            result.meshes.push_back(std::move(converted));
+        }
+        const auto& clips = array(source.document, "animations");
+        charge(clips.size(), sizeof(CharacterClip));
+        result.clips.reserve(clips.size());
+        for (std::size_t i = 0; i < clips.size(); ++i) {
+            field = "animations[" + std::to_string(i) + "]";
+            const auto& channels = array(clips[i], "channels");
+            const auto& samplers = array(clips[i], "samplers");
+            CharacterClip clip{static_cast<std::uint32_t>(i), name(clips[i]), {}};
+            charge(channels.size(), sizeof(CharacterTrack));
+            clip.tracks.reserve(channels.size());
+            for (const auto& channel : channels)
+                clip.tracks.push_back(track(channel, samplers[integer(channel.at("sampler"))]));
+            result.clips.push_back(std::move(clip));
+        }
+        field.clear();
+        conversion.poll();
+        take(validate_character_asset(result));
+        conversion.poll();
+        return result;
+    }
+};
+
 void precharge(const GltfSourceInput& input) {
     cancelled(input.stop);
     if (input.bytes.empty() || input.bytes.size() > gltf_source_maximum_file_bytes ||
@@ -2107,6 +2548,53 @@ void precharge(const GltfSourceInput& input) {
 } // namespace
 
 namespace detail {
+Result<CharacterAsset> convert_character_source(const GltfSourceInput& input, AssetId asset,
+                                                const GltfGeometrySettings& settings,
+                                                GltfAsset* appearance) {
+    constexpr auto operation = "asset.gltf.character.convert";
+    std::string field;
+    try {
+        precharge(input);
+        Inspection source{input, true};
+        source.prepare();
+        GeometryConversion conversion{source, settings, field};
+        auto geometry = conversion.run();
+        // All three conversions consume the same immutable validated snapshot.
+        // Each takes ownership of its own bounded report.
+        source.result = geometry.source;
+        const GltfMaterialSettings material_settings{settings.scene};
+        auto materials = MaterialConversion{source, material_settings, field}.run();
+        source.result = geometry.source;
+        const GltfTextureSettings texture_settings{settings.scene};
+        auto textures = TextureConversion{source, texture_settings, field}.run();
+        auto prepared = take(prepare_gltf_geometry(asset, geometry, materials));
+        auto character =
+            CharacterConversion{conversion, geometry, source, field}.run(std::move(prepared));
+        if (appearance)
+            *appearance = GltfAsset{std::move(geometry), std::move(textures), std::move(materials)};
+        return character;
+    } catch (Failure& failure) {
+        failure.error.context.operation = operation;
+        failure.error.context.path = input.path.text();
+        failure.error.context.asset_id = asset.value().to_string();
+        if (!field.empty())
+            failure.error.message = field + ": " + failure.error.message;
+        return std::move(failure.error);
+    } catch (const Json::exception&) {
+        return Error{ErrorCode::invalid_configuration,
+                     "Malformed glTF character fields: " + field,
+                     {.operation = operation,
+                      .path = input.path.text(),
+                      .asset_id = asset.value().to_string()}};
+    } catch (...) {
+        return Error{ErrorCode::execution_failed,
+                     "glTF character conversion or allocation failed: " + field,
+                     {.operation = operation,
+                      .path = input.path.text(),
+                      .asset_id = asset.value().to_string()}};
+    }
+}
+
 void gltf_fail_allocation(std::optional<std::size_t> position) noexcept {
     failed_allocation = position;
     allocation_attempts = 0;

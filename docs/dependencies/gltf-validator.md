@@ -49,6 +49,8 @@ There are no issue suppression or severity overrides.
 The twelve saved source/geometry/texture `.gltf`/`.glb` inputs cover external,
 base64 and binary-chunk storage, sparse values and repaired indices, shared
 strips, negative/nonuniform transforms, PNG references and core texture roles.
+M06a adds a thirteenth saved input, the original [two-joint strip](../../tests/fixtures/gltf_character/README.md)
+with an external buffer, inverse binds and two animation channels.
 Three in-memory controls require named errors for an oversized accessor, a
 missing image and an inconsistent GLB length. Reports retain all issues; only
 the documented generated-tangent warning is accepted on positive fixtures.

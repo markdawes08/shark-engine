@@ -155,7 +155,11 @@ TEST_CASE("Editor asset catalog is bounded revision paged and source presence is
         work.fixture.add(index, index != 11);
     work.inventory();
     accepted(work.panel.refresh_importers());
-    CHECK(work.panel.importers().size() == 3);
+    CHECK(work.panel.importers().size() == 4);
+    CHECK(std::any_of(
+        work.panel.importers().begin(), work.panel.importers().end(), [](const auto& importer) {
+            return importer.id == "shark.gltf-character" && importer.kind == "gltf-character";
+        }));
     CHECK(std::any_of(work.panel.importers().begin(), work.panel.importers().end(),
                       [](const auto& importer) { return importer.id == "shark.bytes"; }));
     REQUIRE(work.panel.page());

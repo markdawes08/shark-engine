@@ -1,6 +1,6 @@
 {
   "schema_version": 3,
-  "current_assignment": "M05",
+  "current_assignment": "M06",
   "qualification_profile": "current-machine",
   "scope_document": "docs/architecture/0010-current-machine-scope.md",
   "product_profile": "seamless-open-world-mmorpg",
@@ -871,7 +871,7 @@
       "planned_fixture": "SkinnedCharacterProfile, AnimationBlendLOD, MMOWorld/Crowd32 and AnimatedOriginCorrection fixtures.",
       "verification": {
         "status": "NOT_RUN",
-        "reason": "Planning amendment only; MMORPG implementation and qualification belong to M06. No server/network/persistence/streaming/load result is claimed."
+        "reason": "M06a implements explicit client glTF character import, bounded skins and TRS clip storage, shared importer discovery, last-valid replacement and independent Core reload. See docs/handoffs/M06a-character-assets.md. Full REQ-M06 remains NOT_RUN pending playback, rendering, attachments, replicated state, LOD, authoring and connected crowd acceptance."
       }
     },
     {
@@ -1012,6 +1012,17 @@
   ],
   "implemented_surface": {
     "features": [
+      {
+        "id": "tools.gltf-character",
+        "name": "Skeletal glTF import, checked clip data and Core character reload",
+        "requirement_ids": ["REQ-M06"],
+        "test_ids": ["shark.tools.gltf-character", "shark.tools.gltf-import", "shark.tools.authoring-import-process", "shark.editor.assets"],
+        "test_sources": ["tests/gltf_character_tests.cpp", "tests/character_asset_tests.cpp", "tests/gltf_import_tests.cpp", "tools/tests/test_authoring_import_process.py", "tests/editor_asset_panel_tests.cpp"],
+        "fixtures": ["tests/fixtures/gltf_character/rig.gltf", "tests/fixtures/gltf_character/rig.bin", "tests/fixtures/gltf_character/LICENSE", "tests/fixtures/gltf_textures/gamma-alpha.png", "docs/character-assets.md"],
+        "fixture_reason": "Original two-joint strip and independent expected node, bind, weight and clip data exercise selected-scene conversion, 128-joint and four-lane limits, signed rotation, sparse weights, GLB tangent generation, parser failure cleanup, rehashed malformed values, cache replacement and Core reload.",
+        "external_fixture_reason": "Private parser allocation injection, real resource files, retained jobs, Editor panel discovery and a public terminal process exercise the existing authoring commands. No new component, command, Lua binding or FeatureWorld case is introduced. Rendering and playback remain separate checkpoints.",
+        "featureworld_cases": []
+      },
       {
         "id": "server.connected-world-streaming",
         "name": "Authored live cell streaming, native pursuit and lossless process-frame handoffs",

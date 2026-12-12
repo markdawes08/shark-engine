@@ -1,9 +1,11 @@
 // Original Shark-authored offline fixtures; MIT. The PNG bytes also appear in
 // fixtures/gltf_textures/gamma-alpha.png and its stdlib generator.
 #include "shark/tools/gltf_asset.hpp"
+#include "shark/tools/gltf_character.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <bit>
@@ -168,6 +170,7 @@ struct Fixture {
     fs::path root =
         fs::temp_directory_path() / ("shark-gltf-import-" + take(generate_stable_id()).to_string());
     GatedGltf gltf;
+    GltfCharacterImporter character;
     GltfResourceImporter resource;
     ByteAssetImporter bytes;
     std::unique_ptr<ProjectFiles> files;
@@ -192,7 +195,7 @@ struct Fixture {
     }
     void reopen() {
         imports.reset();
-        const std::array<AssetImporter*, 3> registry{&gltf, &resource, &bytes};
+        const std::array<AssetImporter*, 4> registry{&gltf, &character, &resource, &bytes};
         imports = take(AssetImports::open(*files, *catalog, id<ProjectId>(1), registry));
     }
     ProjectPath source(unsigned number) const {
@@ -381,6 +384,101 @@ TEST_CASE("glTF embedded images and geometry publish without invented dependency
     const auto artifact = f.artifact(summary.root_key);
     CHECK(artifact.dependencies.empty());
     check_asset(take(decode_gltf_asset(artifact.payload)));
+    CHECK_FALSE(decode_gltf_character_asset(artifact.payload));
+}
+
+TEST_CASE("Character jobs preserve a valid rig across failed and corrected resource edits",
+          "[gltf-import][gltf-character]") {
+    Fixture f;
+    const auto directory = fs::path{SHARK_GLTF_CORPUS_DIRECTORY} / "gltf_character";
+    auto source = read(directory / "rig.gltf");
+    replace(
+        source, R"("meshes":)",
+        R"("materials":[{"doubleSided":true,"pbrMetallicRoughness":{"baseColorFactor":[0.25,0.5,0.75,1]}}],"meshes":)");
+    replace(source, R"("mode": 5)", R"("material":0,"mode":5)");
+    auto buffer = read(directory / "rig.bin");
+    REQUIRE(buffer.size() == 272);
+    const auto asset = id<AssetId>(20);
+    const auto resource = id<AssetId>(10);
+    const auto settings_json =
+        R"({"path":"models/rig.gltf","resources":[{"path":"models/rig.bin","asset":")" +
+        resource.value().to_string() + R"("}]})";
+    f.seed(10, buffer, "gltf-resource", "shark.gltf-resource");
+    f.seed(20, source, "gltf-character", "shark.gltf-character", settings_json, {resource},
+           AssetAudience::client);
+    f.refresh();
+    const AssetTargetProfile server{"gltf-test-server", AssetAudience::server};
+    CHECK_FALSE(f.imports->submit(asset, server, take(f.catalog->revision()), f.revision()));
+    const auto publish = [&] {
+        const auto job = f.submit().id;
+        const auto result = f.finish(job);
+        take(f.imports->take_job(job));
+        REQUIRE(result.state == AssetImportJobState::succeeded);
+        REQUIRE(result.summary);
+        return f.artifact(result.summary->root_key);
+    };
+    const auto original = publish();
+    const auto decoded = take(decode_gltf_character_asset(original.payload));
+    CHECK(decoded.appearance.geometry.source.resources.at(0).asset == resource);
+    const auto& material = decoded.appearance.materials.materials.at(0);
+    CHECK(material.base_color == std::array<float, 4>{0.25F, 0.5F, 0.75F, 1});
+    CHECK(material.double_sided);
+    const auto prepared = take(prepare_character_asset(asset, original.payload));
+    const auto core = take(decode_character_asset(prepared));
+    CHECK(core == decoded.character);
+    CHECK(core.geometry.asset == asset);
+    CHECK(core.geometry.meshes.at(0).primitives.at(0).material ==
+          PreparedMaterial{material.base_color, true});
+    CHECK(core.clips.at(0).tracks.at(1).keys.at(1).value[0] == 0.25F);
+    CHECK_FALSE(decode_gltf_asset(original.payload));
+    CHECK_FALSE(decode_gltf_character_asset(prepared));
+    CHECK_FALSE(decode_character_asset(original.payload));
+    CHECK_FALSE(prepare_character_asset(resource, original.payload));
+    auto corrupted = original.payload;
+    corrupted.pop_back();
+    CHECK_FALSE(decode_gltf_character_asset(corrupted));
+
+    // The selected Tip still has the same rest matrix, but replacing its
+    // rotation channel would now leave the two reflected scales behind.
+    auto inconsistent = core;
+    auto& tip = inconsistent.nodes.at(2).local;
+    tip.scale = {-1, -1, 1};
+    tip.rotation = math::Quat{0, 0, 0, 1};
+    CHECK(take(transform_matrix(tip)) == take(transform_matrix(core.nodes.at(2).local)));
+    const auto altered = take(encode_character_asset(inconsistent));
+    REQUIRE(altered.size() == prepared.size());
+    corrupted = original.payload;
+    REQUIRE(corrupted.size() >= 48 + altered.size());
+    std::copy(altered.begin(), altered.end(), corrupted.begin() + 48);
+    const auto digest = take(sha256(std::span<const std::byte>{corrupted}.subspan(44)));
+    std::copy(digest.bytes.begin(), digest.bytes.end(), corrupted.begin() + 12);
+    CHECK_FALSE(prepare_character_asset(asset, corrupted));
+
+    const auto saved = read(f.cache_file());
+    buffer[48] = 2; // First vertex refers beyond the two-joint palette.
+    write(f.root / f.source(10).text(), buffer);
+    const auto job = f.submit().id;
+    const auto failed = f.finish(job);
+    CHECK(failed.state == AssetImportJobState::failed);
+    CHECK_FALSE(failed.commit);
+    take(f.imports->take_job(job));
+    CHECK(read(f.cache_file()) == saved);
+    f.reopen();
+    CHECK(f.query().last_valid_key == original.key);
+    CHECK(f.artifact(original.key) == original);
+
+    buffer[48] = 0;
+    buffer.replace(260, 4, from_hex("0000003f")); // Last translation key, x = 0.5.
+    write(f.root / f.source(10).text(), buffer);
+    const auto corrected = publish();
+    CHECK(corrected.key != original.key);
+    f.reopen();
+    CHECK(f.query().state == AssetCacheState::fresh);
+    const auto recovered = f.artifact(corrected.key);
+    auto expected = core;
+    expected.clips.at(0).tracks.at(1).keys.at(1).value[0] = 0.5F;
+    CHECK(take(decode_character_asset(take(prepare_character_asset(asset, recovered.payload)))) ==
+          expected);
 }
 
 TEST_CASE("glTF dependency edits invalidate the parent and retain the old complete artifact",

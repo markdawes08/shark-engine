@@ -155,6 +155,10 @@ PreparedMeshAsset plane() {
 }
 } // namespace
 
+Result<std::size_t> prepared_detail::validated_mesh_bytes(const PreparedMeshAsset& asset) {
+    return boundary<std::size_t>("prepared.mesh.validate", [&] { return validate(asset); });
+}
+
 AssetId builtin_cube_asset_id() {
     return AssetId{StableId::parse("00000000-0000-4000-8000-000000000013").value()};
 }

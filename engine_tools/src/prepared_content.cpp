@@ -1,6 +1,6 @@
 #include "shark/tools/prepared_content.hpp"
 
-#include "shark/tools/gltf_asset.hpp"
+#include "gltf_character_geometry.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -59,6 +59,71 @@ Result<RuntimePrefab> prepare_runtime_prefab(const PrefabDocument& prefab) {
     }
 }
 
+Result<PreparedMeshAsset> detail::prepare_gltf_geometry(AssetId asset, const GltfGeometry& geometry,
+                                                        const GltfMaterials& materials) {
+    constexpr auto operation = "content.mesh.prepare";
+    try {
+        if (reserved(asset))
+            return contextualize(failure(operation, "Imported content cannot use a built-in ID"),
+                                 operation, asset);
+        std::size_t bytes = sizeof(PreparedMeshAsset);
+        if (!charge(bytes, geometry.meshes.size(), sizeof(PreparedMesh)))
+            return contextualize(failure(operation, "Prepared mesh allocation bound exceeded"),
+                                 operation, asset);
+        // Charge the entire converted value before allocating its nested vectors.
+        // Geometry comes from the checked source converter or cache decoder.
+        for (const auto& mesh : geometry.meshes) {
+            if (!charge(bytes, mesh.primitives.size(), sizeof(PreparedPrimitive)))
+                return contextualize(failure(operation, "Prepared primitive bound exceeded"),
+                                     operation, asset);
+            for (const auto primitive_index : mesh.primitives) {
+                const auto& primitive = geometry.primitives.at(primitive_index);
+                if (!charge(bytes, primitive.vertices.size(), sizeof(PreparedVertex)) ||
+                    !charge(bytes, primitive.indices.size(), sizeof(std::uint32_t)))
+                    return contextualize(failure(operation, "Prepared geometry bound exceeded"),
+                                         operation, asset);
+            }
+        }
+        PreparedMeshAsset prepared{asset, {}};
+        prepared.meshes.reserve(geometry.meshes.size());
+        for (const auto& mesh : geometry.meshes) {
+            PreparedMesh output;
+            output.primitives.reserve(mesh.primitives.size());
+            for (const auto primitive_index : mesh.primitives) {
+                const auto& primitive = geometry.primitives.at(primitive_index);
+                PreparedPrimitive converted;
+                converted.vertices.reserve(primitive.vertices.size());
+                for (const auto& vertex : primitive.vertices) {
+                    converted.vertices.push_back({vertex.position, vertex.normal, vertex.tangent,
+                                                  vertex.texcoord0, vertex.texcoord1,
+                                                  vertex.color});
+                }
+                converted.indices = primitive.indices;
+                if (primitive.source_material) {
+                    const auto material =
+                        std::lower_bound(materials.materials.begin(), materials.materials.end(),
+                                         *primitive.source_material,
+                                         [](const GltfMaterial& candidate, std::size_t index) {
+                                             return candidate.source_material < index;
+                                         });
+                    if (material == materials.materials.end() ||
+                        material->source_material != *primitive.source_material)
+                        return contextualize(failure(operation, "Missing primitive material"),
+                                             operation, asset);
+                    converted.material = {material->base_color, material->double_sided};
+                }
+                output.primitives.push_back(std::move(converted));
+            }
+            prepared.meshes.push_back(std::move(output));
+        }
+        return prepared;
+    } catch (...) {
+        return contextualize(failure(operation, "Prepared mesh allocation or conversion failed",
+                                     ErrorCode::execution_failed),
+                             operation, asset);
+    }
+}
+
 Result<std::vector<std::byte>> prepare_mesh_asset(AssetId asset,
                                                   std::span<const std::byte> cached_gltf_payload) {
     constexpr auto operation = "content.mesh.prepare";
@@ -70,57 +135,10 @@ Result<std::vector<std::byte>> prepare_mesh_asset(AssetId asset,
         if (!decoded)
             return contextualize(std::move(decoded).error(), operation, asset);
         const auto& source = decoded.value();
-        std::size_t bytes = sizeof(PreparedMeshAsset);
-        if (!charge(bytes, source.geometry.meshes.size(), sizeof(PreparedMesh)))
-            return contextualize(failure(operation, "Prepared mesh allocation bound exceeded"),
-                                 operation, asset);
-        // Charge the entire converted value before allocating its nested vectors.
-        // The existing cache decoder has already validated every dense reference.
-        for (const auto& mesh : source.geometry.meshes) {
-            if (!charge(bytes, mesh.primitives.size(), sizeof(PreparedPrimitive)))
-                return contextualize(failure(operation, "Prepared primitive bound exceeded"),
-                                     operation, asset);
-            for (const auto primitive_index : mesh.primitives) {
-                const auto& primitive = source.geometry.primitives.at(primitive_index);
-                if (!charge(bytes, primitive.vertices.size(), sizeof(PreparedVertex)) ||
-                    !charge(bytes, primitive.indices.size(), sizeof(std::uint32_t)))
-                    return contextualize(failure(operation, "Prepared geometry bound exceeded"),
-                                         operation, asset);
-            }
-        }
-        PreparedMeshAsset prepared{asset, {}};
-        prepared.meshes.reserve(source.geometry.meshes.size());
-        for (const auto& mesh : source.geometry.meshes) {
-            PreparedMesh output;
-            output.primitives.reserve(mesh.primitives.size());
-            for (const auto primitive_index : mesh.primitives) {
-                const auto& primitive = source.geometry.primitives.at(primitive_index);
-                PreparedPrimitive converted;
-                converted.vertices.reserve(primitive.vertices.size());
-                for (const auto& vertex : primitive.vertices) {
-                    converted.vertices.push_back({vertex.position, vertex.normal, vertex.tangent,
-                                                  vertex.texcoord0, vertex.texcoord1,
-                                                  vertex.color});
-                }
-                converted.indices = primitive.indices;
-                if (primitive.source_material) {
-                    const auto material = std::lower_bound(
-                        source.materials.materials.begin(), source.materials.materials.end(),
-                        *primitive.source_material,
-                        [](const GltfMaterial& candidate, std::size_t index) {
-                            return candidate.source_material < index;
-                        });
-                    if (material == source.materials.materials.end() ||
-                        material->source_material != *primitive.source_material)
-                        return contextualize(failure(operation, "Missing primitive material"),
-                                             operation, asset);
-                    converted.material = {material->base_color, material->double_sided};
-                }
-                output.primitives.push_back(std::move(converted));
-            }
-            prepared.meshes.push_back(std::move(output));
-        }
-        auto encoded = encode_prepared_mesh(prepared);
+        auto prepared = detail::prepare_gltf_geometry(asset, source.geometry, source.materials);
+        if (!prepared)
+            return contextualize(std::move(prepared).error(), operation, asset);
+        auto encoded = encode_prepared_mesh(prepared.value());
         if (!encoded)
             return contextualize(std::move(encoded).error(), operation, asset);
         return encoded;

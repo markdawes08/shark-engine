@@ -122,6 +122,7 @@ not establish file or gameplay-wire formats.
 | [0067](0067-fenced-region-handoffs.md) | Final gameplay cuts, retained local owners and execution/SQL writer fencing for regional handoffs |
 | [0068](0068-process-region-execution.md) | Portable interacting islands, owned Server children, durable checkpoints and atomic all-writer process handoffs |
 | [0069](0069-connected-world-streaming.md) | Immutable streamed cell catalogs, native pursuit, lossless staged frames and connected authored-world acceptance |
+| [0070](0070-character-assets.md) | Explicit glTF character import, skin bindings, clip storage and independent Core reload |
 
 The [machine-readable requirements](../coverage/requirements.json) assign
 implementation and verification ownership. A later assignment may refine an

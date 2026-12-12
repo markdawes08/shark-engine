@@ -1,5 +1,8 @@
 # Static glTF materials and development assets
 
+For rigs and TRS clips use the [character importer](character-assets.md).
+Static assets keep the original payload and rejection rules.
+
 Owner: 12d / REQ-12. Follow [ADR 0031](architecture/0031-gltf-material-assets.md),
 the [glTF checkpoints](roadmap/gltf-plan.md), [source](gltf-source.md),
 [geometry](gltf-geometry.md), [texture](gltf-textures.md) and
