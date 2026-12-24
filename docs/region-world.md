@@ -121,6 +121,10 @@ FIFO, quotas and privacy checks. Managed player and NPC rows are public and
 required. Player ownership remains the actual CharacterId; only the exact
 recipient row is the observer. NPC rows have no owner or observer identity.
 
+M06e adds [motion and completed tick](character-motion.md) for each present
+player and NPC from its checked native body. Private player life changes
+force a fresh replica even when a death and respawn fall between two sends.
+
 Dead/detached player rows remain legally public catalog entries with
 `present=false`. This availability flag only excludes spatial selection; privacy
 checks still run on those rows and retained disclosures. Ordinary lifecycle or

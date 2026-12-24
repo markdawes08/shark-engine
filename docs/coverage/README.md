@@ -8,9 +8,13 @@ evidence effort; historical full-profile counts are not recurring run lists.
 
 ## Current state
 
+M06e connects replicated idle and locomotion to character playback, including
+corrections, life changes, streaming and origin shifts. Full REQ-M06 remains
+NOT_RUN pending LOD, authoring and crowd acceptance.
+See the [M06e handoff](../handoffs/M06e-character-motion.md).
+
 M06d adds rig-bound bone sockets, visual equipment replacement and tint, with
-CPU checks and a native equipment readback fixture. Full REQ-M06 remains
-NOT_RUN pending replicated state, LOD, authoring and crowd acceptance.
+CPU checks and a native equipment readback fixture.
 See the [M06d handoff](../handoffs/M06d-character-appearance.md).
 
 M06c connects bounded skin palettes and shared character geometry to the scene

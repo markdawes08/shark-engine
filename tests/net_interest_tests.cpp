@@ -493,6 +493,81 @@ TEST_CASE("Interest leaves busy FIFO untouched and allocates baseline only on ad
     CHECK(positions(update) == std::vector<double>{2});
 }
 
+TEST_CASE("Interest keeps animated rows with authorized poses through ranking and pending ACK",
+          "[net-interest]") {
+    Harness h;
+    h.public_entity(10, {10, 0, 0});
+    h.catalog.push_back(
+        {h.entity(11, {11, 0, 0}), InterestVisibility::owner_pose, id<CharacterId>(2), 255, true});
+    h.catalog.back().animation =
+        InterestAnimation{{5, AnimationMotion::locomotion}, id<CombatTargetId>(11)};
+    h.catalog.push_back(
+        {h.entity(12, {12, 0, 0}), InterestVisibility::owner_pose, h.session.character, 100});
+    const ReplicatedAnimation idle{5, AnimationMotion::idle};
+    h.catalog.back().animation = InterestAnimation{idle, id<CombatTargetId>(12)};
+    std::ranges::reverse(h.catalog);
+    const auto first = h.publish();
+    REQUIRE(first.status == InterestPublishStatus::sent);
+    CHECK(first.framed_bytes == wire_header_bytes + replication_update_header_bytes + 106 + 115);
+
+    h.catalog.front().animation->state = {6, AnimationMotion::locomotion};
+    CHECK(h.publish(100ms).status == InterestPublishStatus::pending_ack);
+    const auto baseline = h.pair.update(100ms);
+    REQUIRE(baseline.changes.size() == 2);
+    CHECK(positions(baseline) == std::vector<double>{10, 12});
+    CHECK_FALSE(baseline.changes.front().animation);
+    const auto& actor = baseline.changes.back();
+    CHECK(actor.pose->coefficients[3] == 12);
+    CHECK(actor.animation == idle);
+    h.ack(baseline, 2, 100ms);
+
+    const ReplicatedAnimation moving{7, AnimationMotion::locomotion};
+    h.catalog.front().animation->state = moving;
+    REQUIRE(h.publish(200ms).status == InterestPublishStatus::sent);
+    const auto delta = h.pair.update(200ms);
+    CHECK(delta.base_revision == baseline.revision);
+    REQUIRE(delta.changes.size() == 1);
+    CHECK(delta.changes.front() ==
+          ReplicationRecord{ReplicationChange::update, actor.id, actor.pose, moving});
+}
+
+TEST_CASE("Interest rejects an impossible animated turnover without consuming replica IDs",
+          "[net-interest]") {
+    for (const std::size_t burst : {3762U, 4050U}) {
+        InterestLimits limits;
+        limits.framed_burst_bytes = burst;
+        Harness h{limits};
+        for (std::uint32_t n = 1; n <= 32; ++n) {
+            h.public_entity(10 + n);
+            h.catalog.back().owner = id<CharacterId>(n);
+            h.catalog.back().animation = InterestAnimation{{}, id<CombatTargetId>(n)};
+        }
+        REQUIRE(h.publish().framed_bytes == 3762);
+        h.ack(h.pair.update(), 2);
+        for (std::uint32_t n = 1; n <= 32; ++n)
+            h.catalog[n].animation =
+                InterestAnimation{{1, AnimationMotion::idle}, id<CombatTargetId>(32 + n)};
+        if (burst == 3762) {
+            const auto failed =
+                h.server->publish(*h.source, h.catalog, *h.sessions, *h.pair.server, 100ms);
+            REQUIRE_FALSE(failed);
+            CHECK(failed.error().code == ErrorCode::invalid_configuration);
+            CHECK(h.pair.server->stats().value().send_queue_frames == 0);
+            // A smaller replacement still uses the first unissued revision and ID.
+            for (std::uint32_t n = 2; n <= 32; ++n)
+                h.catalog[n].present = false;
+        }
+        const auto sent = h.publish(100ms);
+        REQUIRE(sent.status == InterestPublishStatus::sent);
+        CHECK(sent.framed_bytes == (burst == 3762 ? 485U : 4050U));
+        const auto update = h.pair.update(100ms);
+        CHECK(update.revision == 2);
+        REQUIRE(update.changes.size() > 32);
+        CHECK(update.changes[32].kind == ReplicationChange::spawn);
+        CHECK(update.changes[32].id.value == 33);
+    }
+}
+
 TEST_CASE("Interest token bucket debits exact framed bytes and refills without revision gaps",
           "[net-interest]") {
     InterestLimits limits;

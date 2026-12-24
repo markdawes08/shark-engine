@@ -69,8 +69,10 @@ caches are reconstructed under the existing portable-state profile.
 
 The gateway keeps its original client frame for public poses, interest selection,
 replicas and embedded movement corrections. Player session, movement stream, life
-and replica identities survive the server-frame change. Movement and replication
-wire v1 remain unchanged; existing combat wire compatibility remains unchanged.
+and replica identities survive the server-frame change. M06e also checks
+[animated replicas](character-motion.md), local corrections and attached
+equipment across streaming and origin changes. Animated updates use payload
+v2. Movement, combat and pose-only replication retain their wire layouts.
 Canonical complete tick/admission/control state is journaled before public
 publication. A failed post-effect capture/publication requires explicit recovery;
 an incomplete publication cannot authorize a new canonical observation.

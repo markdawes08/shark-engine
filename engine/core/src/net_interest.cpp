@@ -88,19 +88,17 @@ Result<SceneRevision> source_revision(Scene& scene) {
 }
 
 struct Ranked {
-    EntityHandle handle;
-    std::uint8_t priority;
-    bool required;
+    const InterestEntry* row;
     bool retained;
     double distance;
 };
 
 bool precedes(const Ranked& left, const Ranked& right) {
-    if (left.required != right.required) {
-        return left.required;
+    if (left.row->required != right.row->required) {
+        return left.row->required;
     }
-    if (left.priority != right.priority) {
-        return left.priority > right.priority;
+    if (left.row->priority != right.row->priority) {
+        return left.row->priority > right.row->priority;
     }
     if (left.retained != right.retained) {
         return left.retained;
@@ -108,13 +106,14 @@ bool precedes(const Ranked& left, const Ranked& right) {
     if (left.distance != right.distance) {
         return left.distance < right.distance;
     }
-    return left.handle < right.handle;
+    return left.row->entity < right.row->entity;
 }
 
 struct Selection {
     bool limited{false};
     std::vector<EntityHandle> handles;
     std::size_t eligible{0};
+    std::array<const InterestEntry*, maximum_candidates> rows{};
 };
 
 Result<void> validate_policy(Scene& scene, std::span<const InterestEntry> catalog,
@@ -296,7 +295,7 @@ Result<Selection> select(Scene& scene, std::span<const InterestEntry> catalog,
         if (row.required && ++required_count > limits.replication.entities_per_stream) {
             return rejected("net.interest.required", ErrorCode::conflict);
         }
-        const Ranked candidate{row.entity, row.priority, row.required, retained, distance};
+        const Ranked candidate{&row, retained, distance};
         std::size_t position = 0;
         while (position < selected_count) {
             if (!budget.charge(work.ranking_comparisons)) {
@@ -317,19 +316,19 @@ Result<Selection> select(Scene& scene, std::span<const InterestEntry> catalog,
             selected_count = next_count;
         }
     }
-    std::array<EntityHandle, maximum_candidates> handles{};
+    Selection result;
     for (std::size_t index = 0; index < selected_count; ++index) {
-        handles[index] = ranked[index].handle;
+        result.rows[index] = ranked[index].row;
     }
     if (!bounded_sort(
-            handles, selected_count, [](EntityHandle a, EntityHandle b) { return a < b; },
-            budget)) {
+            result.rows, selected_count,
+            [](const auto* a, const auto* b) { return a->entity < b->entity; }, budget)) {
         return limited();
     }
-    Selection result;
     result.eligible = eligible_count;
-    result.handles.assign(handles.begin(),
-                          handles.begin() + static_cast<std::ptrdiff_t>(selected_count));
+    result.handles.reserve(selected_count);
+    for (std::size_t index = 0; index < selected_count; ++index)
+        result.handles.push_back(result.rows[index]->entity);
     return result;
 }
 } // namespace
@@ -566,16 +565,17 @@ Result<InterestPublishResult> InterestServer::publish(Scene& scene,
                                     byte_fraction,
                                 true};
         candidate.eligible = selected.value().eligible;
-        candidate.selected = std::move(selected).value().handles;
+        candidate.selected = std::move(selected.value().handles);
         candidate.last_selection = now;
         candidate.due = false;
         self.refill(candidate, now);
         // All wrapper allocations precede transport admission. Stream storage was
         // reserved at creation; publication commits with noexcept moves/swaps only.
         auto next_sent = candidate.selected;
-        auto publication =
-            self.replication->publish(scene, candidate.selected, sessions, transport, now,
-                                      static_cast<std::size_t>(candidate.credit / byte_fraction));
+        auto publication = self.replication->publish_impl(
+            scene, candidate.selected,
+            std::span{selected.value().rows}.first(candidate.selected.size()), sessions, transport,
+            now, static_cast<std::size_t>(candidate.credit / byte_fraction));
         if (!publication) {
             return publication.error();
         }
@@ -601,6 +601,9 @@ Result<InterestPublishResult> InterestServer::publish(Scene& scene,
             result.status = InterestPublishStatus::pending_ack;
             break;
         case ReplicationPublishStatus::byte_limited:
+            // Waiting cannot fix a complete frame larger than the bucket.
+            if (publication.value().framed_bytes > self.limits.framed_burst_bytes)
+                return rejected("net.interest.burst", ErrorCode::invalid_configuration);
             result.status = InterestPublishStatus::byte_limited;
             break;
         case ReplicationPublishStatus::queue_limited:

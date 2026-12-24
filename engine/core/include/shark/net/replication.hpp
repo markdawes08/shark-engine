@@ -23,12 +23,24 @@ struct ReplicaId {
 // Only public field 1 in replication version 1: row-major upper 3x4 of the
 // validated scene-local affine world matrix. Implicit final row [0,0,0,1].
 // Translation is in coefficients 3,7,11. No Name, local TRS, hierarchy, durable
-// IDs or private scene revision. Global origin/region transfer remains M05.
+// IDs or private scene revision. Regional publishers use a stable client frame.
 struct ReplicatedPose {
     std::array<double, 12> coefficients{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
     bool operator==(const ReplicatedPose&) const = default;
 };
 [[nodiscard]] Result<ReplicatedPose> canonicalize_replicated_pose(ReplicatedPose pose);
+[[nodiscard]] math::Mat4 replicated_matrix(const ReplicatedPose& pose) noexcept;
+
+// A completed gameplay observation, independent of any rig, asset or clip index.
+enum class AnimationMotion : std::uint8_t { idle = 1, locomotion = 2 };
+struct ReplicatedAnimation {
+    std::uint64_t completed_tick{};
+    AnimationMotion motion{AnimationMotion::idle};
+    bool operator==(const ReplicatedAnimation&) const = default;
+};
+// Use only checked native velocities or validated authoritative corrections.
+[[nodiscard]] ReplicatedAnimation movement_animation(std::uint64_t completed_tick,
+                                                     math::Vec3 velocity) noexcept;
 
 enum class ReplicationChange : std::uint8_t { spawn = 1, update = 2, despawn = 3 };
 struct ReplicationRecord {
@@ -36,6 +48,7 @@ struct ReplicationRecord {
     ReplicaId id;
     // Required for spawn/update; absent for despawn.
     std::optional<ReplicatedPose> pose;
+    std::optional<ReplicatedAnimation> animation{};
     bool operator==(const ReplicationRecord&) const = default;
 };
 struct ReplicationUpdate {
@@ -65,17 +78,21 @@ using ReplicationControl = std::variant<ReplicationAck, ReplicationResync>;
 enum class ReplicationControlResult { acknowledged, duplicate, resync_requested };
 
 inline constexpr std::uint16_t replication_protocol_version = 1;
+inline constexpr std::uint16_t replication_animation_protocol_version = 2;
 inline constexpr std::size_t replication_max_entities = 32;
 inline constexpr std::size_t replication_max_changes = 64;
 inline constexpr std::size_t replication_update_header_bytes = 62;
 inline constexpr std::size_t replication_control_bytes = 76;
+inline constexpr std::size_t replication_max_update_bytes = 4030;
+static_assert(replication_max_update_bytes <= wire_max_payload);
 // Prefix: version u16 BE, kind u8, reserved-zero u8. Update kind1 baseline/2
 // delta, then session UUID, ownership epoch u64, stream UUID, revision u64,
 // base revision u64, count u16. Each record: kind u8 + replica u64; spawn/update
-// add mask u8 (exactly1) and12 IEEE754 binary64 BE coefficients. Positive zero
-// only, finite validated affine basis. Baseline32 records=3454 bytes; worst
-// delta32 spawns/updates+32 despawns=3742 bytes, within the outer4096 limit.
-// Control kind1 ACK/2 resync: SessionEnvelope, stream UUID, revision u64.
+// add mask u8 and 12 IEEE754 binary64 BE coefficients. Positive zero only,
+// finite validated affine basis. Pose-only updates use v1 mask 1. V2 requires
+// at least one mask 3, appending completed tick u64 and motion u8 after pose.
+// Worst delta with 32 spawns and 32 despawns is 3742 bytes v1 or 4030 v2.
+// V1 control kind1 ACK/2 resync: SessionEnvelope, stream UUID, revision u64.
 // No native object layout or implicit authoring-schema serialization.
 [[nodiscard]] Result<void> validate_replication_update(const ReplicationUpdate& update);
 [[nodiscard]] Result<std::vector<std::byte>>
@@ -120,6 +137,8 @@ struct ReplicationPublication {
     std::size_t records{0};
 };
 
+struct InterestEntry;
+
 // Trusted single-owner publisher. Selection is an explicit server allowlist,
 // never supplied by a player or discovered from authoring metadata. Source must
 // be one live Region Scene on its owner thread. Committed state only. One
@@ -163,6 +182,11 @@ class ReplicationServer final {
     [[nodiscard]] Result<ReplicationStats> stats() const;
 
   private:
+    friend class InterestServer;
+    [[nodiscard]] Result<ReplicationPublication>
+    publish_impl(Scene& scene, std::span<const EntityHandle> published,
+                 std::span<const InterestEntry* const> selected, SessionAuthority& sessions,
+                 TlsTransport& transport, MonotonicTime now, std::size_t available_framed_bytes);
     struct Impl;
     explicit ReplicationServer(std::unique_ptr<Impl> impl) noexcept;
     std::unique_ptr<Impl> impl_;
@@ -171,6 +195,10 @@ class ReplicationServer final {
 struct ReplicaEntity {
     ReplicaId id;
     ReplicatedPose pose;
+    std::optional<ReplicatedAnimation> animation{};
+    // Only sample() advances the displayed phase between tick anchors. The
+    // committed cache and all wire observations leave this offset at zero.
+    double animation_offset_ticks{};
     bool operator==(const ReplicaEntity&) const = default;
 };
 struct ReplicaSnapshot {

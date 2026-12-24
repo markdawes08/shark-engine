@@ -1,9 +1,32 @@
+#include "shark/character_appearance.hpp"
+#include "shark/net/character_motion.hpp"
+#include "shark/tools/gltf_character.hpp"
+
 #include "seamless_world_content.hpp"
 #include "server_region_process_fixture.hpp"
 
 #include <iomanip>
+#include <numbers>
 
 namespace {
+std::shared_ptr<const CharacterAnimation> motion_rig() {
+    const fs::path root{SHARK_CHARACTER_FIXTURE_DIRECTORY};
+    const auto json = seamless_content::read_bytes(root / "rig.gltf");
+    const auto buffer = seamless_content::read_bytes(root / "rig.bin");
+    const std::array external{
+        tools::GltfExternalSource{take(ProjectPath::parse("rig.bin")), id<AssetId>(952), buffer}};
+    auto rig = take(tools::convert_gltf_character(
+        {take(ProjectPath::parse("rig.gltf")), json, external}, id<AssetId>(951)));
+    // The saved strip turns its tip through pi in one second. Give idle an
+    // explicit visual root offset so leaking it into displacement is observable.
+    rig.clips.push_back(
+        {1,
+         "idle",
+         {{1, CharacterPath::translation, CharacterInterpolation::step, {{0, {.25F, 0, 0, 0}}}}}});
+    return take(CharacterAnimation::create(
+        take(decode_character_asset(take(encode_character_asset(rig))))));
+}
+
 struct VerifiedRecipient {
     std::unique_ptr<MovementPredictor> prediction;
     std::unique_ptr<CombatClient> combat;
@@ -185,9 +208,69 @@ std::vector<math::Vec3> connected_world(std::int64_t base_cell) {
     metrics.sample(fixture);
     const auto baseline = fixture.interest();
     auto replicas = take(ReplicaClient::create(fixture.base.session));
-    take(replicas->apply(baseline));
+    take(replicas->apply(baseline, fixture.base.now));
     const auto replica_ids = take(replicas->snapshot());
     VerifiedRecipient recipient{fixture};
+    const auto rig = motion_rig();
+    auto local = take(CharacterMotionPlayer::for_player(rig, {1, 0}, *recipient.combat));
+    const auto initial_actor = std::find_if(
+        replica_ids.entities.begin(), replica_ids.entities.end(), [&](const auto& row) {
+            return math::Vec3{replicated_matrix(row.pose)[3]} == *options.player_a;
+        });
+    REQUIRE(initial_actor != replica_ids.entities.end());
+    auto remote =
+        take(CharacterMotionPlayer::for_replica(rig, {1, 0}, baseline.stream, initial_actor->id));
+    const std::array sockets{CharacterSocket{1, 0}};
+    auto appearance = take(CharacterAppearance::create(rig, sockets));
+    std::array gear{CharacterEquipment{1, builtin_cube_asset_id()}};
+    gear.front().local.translation.x = 1;
+    take(appearance.replace(remote.animator(), *content.assets, gear, character_neutral_tint, 1));
+    const auto publish_motion = [&](const RegionProcessImage& image, WorldEntityId entity,
+                                    AnimationMotion expected) {
+        const auto update = fixture.interest();
+        CHECK(update.stream == baseline.stream);
+        CHECK(take(replicas->apply(update, fixture.base.now)) == ReplicaApplyResult::applied);
+        const auto snapshot = take(replicas->sample(fixture.base.now));
+        const auto position = publication_position(image, entity, publication);
+        const auto actor =
+            std::find_if(snapshot.entities.begin(), snapshot.entities.end(), [&](const auto& row) {
+                const auto& m = row.pose.coefficients;
+                return math::Vec3{m[3], m[7], m[11]} == position;
+            });
+        REQUIRE(actor != snapshot.entities.end());
+        CHECK(actor->animation == ReplicatedAnimation{image.physics.completed_tick, expected});
+        if (entity == fixture.a) {
+            CHECK(actor->id == initial_actor->id);
+            const auto correction = take(recipient.prediction->snapshot()).authoritative;
+            CHECK(correction.position == position);
+            CHECK(correction.completed_tick == image.physics.completed_tick);
+            const auto observed = take(remote.sample(snapshot));
+            const auto corrected = take(local.sample(*recipient.combat, *recipient.prediction));
+            REQUIRE(observed);
+            REQUIRE(corrected);
+            CHECK(math::Vec3{(*observed)[3]} == position);
+            CHECK(math::Vec3{(*corrected)[3]} == position);
+            CHECK(local.animator().pose() == remote.animator().pose());
+            const bool idle = expected == AnimationMotion::idle;
+            const double angle =
+                idle
+                    ? 0.0
+                    : std::numbers::pi * static_cast<double>(correction.completed_tick % 20) / 20.0;
+            const auto attachments = take(appearance.evaluate(remote.animator()));
+            REQUIRE(attachments.size() == 1);
+            const math::Vec3 item{(*observed * attachments[0].item_to_asset)[3]};
+            const auto offset =
+                math::Vec3{std::cos(angle) + (idle ? .25 : 0), 1 + std::sin(angle), 0};
+            // Even a frictionless sphere can rotate on the terrain. Check the
+            // native orientation independently of the decoded replica matrix.
+            const auto& native = process_body(image, entity).native.pose;
+            const auto expected_item = position + native.rotation * (native.scale * offset);
+            CHECK(glm::length(item - expected_item) < 1e-9);
+            CHECK(glm::length(math::Vec3{attachments[0].item_to_asset[3]} - offset) < 1e-9);
+            CHECK(appearance.revision() == 2);
+            CHECK(take(recipient.prediction->snapshot()).authoritative == correction);
+        }
+    };
     const auto move = [&](std::int16_t x = 1000) { return recipient.move(fixture, x); };
     const auto tick = [&] {
         auto image = fixture.tick();
@@ -225,6 +308,7 @@ std::vector<math::Vec3> connected_world(std::int64_t base_cell) {
     CHECK(process_mover(stopped, fixture.a).applied == 10);
     CHECK(process_mover(stopped, fixture.a).velocity.linear.x == 0);
     observe();
+    publish_motion(stopped, fixture.a, AnimationMotion::idle);
 
     const auto target_key = content.cells[1].key;
     // Real filesystem failure and corrupt bytes use the same cold descriptor;
@@ -280,7 +364,10 @@ std::vector<math::Vec3> connected_world(std::int64_t base_cell) {
     take(fixture.gateway->activate_cell(target_key, fixture.base.now));
     for (unsigned step = 0; step < 7; ++step) {
         CHECK(move().status == RegionRouteStatus::admitted);
-        tick();
+        const auto moving = tick();
+        // Leave a full interest period before publishing the shifted frame.
+        if (step == 5)
+            publish_motion(moving, fixture.a, AnimationMotion::locomotion);
     }
     CHECK(publication_position(fixture.image(), fixture.a, publication).x > 1024.5);
     observe();
@@ -334,6 +421,7 @@ std::vector<math::Vec3> connected_world(std::int64_t base_cell) {
     }
     observe();
     recipient.record(fixture);
+    publish_motion(after_shift, fixture.a, AnimationMotion::idle);
     const auto saved = fixture.image();
     const TransferRequest economic{{initial.writers.front().store, fixture.base.session.account, 1},
                                    fixture.base.session.character,
@@ -379,6 +467,7 @@ std::vector<math::Vec3> connected_world(std::int64_t base_cell) {
     CHECK(pursuing.npcs.front().pursuit->committed_steps > 0);
     CHECK(pursuing.npcs.front().pursuit->committed_distance > 3.25);
     CHECK(publication_position(pursuing, npc, publication).x > 1024.0);
+    publish_motion(pursuing, npc, AnimationMotion::locomotion);
     take(fixture.gateway->cancel_pursuit(npc, 1, fixture.base.now));
 
     // Return through the same authored seam and transfer the whole island back.

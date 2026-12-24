@@ -73,6 +73,46 @@ double x(const ReplicaPresentationSnapshot& value, std::size_t index = 0) {
 }
 } // namespace
 
+TEST_CASE("Animation uses the pose brackets and stays atomic through replay and cache loss",
+          "[net-interpolation]") {
+    auto cache = take(ReplicaClient::create(session()));
+    auto first = baseline();
+    first.changes.front().animation = ReplicatedAnimation{8, AnimationMotion::locomotion};
+    take(cache->apply(first, 0ns));
+    auto stop = delta(2, 3);
+    stop.changes.front().animation = ReplicatedAnimation{11, AnimationMotion::idle};
+    take(cache->apply(stop, 100ms));
+    CHECK(take(cache->apply(stop, 200ms)) == ReplicaApplyResult::duplicate);
+    const auto mid = take(cache->sample(50ms));
+    CHECK(x(mid) == Catch::Approx(1.5));
+    CHECK(mid.entities.front().animation == first.changes.front().animation);
+    CHECK(mid.entities.front().animation_offset_ticks == 1.5);
+    const auto end = take(cache->sample(100ms));
+    CHECK(end.entities.front().animation == stop.changes.front().animation);
+    CHECK(end.entities.front().animation_offset_ticks == 0);
+
+    auto invalid = delta(3, 6);
+    CHECK_FALSE(cache->apply(invalid, 300ms)); // Cannot silently lose animation on a live ID.
+    invalid.changes.front().animation = ReplicatedAnimation{10, AnimationMotion::idle};
+    CHECK_FALSE(cache->apply(invalid, 300ms));
+    invalid.changes.front().animation = ReplicatedAnimation{11, AnimationMotion::locomotion};
+    CHECK_FALSE(cache->apply(invalid, 300ms));
+    CHECK(take(cache->sample(50ms)).entities == mid.entities);
+    CHECK(take(cache->snapshot()).entities == end.entities);
+
+    take(cache->discard_baseline());
+    first.revision = 3;
+    CHECK_FALSE(cache->apply(first, 300ms));
+    first.changes.front().animation = stop.changes.front().animation;
+    first.changes.push_back(
+        {ReplicationChange::spawn, {2}, pose(8), first.changes.front().animation});
+    take(cache->apply(first, 300ms));
+    auto partial = delta(4, 10);
+    partial.changes.front().animation = ReplicatedAnimation{12, AnimationMotion::idle};
+    CHECK_FALSE(cache->apply(partial, 400ms)); // Second animated actor would be a tick behind.
+    CHECK(take(cache->snapshot()).revision == 3);
+}
+
 TEST_CASE("Replica presentation interpolates owned translation and shortest-arc rotation",
           "[net-interpolation]") {
     auto cache = take(ReplicaClient::create(session()));
@@ -190,14 +230,18 @@ TEST_CASE("Legal affine shear and reflection changes retain complete committed f
     SECTION("hierarchy-induced shear remains legal cache content") {
         auto cache = take(ReplicaClient::create(session()));
         auto first = baseline();
+        first.changes.front().animation = ReplicatedAnimation{0, AnimationMotion::idle};
         first.changes.front().pose->coefficients[1] = 0.5;
         take(cache->apply(first, 0ns));
         auto last = delta(2, 4);
+        last.changes.front().animation = ReplicatedAnimation{2, AnimationMotion::locomotion};
         last.changes.front().pose->coefficients[1] = 0.75;
         take(cache->apply(last, 100ms));
         const auto display = take(cache->sample(50ms));
         REQUIRE_FALSE(display.interpolated);
         REQUIRE(display.entities.front().pose == *last.changes.front().pose);
+        CHECK(display.entities.front().animation == last.changes.front().animation);
+        CHECK(display.entities.front().animation_offset_ticks == 0);
         REQUIRE(take(cache->snapshot()).entities.front().pose == *last.changes.front().pose);
     }
     SECTION("crossing a reflection never generates a singular interpolated basis") {

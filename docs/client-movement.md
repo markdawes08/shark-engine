@@ -97,6 +97,12 @@ display-only; sampling never changes the committed cache, revision or ACK state.
 The host retains responsibility for display timing and supplying the latest
 committed observation to gameplay/selection checks.
 
+[Character motion](character-motion.md) uses these same pose brackets.
+The earlier motion holds up to the next anchor, with a fractional tick
+offset for playback. Affine fallback takes the complete current pose and
+motion together. Owned playback uses the newest committed correction from
+movement or combat and ignores speculative replay.
+
 ## Shared server publication
 
 `CharacterAuthority::publish_replication` verifies a Region Scene in its durable

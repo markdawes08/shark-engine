@@ -392,7 +392,9 @@ struct RegionGateway::Impl {
     std::vector<net::InterestEntry> catalog(net::CharacterId recipient) const {
         if (!publication_valid)
             fail("Recipient publication needs a complete checkpoint refresh");
+        const auto tick = last.physics.completed_tick;
         std::vector<net::InterestEntry> result;
+        result.reserve(bindings.size() + last.npcs.size());
         for (const auto& binding : bindings) {
             const auto actor = std::find_if(
                 last.combat.actors.begin(), last.combat.actors.end(), [&](const auto& row) {
@@ -403,15 +405,31 @@ struct RegionGateway::Impl {
             result.push_back({need(publication->find(binding.entity)),
                               net::InterestVisibility::public_pose, binding.session.character, 1,
                               true, binding.session.character == recipient, present});
+            if (present) {
+                if (actor->entity.identity != EntityIdentity{binding.entity} || !actor->velocity ||
+                    actor->movement.completed_tick != tick)
+                    fail("Player animation lacks its checkpointed movement");
+                result.back().animation = net::InterestAnimation{
+                    net::movement_animation(tick, actor->velocity->linear), actor->target};
+            }
         }
-        for (const auto& npc : last.npcs)
-            result.push_back({need(publication->find(npc.source.identity)),
-                              net::InterestVisibility::public_pose,
-                              {},
-                              0,
-                              true,
-                              false,
-                              true});
+        for (const auto& npc : last.npcs) {
+            const auto body = std::find_if(
+                last.physics.bodies.begin(), last.physics.bodies.end(), [&](const auto& row) {
+                    return row.source == npc.body && row.native.entity == npc.source;
+                });
+            if (body == last.physics.bodies.end())
+                fail("NPC animation lacks its checkpointed native body");
+            result.push_back(
+                {need(publication->find(npc.source.identity)),
+                 net::InterestVisibility::public_pose,
+                 {},
+                 0,
+                 true,
+                 false,
+                 true,
+                 net::InterestAnimation{net::movement_animation(tick, body->velocity.linear)}});
+        }
         return result;
     }
     Result<RegionRouteReceipt> route(Route route, MonotonicTime now) {

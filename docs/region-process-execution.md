@@ -126,8 +126,10 @@ The installed child retains this fixed frame until another handoff.
 
 The gateway's original client publication frame is immutable. Public root poses,
 interest/replicas and embedded movement corrections convert into that frame
-before observation. Movement/replication wire v1 and existing combat wire versions
-stay unchanged, with the original session/stream/life/replica identities. A failed
+before observation. Movement, pose-only replication and combat wire layouts
+stay unchanged. M06e derives [animated replica updates](character-motion.md)
+from the last complete checkpoint. A server origin shift preserves the
+original session, stream, life and replica identities. A failed
 post-effect capture or incomplete publication cannot be used as a new canonical
 observation; the gateway requires explicit reconciliation/recovery.
 

@@ -387,6 +387,16 @@ TEST_CASE(
     "[server-region-process]") {
     ProcessFixture f{false, "function on_combat(k,t,a,b,d,s) s[1]=s[1]+1 if k==1 then return "
                             "true,25,10 end return true,11,10 end"};
+    // Skip interest publication throughout death and transfer. The next update
+    // must retire the old replica even when the same entity respawns in place.
+    const auto baseline = f.interest();
+    auto replicas = take(ReplicaClient::create(f.base.session));
+    const auto first_time = f.base.now;
+    take(replicas->apply(baseline, first_time));
+    const auto previous =
+        std::find_if(baseline.changes.begin(), baseline.changes.end(),
+                     [](const auto& row) { return row.pose->coefficients[3] == 0; });
+    REQUIRE(previous != baseline.changes.end());
     f.move();
     f.move();
     f.tick();
@@ -450,6 +460,19 @@ TEST_CASE(
     CHECK(process_actor(alive, f.a).target != oldlife);
     CHECK(process_actor(alive, f.a).movement.stream != process_actor(cut, f.a).movement.stream);
     CHECK(alive.rules.state == cut.rules.state);
+    const auto delta = f.interest();
+    CHECK_FALSE(delta.baseline);
+    take(replicas->apply(delta, f.base.now));
+    const auto delayed = take(replicas->sample(first_time));
+    REQUIRE(delayed.entities.size() == baseline.changes.size());
+    for (const auto& row : delayed.entities)
+        CHECK(row.id != previous->id);
+    const auto respawned =
+        std::find_if(delayed.entities.begin(), delayed.entities.end(),
+                     [&](const auto& row) { return row.id > baseline.changes.back().id; });
+    REQUIRE(respawned != delayed.entities.end());
+    CHECK(respawned->pose.coefficients[3] == process_actor(alive, f.a).movement.position.x);
+    CHECK(respawned->animation == ReplicatedAnimation{deadline, AnimationMotion::idle});
     f.finish();
 }
 

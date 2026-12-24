@@ -529,6 +529,7 @@ struct RegionWorld::Impl {
     }
     std::vector<net::InterestEntry> catalog(const Actor& observer) const {
         const auto active_entities = active();
+        const auto tick = require_value(physics.stats()).completed_ticks;
         std::vector<net::InterestEntry> result;
         result.reserve(actors.size() + npcs.size());
         for (const auto& actor : actors) {
@@ -539,12 +540,23 @@ struct RegionWorld::Impl {
                                    true,
                                    actor.character == observer.character};
             row.present = live(actor, active_entities);
+            if (row.present) {
+                // active() checked the exact retained body. Read its velocity
+                // after contacts rather than reusing the pre-dispatch delivery.
+                const auto body = require_value(physics.find_body(scene, actor.entity));
+                const auto velocity = require_value(physics.velocity(scene, body));
+                row.animation = net::InterestAnimation{
+                    net::movement_animation(tick, velocity.linear), actor.binding.target};
+            }
             result.push_back(row);
         }
         for (const auto& npc : npcs) {
             static_cast<void>(npc_body(npc));
-            result.push_back({npc.entity.handle, net::InterestVisibility::public_pose, std::nullopt,
-                              0, true, false, true});
+            const auto velocity = require_value(physics.velocity(scene, npc.body));
+            result.push_back(
+                {npc.entity.handle, net::InterestVisibility::public_pose, std::nullopt, 0, true,
+                 false, true,
+                 net::InterestAnimation{net::movement_animation(tick, velocity.linear)}});
         }
         return result;
     }

@@ -277,6 +277,12 @@ TEST_CASE("Co-located region grants preserve sessions replicas combat and pendin
         CHECK(change.kind == ReplicationChange::update);
     CHECK(take(replica->apply(delta)) == ReplicaApplyResult::applied);
     const auto final_replicas = take(replica->snapshot());
+    const auto moving = std::find_if(
+        final_replicas.entities.begin(), final_replicas.entities.end(),
+        [&](const auto& row) { return row.pose.coefficients[3] == state.movement->position.x; });
+    REQUIRE(moving != final_replicas.entities.end());
+    CHECK(moving->animation ==
+          ReplicatedAnimation{state.completed_tick, AnimationMotion::locomotion});
     REQUIRE(final_replicas.entities.size() == initial_replicas.entities.size());
     for (std::size_t i = 0; i < final_replicas.entities.size(); ++i)
         CHECK(final_replicas.entities[i].id == initial_replicas.entities[i].id);
@@ -413,6 +419,17 @@ TEST_CASE("Native NPC pursuit changes regional writer while preserving its body 
         CHECK(std::abs(actual.pose.translation.x - target[0]) < .02);
         CHECK(std::abs(actual.pose.translation.z - target[2]) < .02);
         CHECK(std::abs(actual.pose.translation.y + f.base.origin.offset[1] - .5) < .04);
+        if (!report.transitions.empty()) {
+            take(replicas->apply(f.interest()));
+            const auto crossing = take(replicas->snapshot());
+            const auto npc = std::find_if(
+                crossing.entities.begin(), crossing.entities.end(), [&](const auto& row) {
+                    return row.pose.coefficients[11] == actual.pose.translation.z;
+                });
+            REQUIRE(npc != crossing.entities.end());
+            CHECK(npc->animation == ReplicatedAnimation{report.gameplay.movement.completed_tick,
+                                                        AnimationMotion::locomotion});
+        }
         cursor = offered; // Adopt only after the committed native move agrees.
     }
     const auto current = take(f.world->current_grant(id<WorldEntityId>(40)));

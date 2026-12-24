@@ -1,5 +1,6 @@
 // Original in-memory fixture for Shark, distributed under the project MIT license.
 #include "shark/character_animation.hpp"
+#include "shark/net/character_motion.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -100,6 +101,113 @@ CharacterAsset rig() {
     return asset;
 }
 } // namespace
+
+TEST_CASE("Replica clips seek by server phase and disappear across cache loss and new lives",
+          "[character-animation]") {
+    using namespace shark::net;
+    const auto animation = checked(CharacterAnimation::create(rig()));
+    const auto stream =
+        ReplicaSessionId{checked(StableId::parse("0a600000-0000-4000-8000-000000000001"))};
+    CHECK_FALSE(CharacterMotionPlayer::for_replica(animation, {0, 4}, stream, {1}));
+    auto player = checked(CharacterMotionPlayer::for_replica(animation, {3, 1}, stream, {1}));
+    ReplicaPresentationSnapshot frame{
+        stream,
+        2,
+        true,
+        true,
+        {{{1}, {}, ReplicatedAnimation{19, AnimationMotion::locomotion}, 1.5}}};
+    auto& entity = frame.entities.front();
+    entity.pose.coefficients[1] = .5;
+    entity.pose.coefficients[3] = 12;
+    const auto placement = checked(player.sample(frame));
+    REQUIRE(placement);
+    CHECK((*placement)[1][0] == .5);
+    CHECK((*placement)[3][0] == 12);
+    CHECK(std::abs(player.animator().pose().locals[1].translation.x - 12.05) < 1e-9);
+    const auto original = player.animator().pose();
+    CHECK(checked(player.sample(frame)) == placement);
+    CHECK(player.animator().pose() == original);
+    auto invalid = frame;
+    invalid.entities.front().animation_offset_ticks = std::numeric_limits<double>::infinity();
+    CHECK_FALSE(player.sample(invalid));
+    invalid = frame;
+    invalid.stream.reset();
+    CHECK_FALSE(player.sample(invalid));
+    invalid = frame;
+    invalid.revision = 1;
+    CHECK_FALSE(player.sample(invalid));
+    CHECK(player.animator().pose() == original);
+
+    CHECK_FALSE(checked(player.sample({stream, 2, false, false, {}})));
+    CHECK_FALSE(player.sample(frame));
+    frame.revision = 3;
+    frame.interpolated = false;
+    entity.animation_offset_ticks = 0;
+    entity.animation->completed_tick = std::numeric_limits<std::uint64_t>::max();
+    REQUIRE(checked(player.sample(frame)));
+    REQUIRE(player.animator().playback());
+    CHECK(player.animator().playback()->seconds == 0.75); // UINT64_MAX mod 80 = 15
+    entity.id = {2};
+    frame.revision = 4;
+    CHECK_FALSE(checked(player.sample(frame)));
+}
+
+TEST_CASE("Living playback accepts corrected motion once and cannot follow a replacement binding",
+          "[character-animation]") {
+    using namespace shark::net;
+    const auto animation = checked(CharacterAnimation::create(rig()));
+    const auto id = checked(StableId::parse("0a600000-0000-4000-8000-000000000002"));
+    const SessionSnapshot session{SessionId{id}, AccountId{id}, CharacterId{id}, 1, 1, true, true};
+    MovementState correction{session.session, 1, MovementStreamId{id}, 0, 0, {}, {}};
+    CombatState state{session.session,
+                      1,
+                      CombatStreamId{id},
+                      0,
+                      CombatTargetId{id},
+                      100,
+                      0,
+                      0,
+                      correction,
+                      {},
+                      {}};
+    auto combat = checked(CombatClient::create(session, state));
+    auto movement = checked(MovementPredictor::create(session, correction));
+    auto player = checked(CharacterMotionPlayer::for_player(animation, {3, 1}, *combat));
+    correction.completed_tick = 2;
+    correction.position = {4, 1, -2};
+    correction.velocity = {0, 4, -.006}; // Smallest nonzero axial player input.
+    REQUIRE(movement->apply(correction));
+    REQUIRE(checked(player.sample(*combat, *movement)));
+    REQUIRE(player.animator().playback());
+    CHECK(player.animator().playback()->clip == 1);
+    // Combat has the newer stopped pose. Vertical velocity alone is idle.
+    state.completed_tick = 3;
+    state.movement->completed_tick = 3;
+    state.movement->position.y = 1;
+    state.movement->velocity.y = 1;
+    REQUIRE(combat->apply(state));
+    const auto stopped = checked(player.sample(*combat, *movement));
+    REQUIRE(stopped);
+    CHECK(math::Vec3{(*stopped)[3]} == state.movement->position);
+    CHECK(player.animator().playback()->clip == 3);
+    CHECK(checked(movement->snapshot()).authoritative == correction);
+    const auto next = checked(StableId::parse("0a600000-0000-4000-8000-000000000003"));
+    correction.stream = MovementStreamId{next};
+    auto other = checked(MovementPredictor::create(session, correction));
+    CHECK_FALSE(player.sample(*combat, *other));
+    const auto old = checked(CombatClient::create(session, state));
+    state.completed_tick = 4;
+    state.health = 0;
+    state.respawn_tick = 64;
+    state.movement.reset();
+    REQUIRE(combat->apply(state));
+    CHECK_FALSE(checked(player.sample(*combat, *movement)));
+    CHECK_FALSE(player.sample(*old, *movement));
+    CHECK_FALSE(CharacterMotionPlayer::for_player(animation, {3, 1}, *combat));
+    state = checked(old->snapshot()).state;
+    state.self = CombatTargetId{next};
+    CHECK_FALSE(player.sample(*checked(CombatClient::create(session, state)), *movement));
+}
 
 TEST_CASE("Reloaded characters compose rest nodes and a palette in skin joint order",
           "[character-animation]") {

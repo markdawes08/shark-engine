@@ -13,8 +13,9 @@ PASS; the [M02e handoff](handoffs/M02e-integrated-qualification.md) and
 
 The server supplies a bounded entity catalog. Each entry has an explicit
 visibility policy: `hidden`, `public_pose` or `owner_pose`. Unclassified entities
-are hidden. `public_pose` permits the existing public pose field to authorized
-spatial selection; `owner_pose` additionally requires the entry's `CharacterId`
+are hidden. `public_pose` permits the pose and any supplied
+[character motion](character-motion.md) through authorized spatial selection.
+`owner_pose` additionally requires the entry's `CharacterId`
 to match the current recipient's character. Visibility does not expose names,
 hierarchy, durable IDs, local components or private scene revisions.
 
@@ -40,6 +41,11 @@ the complete policy catalog when a character dies or detaches; do not represent
 absence as permission revocation. The [regional owner](region-world.md) routes
 publication through CharacterAuthority's private actual session owner and keeps
 replica identities across co-located region crossings.
+
+M06e keeps the selected catalog row with its handle throughout ranking and
+sorting. Only the public motion and completed tick accompany the pose. A
+changed private player life or a change in animation presence replaces the
+replica, including when the prior despawn was never published.
 
 The local profile admits at most 128 candidates and 32 visible replicas per
 recipient. Entry radius defaults to 100 scene-local meters and exit radius to
@@ -140,10 +146,12 @@ leaving selection, publication revisions and replica IDs unchanged.
 | Per-selection work budget | 8192 work units | 1..65,536 |
 | Replication history | One acknowledged state and one pending update | Fixed |
 
-The byte allowance includes the 20-byte outer frame header. The maximum legal
-M02c update is 3742 payload bytes, or 3762 framed bytes, and fits within the
-default burst. Baselines and despawn-heavy replacement updates must remain
-admissible; a budget must not silently discard required lifecycle records.
+The byte allowance includes the 20-byte outer frame header. The maximum
+framed update is 3762 bytes for pose-only traffic and 4050 bytes for
+[animated replacements](network-replication.md#animated-updates). Both fit
+the default burst. A candidate larger than the entire configured burst
+returns `invalid_configuration` at `net.interest.burst` before FIFO admission
+or identity consumption. Temporary credit pressure still yields `byte_limited`.
 Configured limits are validated, and counters/time arithmetic must not wrap.
 
 The nested `ReplicationLimits` also owns ACK deadlines and control/resync limits;

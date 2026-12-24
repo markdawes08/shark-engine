@@ -411,6 +411,8 @@ M06a adds [character assets](../character-assets.md) through the shared import
 service. M06b evaluates poses and plays clips from those owned values.
 M06c draws skinned characters with the existing viewport renderer.
 M06d adds bone attachments, visual equipment changes and tint.
+M06e drives [character playback](../character-motion.md) from replicated
+motion and the local player's committed corrections.
 [Character animation](../character-animation.md) ·
 [GPU character rendering](../character-rendering.md) ·
 [Character appearance](../character-appearance.md)

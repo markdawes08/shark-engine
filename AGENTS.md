@@ -54,11 +54,21 @@ native interactive checks to [BL-20D-UI-01](docs/backlog.md#deferred-items) and
 authorized 20e; unperformed checks remain NOT_RUN and full REQ-20 stays NOT_RUN.
 Preserve prior evidence and failures.
 
-**Current handoff: [M06d, character appearance](docs/handoffs/M06d-character-appearance.md).**
+**Current handoff: [M06e, character motion](docs/handoffs/M06e-character-motion.md).**
+Follow the [motion contract](docs/character-motion.md) and
+[ADR 0074](docs/architecture/0074-character-motion.md). Publish checked
+horizontal motion and the completed tick with authorized replica poses.
+Keep player life private and replace the replica on respawn. Preserve v1
+pose-only and control traffic, pending ACKs and atomic pose/motion history.
+Use one timed remote sample and committed local corrections for playback.
+Root motion and attachments remain visual. M06f covers actor, mesh and
+animation LOD and budgets. Full REQ-M06 remains NOT_RUN.
+
+The [M06d handoff](docs/handoffs/M06d-character-appearance.md) remains applicable.
 Bind sockets and equipment to the exact immutable rig used by the animator.
 Resolve rigid prepared mesh leases in a complete revision-checked update.
 Preserve full animated joint, socket and item transforms and per-item tint.
-Keep appearance state visual. M06e adds replicated animation semantics.
+Keep appearance state visual.
 Full REQ-M06 remains NOT_RUN. See the [appearance contract](docs/character-appearance.md)
 and [ADR 0073](docs/architecture/0073-character-appearance.md).
 

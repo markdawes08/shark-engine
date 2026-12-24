@@ -238,6 +238,7 @@ if(TARGET EngineStorage)
         endif()
         target_include_directories(SeamlessWorldTests PRIVATE "${PROJECT_SOURCE_DIR}/server/storage/src")
         target_compile_definitions(SeamlessWorldTests PRIVATE
+            SHARK_CHARACTER_FIXTURE_DIRECTORY="${PROJECT_SOURCE_DIR}/tests/fixtures/gltf_character"
             SHARK_NETWORK_FIXTURE_DIRECTORY="${PROJECT_SOURCE_DIR}/tests/fixtures/network"
             SHARK_REGION_SERVER="$<TARGET_FILE:Server>"
             SHARK_MOVEMENT_SCRATCH="${CMAKE_CURRENT_BINARY_DIR}/seamless-scratch")

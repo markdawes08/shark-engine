@@ -871,7 +871,7 @@
       "planned_fixture": "SkinnedCharacterProfile, AnimationBlendLOD, MMOWorld/Crowd32 and AnimatedOriginCorrection fixtures.",
       "verification": {
         "status": "NOT_RUN",
-        "reason": "M06a implements explicit client glTF character import, bounded skins and TRS clip storage, shared importer discovery, last-valid replacement and independent Core reload. M06b implements CPU poses, ordered skin palettes, STEP and LINEAR sampling, clamp and loop playback and checked crossfades. M06c connects the prepared CPU poses to bounded GPU skinning with normal viewport ownership and independent RGBA8 and D32 comparisons. M06d adds bone sockets, revisioned visual equipment updates and tint through owned viewport requests. Full REQ-M06 remains NOT_RUN pending replicated state, LOD, authoring and connected crowd acceptance. See docs/handoffs/M06d-character-appearance.md."
+        "reason": "M06a implements explicit client glTF character import, bounded skins and TRS clip storage, shared importer discovery, last-valid replacement and independent Core reload. M06b implements CPU poses, ordered skin palettes, STEP and LINEAR sampling, clamp and loop playback and checked crossfades. M06c connects the prepared CPU poses to bounded GPU skinning with normal viewport ownership and independent RGBA8 and D32 comparisons. M06d adds bone sockets, revisioned visual equipment updates and tint through owned viewport requests. M06e connects replicated motion and committed corrections to playback across life changes, streaming and origin shifts. Full REQ-M06 remains NOT_RUN pending LOD, authoring and connected crowd acceptance. See docs/handoffs/M06e-character-motion.md."
       }
     },
     {
@@ -1012,6 +1012,17 @@
   ],
   "implemented_surface": {
     "features": [
+      {
+        "id": "core.character-motion",
+        "name": "Replicated idle and locomotion with tick-based character playback",
+        "requirement_ids": ["REQ-M06"],
+        "test_ids": ["shark.core.net-replication-wire", "shark.core.net-interest", "shark.core.net-interpolation", "shark.core.character-animation", "shark.server.regions", "shark.server.region-process", "shark.server.seamless-world"],
+        "test_sources": ["tests/core_net_replication_wire_tests.cpp", "tests/net_interest_tests.cpp", "tests/core_net_interpolation_tests.cpp", "tests/character_animation_tests.cpp", "tests/server_region_cases.hpp", "tests/server_region_process_cases.hpp", "tests/seamless_world_tests.cpp"],
+        "fixtures": ["docs/character-motion.md", "tests/fixtures/gltf_character/rig.gltf", "tests/fixtures/gltf_character/rig.bin", "tests/fixtures/gltf_character/LICENSE"],
+        "fixture_reason": "Wire, interest, cache and playback checks cover canonical mixed records, bounded replacements, interpolation, life changes and authoritative corrections. The reloaded rig and attached mesh exercise visual root movement across streaming, origin shifts and recovery.",
+        "external_fixture_reason": "The existing authenticated regional fixtures exercise actual client sessions, native movement, server child processes and checkpoint transfer. Motion adds no authoring command, component or Lua binding.",
+        "featureworld_cases": []
+      },
       {
         "id": "client.character-appearance",
         "name": "Bone sockets, visual equipment and tint",

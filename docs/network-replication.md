@@ -23,7 +23,7 @@ foreign handle. A closed or non-Region Scene rejects. Inspection reads committed
 state through the existing Scene API, including when deferred writes are pending;
 it does not flush queued mutations.
 
-Only public pose field 1 is replicated: the upper 3x4 of each entity's validated
+Public pose field 1 carries the upper 3x4 of each entity's validated
 scene-local world matrix, in row-major coefficient order. Translation occupies
 indices 3, 7 and 11; the implicit last row is `[0, 0, 0, 1]`. Coefficients use
 the shared [transform validator](transforms.md). Finite affine matrices may
@@ -34,12 +34,13 @@ Wire input containing negative zero, nonfinite values or an invalid basis reject
 Names, local TRS, hierarchy, authored/world IDs, Scene handles and private Scene
 revisions never enter this schema. Account and character IDs are not state fields.
 The session/epoch/stream envelope identifies this recipient's replication domain.
-Private-only Scene changes produce no delta when the selected public poses are
-unchanged. The source schema catalog never determines visibility automatically.
+Private-only Scene changes produce no delta when all public fields are
+unchanged. M06e adds [optional motion and tick](#animated-updates) through
+the trusted catalog. The source schema catalog never determines visibility automatically.
 The trusted selection must itself be authorized; M02d's
 [interest service](network-interest.md) adds spatial selection and recipient-policy
-enforcement. Scene-local poses do not supply global MMO origin
-or region-transfer semantics, which remain M05.
+enforcement. The [regional gateway](region-process-execution.md) handles
+origin conversion before publication.
 
 ## Streams, revisions and recovery
 
@@ -63,7 +64,7 @@ session, ownership epoch and Scene incarnation. Its generated `ReplicaSessionId`
 is not a durable ID or authority credential.
 
 Replica IDs start nonzero and increase without reuse or wrap. A retained entity
-keeps its stream-local ID. Once an issued state removes an entity, later
+keeps its stream-local ID within one life and animation binding. Once an issued state removes an entity, later
 republishing it allocates a newer ID; local slot reuse cannot resurrect an old
 replica. Revisions similarly
 increase without wrap. The publisher maintains one acknowledged state and at
@@ -73,7 +74,7 @@ continually enqueueing the same pending update into the bounded transport FIFO.
 
 A new stream starts with a full baseline, including an empty baseline for an
 empty selection. Subsequent deltas use the acknowledged revision as their base
-and contain only spawn, changed-pose and despawn records. An expired pending ACK
+and contain only spawn, changed public state and despawn records. An expired pending ACK
 deadline rejects further publication and a late ACK of that pending revision.
 The owner must explicitly resynchronize or tear down the stream.
 
@@ -217,6 +218,27 @@ bytes follow canonical display order. Native structs and GLM memory are never
 serialized. Unknown versions/kinds/masks, invalid UUIDs, invalid counts, truncation
 and trailing bytes reject. There is no implicit migration from another payload
 version.
+
+## Animated updates
+
+M06e uses update payload version 2 exactly when at least one spawn or update
+includes [character motion](character-motion.md). The same 62-byte header
+and 9-byte despawn apply. Pose-only records retain mask 1 and their 106-byte
+layout. Mask 3 adds the completed tick (big-endian u64) and motion (u8,
+1 idle or 2 locomotion) after the twelve coefficients, for 115 bytes total.
+All animated records in an update use one tick. Empty, despawn-only and
+pose-only updates use v1. Controls and outer framing stay v1. There is no
+automatic downgrade for v1-only peers.
+
+A 32-actor animated baseline uses 3742 payload bytes. Replacing every actor
+adds 32 despawns for 4030 payload bytes, still within 4096. No clip indices,
+player life IDs, equipment, bones or root offsets cross this boundary.
+
+The client validates the complete resulting live set. A tick advance must
+cover every remaining animated actor. A live ID cannot gain or lose motion
+support, move backward in time or change motion at the same tick. The cache
+retains its tick watermark and up to 32 motion classifications across baseline
+discard. Conflicts leave the cache and timed history unchanged.
 
 ## CPU integration example
 

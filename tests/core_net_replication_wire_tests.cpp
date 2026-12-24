@@ -76,6 +76,55 @@ TEST_CASE("replication baseline has an independent big endian binary64 golden la
     CHECK_FALSE(decode_replication_update(trailing));
 }
 
+TEST_CASE("animated replication has one canonical version and a shared completed tick",
+          "[net-replication-wire]") {
+    auto update = sample();
+    auto expected = encode_replication_update(update).value();
+    expected[1] = std::byte{2};
+    CHECK_FALSE(decode_replication_update(expected));
+    expected[71] = std::byte{3};
+    const auto tail = hex("010203040506070802");
+    for (const auto byte : tail) {
+        CHECK_FALSE(decode_replication_update(expected));
+        expected.push_back(byte);
+    }
+    update.changes.front().animation =
+        ReplicatedAnimation{0x0102030405060708ULL, AnimationMotion::locomotion};
+    CHECK(encode_replication_update(update).value() == expected);
+    CHECK(decode_replication_update(expected).value() == update);
+    for (const auto version : {1, 3}) {
+        auto invalid = expected;
+        invalid[1] = static_cast<std::byte>(version);
+        CHECK_FALSE(decode_replication_update(invalid));
+    }
+    for (const auto mask : {0, 1, 2, 7}) {
+        auto invalid = expected;
+        invalid[71] = static_cast<std::byte>(mask);
+        CHECK_FALSE(decode_replication_update(invalid));
+    }
+    expected.back() = std::byte{0};
+    CHECK_FALSE(decode_replication_update(expected));
+    update.changes.front().animation->motion = static_cast<AnimationMotion>(3);
+    CHECK_FALSE(encode_replication_update(update));
+
+    update.changes.front().animation = ReplicatedAnimation{0, AnimationMotion::idle};
+    update.changes.push_back({ReplicationChange::spawn, {8}, ReplicatedPose{}});
+    update.changes.push_back({ReplicationChange::spawn,
+                              {9},
+                              ReplicatedPose{},
+                              ReplicatedAnimation{0, AnimationMotion::locomotion}});
+    auto mixed = encode_replication_update(update).value();
+    CHECK(decode_replication_update(mixed).value() == update);
+    mixed[mixed.size() - 2] = std::byte{1};
+    CHECK_FALSE(decode_replication_update(mixed));
+    update.changes.back().animation->completed_tick = 1;
+    CHECK_FALSE(encode_replication_update(update));
+    update.baseline = false;
+    update.base_revision = 1;
+    update.changes.back() = {ReplicationChange::despawn, {9}, {}, ReplicatedAnimation{}};
+    CHECK_FALSE(encode_replication_update(update));
+}
+
 TEST_CASE("replication controls have independent layouts and exact bounded envelopes",
           "[net-replication-wire]") {
     auto golden = hex("00010100"
@@ -91,6 +140,9 @@ TEST_CASE("replication controls have independent layouts and exact bounded envel
     CHECK(encode_replication_control(control).value() == golden);
     REQUIRE(decode_replication_control(golden));
     CHECK(decode_replication_control(golden).value() == control);
+    auto unsupported = golden;
+    unsupported[1] = std::byte{2};
+    CHECK_FALSE(decode_replication_control(unsupported));
     for (std::size_t size = 0; size < golden.size(); ++size)
         CHECK_FALSE(decode_replication_control(std::span{golden}.first(size)));
     golden[2] = std::byte{2};
@@ -205,6 +257,17 @@ TEST_CASE("replication enforces separate pose and despawn bounds within one tran
     REQUIRE(bytes);
     CHECK(bytes.value().size() == 3742);
     CHECK(decode_replication_update(bytes.value()).value() == update);
+    auto animated = update;
+    for (auto& record : animated.changes)
+        if (record.pose)
+            record.animation = ReplicatedAnimation{std::numeric_limits<std::uint64_t>::max(),
+                                                   AnimationMotion::locomotion};
+    auto maximum = encode_replication_update(animated).value();
+    REQUIRE(maximum.size() == 4030);
+    CHECK(maximum.size() == replication_max_update_bytes);
+    CHECK(decode_replication_update(maximum).value() == animated);
+    maximum.push_back(std::byte{0});
+    CHECK_FALSE(decode_replication_update(maximum));
     update.changes.back().kind = ReplicationChange::update;
     CHECK(encode_replication_update(update));
     update.changes.back().kind = ReplicationChange::despawn;

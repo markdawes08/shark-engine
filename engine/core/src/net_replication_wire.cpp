@@ -1,5 +1,6 @@
 #include "shark/net/replication.hpp"
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <limits>
@@ -40,17 +41,20 @@ Result<StableId> read_id(std::span<const std::byte> bytes, std::size_t offset) {
     }
     return StableId::parse(std::string_view{text.data(), text.size()});
 }
-std::vector<std::byte> prefix(std::uint8_t kind, std::size_t capacity) {
+std::vector<std::byte> prefix(std::uint8_t kind, std::size_t capacity,
+                              std::uint16_t version = replication_protocol_version) {
     std::vector<std::byte> bytes;
     bytes.reserve(capacity);
-    bytes.push_back(static_cast<std::byte>(replication_protocol_version >> 8U));
-    bytes.push_back(static_cast<std::byte>(replication_protocol_version & 0xffU));
+    bytes.push_back(static_cast<std::byte>(version >> 8U));
+    bytes.push_back(static_cast<std::byte>(version & 0xffU));
     bytes.push_back(static_cast<std::byte>(kind));
     bytes.push_back(std::byte{0});
     return bytes;
 }
-bool header(std::span<const std::byte> bytes) {
-    return bytes.size() >= 4 && bytes[0] == std::byte{0} && bytes[1] == std::byte{1} &&
+bool header(std::span<const std::byte> bytes,
+            std::uint16_t version = replication_protocol_version) {
+    return bytes.size() >= 4 && bytes[0] == static_cast<std::byte>(version >> 8U) &&
+           bytes[1] == static_cast<std::byte>(version & 0xffU) &&
            (bytes[2] == std::byte{1} || bytes[2] == std::byte{2}) && bytes[3] == std::byte{0};
 }
 bool canonical(const ReplicatedPose& pose) {
@@ -63,17 +67,19 @@ bool canonical(const ReplicatedPose& pose) {
 }
 } // namespace
 
-Result<ReplicatedPose> canonicalize_replicated_pose(ReplicatedPose pose) {
+math::Mat4 replicated_matrix(const ReplicatedPose& pose) noexcept {
     math::Mat4 matrix{1.0};
-    for (int row = 0; row < 3; ++row) {
-        for (int column = 0; column < 4; ++column) {
-            auto& value = pose.coefficients[static_cast<std::size_t>(row * 4 + column)];
-            if (value == 0)
-                value = 0.0;
-            matrix[column][row] = value;
-        }
-    }
-    if (!validate_transform_matrix(matrix))
+    for (int row = 0; row < 3; ++row)
+        for (int column = 0; column < 4; ++column)
+            matrix[column][row] = pose.coefficients[static_cast<std::size_t>(row * 4 + column)];
+    return matrix;
+}
+
+Result<ReplicatedPose> canonicalize_replicated_pose(ReplicatedPose pose) {
+    for (auto& value : pose.coefficients)
+        if (value == 0)
+            value = 0.0;
+    if (!validate_transform_matrix(replicated_matrix(pose)))
         return invalid("net.replication.pose");
     return pose;
 }
@@ -87,6 +93,7 @@ Result<void> validate_replication_update(const ReplicationUpdate& update) {
                             update.changes.empty())))
         return invalid(operation);
     std::uint64_t previous = 0;
+    std::optional<std::uint64_t> animation_tick;
     std::size_t poses = 0;
     std::size_t despawns = 0;
     for (const auto& record : update.changes) {
@@ -99,9 +106,18 @@ Result<void> validate_replication_update(const ReplicationUpdate& update) {
             if ((update.baseline && record.kind != ReplicationChange::spawn) || !record.pose ||
                 !canonical(*record.pose) || ++poses > replication_max_entities)
                 return invalid(operation);
+            if (record.animation) {
+                const auto& state = *record.animation;
+                if ((state.motion != AnimationMotion::idle &&
+                     state.motion != AnimationMotion::locomotion) ||
+                    (animation_tick && state.completed_tick != *animation_tick))
+                    return invalid(operation);
+                animation_tick = state.completed_tick;
+            }
             break;
         case ReplicationChange::despawn:
-            if (update.baseline || record.pose || ++despawns > replication_max_entities)
+            if (update.baseline || record.pose || record.animation ||
+                ++despawns > replication_max_entities)
                 return invalid(operation);
             break;
         default:
@@ -115,7 +131,11 @@ Result<std::vector<std::byte>> encode_replication_update(const ReplicationUpdate
     auto valid = validate_replication_update(update);
     if (!valid)
         return valid.error();
-    auto bytes = prefix(update.baseline ? 1 : 2, 3742);
+    const bool animated = std::ranges::any_of(
+        update.changes, [](const auto& record) { return record.animation.has_value(); });
+    auto bytes =
+        prefix(update.baseline ? 1 : 2, replication_max_update_bytes,
+               animated ? replication_animation_protocol_version : replication_protocol_version);
     append_id(bytes, update.session.value());
     append_u64(bytes, update.ownership_epoch);
     append_id(bytes, update.stream.value());
@@ -127,9 +147,13 @@ Result<std::vector<std::byte>> encode_replication_update(const ReplicationUpdate
         bytes.push_back(static_cast<std::byte>(record.kind));
         append_u64(bytes, record.id.value);
         if (record.pose) {
-            bytes.push_back(std::byte{1});
+            bytes.push_back(record.animation ? std::byte{3} : std::byte{1});
             for (double value : record.pose->coefficients)
                 append_u64(bytes, std::bit_cast<std::uint64_t>(value));
+            if (record.animation) {
+                append_u64(bytes, record.animation->completed_tick);
+                bytes.push_back(static_cast<std::byte>(record.animation->motion));
+            }
         }
     }
     return bytes;
@@ -137,7 +161,9 @@ Result<std::vector<std::byte>> encode_replication_update(const ReplicationUpdate
 
 Result<ReplicationUpdate> decode_replication_update(std::span<const std::byte> bytes) {
     constexpr auto operation = "net.replication.decode-update";
-    if (bytes.size() < replication_update_header_bytes || bytes.size() > 3742 || !header(bytes))
+    const bool animated = header(bytes, replication_animation_protocol_version);
+    if (bytes.size() < replication_update_header_bytes ||
+        bytes.size() > replication_max_update_bytes || (!animated && !header(bytes)))
         return invalid(operation);
     const auto count =
         (std::to_integer<std::size_t>(bytes[60]) << 8U) | std::to_integer<std::size_t>(bytes[61]);
@@ -157,6 +183,7 @@ Result<ReplicationUpdate> decode_replication_update(std::span<const std::byte> b
                              {}};
     update.changes.reserve(count);
     std::size_t offset = replication_update_header_bytes;
+    bool saw_animation = false;
     std::size_t poses = 0;
     std::size_t despawns = 0;
     for (std::size_t index = 0; index < count; ++index) {
@@ -166,22 +193,31 @@ Result<ReplicationUpdate> decode_replication_update(std::span<const std::byte> b
         ReplicationRecord record{kind, {read_u64(bytes, offset + 1)}, {}};
         offset += 9;
         if (kind == ReplicationChange::spawn || kind == ReplicationChange::update) {
-            if (++poses > replication_max_entities || bytes.size() - offset < 97 ||
-                bytes[offset] != std::byte{1})
+            if (++poses > replication_max_entities || bytes.size() - offset < 97)
                 return invalid(operation);
-            ++offset;
+            const auto mask = bytes[offset++];
+            if (mask != std::byte{1} && !(animated && mask == std::byte{3}))
+                return invalid(operation);
             ReplicatedPose pose;
             for (auto& value : pose.coefficients) {
                 value = std::bit_cast<double>(read_u64(bytes, offset));
                 offset += 8;
             }
             record.pose = pose;
+            if (mask == std::byte{3}) {
+                if (bytes.size() - offset < 9)
+                    return invalid(operation);
+                record.animation = ReplicatedAnimation{
+                    read_u64(bytes, offset), static_cast<AnimationMotion>(bytes[offset + 8])};
+                offset += 9;
+                saw_animation = true;
+            }
         } else if (kind != ReplicationChange::despawn || ++despawns > replication_max_entities) {
             return invalid(operation);
         }
         update.changes.push_back(record);
     }
-    if (offset != bytes.size())
+    if (offset != bytes.size() || animated != saw_animation)
         return invalid(operation);
     auto valid = validate_replication_update(update);
     if (!valid)

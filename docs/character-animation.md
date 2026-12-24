@@ -64,3 +64,5 @@ Serialize calls on each animator and copy `pose()` for an independently owned
 observation. Clip transforms apply within the visual asset. Actor displacement
 and gameplay effects remain under their existing gameplay owners. EngineClient
 consumes the animator's pose through the [character viewport overload](character-rendering.md).
+For gameplay-driven loops, [character motion](character-motion.md) maps
+authoritative ticks and movement to clips on this same rig.

@@ -1,5 +1,6 @@
 #include "shark/net/replication.hpp"
 
+#include "shark/net/interest.hpp"
 #include "shark/transform.hpp"
 
 #include <algorithm>
@@ -10,6 +11,15 @@
 #include <utility>
 
 namespace shark::net {
+
+ReplicatedAnimation movement_animation(std::uint64_t completed_tick, math::Vec3 velocity) noexcept {
+    // Ignore vertical motion and resting jitter below half the smallest
+    // nonzero player input speed. Classify the result after native contact.
+    constexpr auto threshold = movement_profile_speed / (2.0 * movement_axis_scale);
+    const auto moving = std::hypot(velocity.x, velocity.z) >= threshold;
+    return {completed_tick, moving ? AnimationMotion::locomotion : AnimationMotion::idle};
+}
+
 namespace {
 Error rejected(const char* operation, ErrorCode code = ErrorCode::conflict) {
     return {code, "Replication operation rejected", {.operation = operation}};
@@ -17,15 +27,8 @@ Error rejected(const char* operation, ErrorCode code = ErrorCode::conflict) {
 
 std::optional<ReplicatedPose> interpolate_pose(const ReplicatedPose& first,
                                                const ReplicatedPose& second, double alpha) {
-    auto matrix = [](const ReplicatedPose& pose) {
-        math::Mat4 value{1};
-        for (int row = 0; row < 3; ++row)
-            for (int column = 0; column < 4; ++column)
-                value[column][row] = pose.coefficients[static_cast<std::size_t>(row * 4 + column)];
-        return value;
-    };
-    auto before = decompose_transform(matrix(first));
-    auto after = decompose_transform(matrix(second));
+    auto before = decompose_transform(replicated_matrix(first));
+    auto after = decompose_transform(replicated_matrix(second));
     if (!before || !after)
         return std::nullopt;
     Transform blended;
@@ -86,6 +89,7 @@ bool valid_limits(const ReplicationLimits& limits) {
 struct SourceEntity {
     EntityHandle handle;
     ReplicatedPose pose;
+    std::optional<InterestAnimation> animation;
 };
 struct Capture {
     std::uint64_t scene_instance;
@@ -106,9 +110,9 @@ Result<SceneRevision> source_revision(Scene& scene) {
     return page.value().revision();
 }
 
-Result<Capture> capture(Scene& scene, std::span<const EntityHandle> selection,
-                        std::size_t maximum) {
-    if (selection.size() > maximum) {
+Result<Capture> capture(Scene& scene, std::span<const EntityHandle> selection, std::size_t maximum,
+                        std::span<const InterestEntry* const> rows = {}) {
+    if (selection.size() > maximum || (!rows.empty() && rows.size() != selection.size())) {
         return rejected("net.replication.selection", ErrorCode::invalid_argument);
     }
     auto revision = source_revision(scene);
@@ -133,7 +137,11 @@ Result<Capture> capture(Scene& scene, std::span<const EntityHandle> selection,
         if (!canonical) {
             return rejected("net.replication.pose", ErrorCode::invalid_argument);
         }
-        candidate.entities.push_back({handle, canonical.value()});
+        const auto* row = rows.empty() ? nullptr : rows[candidate.entities.size()];
+        if (row && row->entity != handle)
+            return rejected("net.replication.selection", ErrorCode::invalid_id);
+        candidate.entities.push_back(
+            {handle, canonical.value(), row ? row->animation : std::nullopt});
     }
     std::ranges::sort(candidate.entities, {}, &SourceEntity::handle);
     for (std::size_t index = 1; index < candidate.entities.size(); ++index) {
@@ -149,6 +157,7 @@ struct ReplicationServer::Impl {
     struct Mapping {
         EntityHandle handle;
         ReplicaId id;
+        std::optional<InterestAnimation> animation;
     };
     struct Pending {
         ReplicationUpdate update;
@@ -170,6 +179,7 @@ struct ReplicationServer::Impl {
         Window controls;
         Window resyncs;
         bool managed{false};
+        std::optional<std::uint64_t> animation_tick{};
     };
 
     explicit Impl(ReplicationLimits value) : limits(value) {
@@ -194,27 +204,48 @@ struct ReplicationServer::Impl {
         std::vector<ReplicaEntity> target;
         mapping.reserve(captured.entities.size());
         target.reserve(captured.entities.size());
+        std::optional<std::uint64_t> tick;
         for (const auto& source : captured.entities) {
             const auto found =
                 std::ranges::find(candidate.mapping, source.handle, &Mapping::handle);
             ReplicaId id;
-            if (found != candidate.mapping.end()) {
+            const auto& animation = source.animation;
+            if (animation) {
+                const auto current = animation->state.completed_tick;
+                if ((tick && *tick != current) ||
+                    (candidate.animation_tick && current < *candidate.animation_tick))
+                    return rejected("net.replication.animation-tick");
+                tick = current;
+            }
+            // An entire death/respawn can occur while an older frame awaits ACK.
+            // Never interpolate across a new life or a change of replica kind.
+            if (found != candidate.mapping.end() &&
+                animation.has_value() == found->animation.has_value() &&
+                (!animation || animation->life == found->animation->life)) {
                 id = found->id;
+                if (animation &&
+                    animation->state.completed_tick == found->animation->state.completed_tick &&
+                    animation->state.motion != found->animation->state.motion)
+                    return rejected("net.replication.animation-conflict");
             } else {
                 if (candidate.last_id == std::numeric_limits<std::uint64_t>::max()) {
                     return rejected("net.replication.identity");
                 }
                 id = ReplicaId{++candidate.last_id};
             }
-            mapping.push_back({source.handle, id});
-            target.push_back({id, source.pose});
+            mapping.push_back({source.handle, id, animation});
+            target.push_back(
+                {id, source.pose, animation ? std::optional{animation->state} : std::nullopt});
         }
+        if (tick)
+            candidate.animation_tick = tick;
         std::ranges::sort(target, {}, &ReplicaEntity::id);
         std::vector<ReplicationRecord> changes;
         changes.reserve(candidate.acknowledged.size() + target.size());
         if (candidate.force_baseline) {
             for (const auto& entity : target) {
-                changes.push_back({ReplicationChange::spawn, entity.id, entity.pose});
+                changes.push_back(
+                    {ReplicationChange::spawn, entity.id, entity.pose, entity.animation});
             }
         } else {
             for (const auto& previous : candidate.acknowledged) {
@@ -226,9 +257,11 @@ struct ReplicationServer::Impl {
                 const auto previous =
                     std::ranges::find(candidate.acknowledged, entity.id, &ReplicaEntity::id);
                 if (previous == candidate.acknowledged.end()) {
-                    changes.push_back({ReplicationChange::spawn, entity.id, entity.pose});
-                } else if (previous->pose != entity.pose) {
-                    changes.push_back({ReplicationChange::update, entity.id, entity.pose});
+                    changes.push_back(
+                        {ReplicationChange::spawn, entity.id, entity.pose, entity.animation});
+                } else if (*previous != entity) {
+                    changes.push_back(
+                        {ReplicationChange::update, entity.id, entity.pose, entity.animation});
                 }
             }
             if (changes.empty()) {
@@ -377,6 +410,14 @@ Result<ReplicationPublication>
 ReplicationServer::publish(Scene& scene, std::span<const EntityHandle> published,
                            SessionAuthority& sessions, TlsTransport& transport, MonotonicTime now,
                            std::size_t available_framed_bytes) {
+    return publish_impl(scene, published, {}, sessions, transport, now, available_framed_bytes);
+}
+
+Result<ReplicationPublication>
+ReplicationServer::publish_impl(Scene& scene, std::span<const EntityHandle> published,
+                                std::span<const InterestEntry* const> selected,
+                                SessionAuthority& sessions, TlsTransport& transport,
+                                MonotonicTime now, std::size_t available_framed_bytes) {
     if (auto owner = impl_->check_owner(); !owner) {
         return owner.error();
     }
@@ -418,7 +459,7 @@ ReplicationServer::publish(Scene& scene, std::span<const EntityHandle> published
         if (queued.value().send_queue_frames != 0) {
             return ReplicationPublication{ReplicationPublishStatus::queue_limited};
         }
-        auto captured = capture(scene, published, impl_->limits.entities_per_stream);
+        auto captured = capture(scene, published, impl_->limits.entities_per_stream, selected);
         if (!captured) {
             return captured.error();
         }
@@ -632,6 +673,8 @@ struct ReplicaClient::Impl {
     std::vector<ReplicaEntity> entities;
     // Retain bounded lifecycle fences across explicit local cache loss.
     std::vector<ReplicaId> known_live;
+    std::array<std::optional<AnimationMotion>, replication_max_entities> known_motion{};
+    std::optional<std::uint64_t> animation_tick;
     std::optional<ReplicationUpdate> latest;
     std::optional<MonotonicTime> latest_received_at;
     std::vector<PresentationFrame> presentation;
@@ -700,8 +743,14 @@ Result<ReplicaApplyResult> ReplicaClient::apply_impl(const ReplicationUpdate& up
         auto candidate = update.baseline ? std::vector<ReplicaEntity>{} : impl_->entities;
         candidate.reserve(impl_->maximum);
         auto highest = impl_->highest_id;
+        auto tick = impl_->animation_tick;
         for (const auto& change : update.changes) {
             auto found = std::ranges::find(candidate, change.id, &ReplicaEntity::id);
+            if (change.animation) {
+                if (tick && change.animation->completed_tick < *tick)
+                    return rejected("net.replica.animation-tick");
+                tick = change.animation->completed_tick;
+            }
             if (change.kind == ReplicationChange::spawn) {
                 const bool retained =
                     update.baseline &&
@@ -710,13 +759,14 @@ Result<ReplicaApplyResult> ReplicaClient::apply_impl(const ReplicationUpdate& up
                     (change.id.value <= impl_->highest_id && !retained)) {
                     return rejected("net.replica.spawn");
                 }
-                candidate.push_back({change.id, *change.pose});
+                candidate.push_back({change.id, *change.pose, change.animation});
                 highest = std::max(highest, change.id.value);
             } else if (change.kind == ReplicationChange::update) {
                 if (found == candidate.end()) {
                     return rejected("net.replica.change");
                 }
                 found->pose = *change.pose;
+                found->animation = change.animation;
             } else {
                 if (found == candidate.end()) {
                     return rejected("net.replica.despawn");
@@ -727,7 +777,24 @@ Result<ReplicaApplyResult> ReplicaClient::apply_impl(const ReplicationUpdate& up
         std::ranges::sort(candidate, {}, &ReplicaEntity::id);
         std::vector<ReplicaId> known;
         known.reserve(candidate.size());
+        decltype(impl_->known_motion) motions{};
         for (const auto& entity : candidate) {
+            auto& motion = motions[known.size()];
+            if (entity.animation) {
+                // All live animated actors must describe the same complete tick,
+                // even when a delta also includes ordinary pose-only rows.
+                if (entity.animation->completed_tick != tick)
+                    return rejected("net.replica.animation-tick");
+                motion = entity.animation->motion;
+            }
+            const auto old = std::ranges::find(impl_->known_live, entity.id);
+            if (old != impl_->known_live.end()) {
+                const auto& prior =
+                    impl_->known_motion[static_cast<std::size_t>(old - impl_->known_live.begin())];
+                if (prior.has_value() != motion.has_value() ||
+                    (tick == impl_->animation_tick && prior != motion))
+                    return rejected("net.replica.animation-conflict");
+            }
             known.push_back(entity.id);
         }
         std::optional<ReplicationUpdate> latest{update};
@@ -747,6 +814,8 @@ Result<ReplicaApplyResult> ReplicaClient::apply_impl(const ReplicationUpdate& up
         }
         impl_->entities.swap(candidate);
         impl_->known_live.swap(known);
+        impl_->known_motion = motions;
+        impl_->animation_tick = tick;
         impl_->latest = std::move(latest);
         impl_->highest_id = highest;
         impl_->stream = update.stream;
@@ -790,9 +859,17 @@ Result<ReplicaPresentationSnapshot> ReplicaClient::sample(MonotonicTime timestam
             if (left == before->entities.end() || right == after->entities.end())
                 continue;
             if (before == after) {
-                entity.pose = left->pose;
+                entity = *left;
             } else if (auto pose = interpolate_pose(left->pose, right->pose, alpha)) {
+                // Discrete states hold until their observed boundary. Phase uses
+                // the same two anchors and alpha as placement, never receipt time
+                // alone. A failed interpolation retains the whole current value.
+                entity = *left;
                 entity.pose = *pose;
+                if (left->animation && right->animation)
+                    entity.animation_offset_ticks =
+                        alpha * static_cast<double>(right->animation->completed_tick -
+                                                    left->animation->completed_tick);
                 result.interpolated = true;
             }
         }

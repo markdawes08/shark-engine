@@ -1,11 +1,17 @@
 #pragma once
 
+#include "shark/net/combat.hpp"
 #include "shark/net/replication.hpp"
 
 namespace shark::net {
 
 // Trusted server configuration, never player input or an authored component.
 enum class InterestVisibility : std::uint8_t { hidden = 0, public_pose = 1, owner_pose = 2 };
+struct InterestAnimation {
+    ReplicatedAnimation state;
+    // Private player lifetime fence. NPCs use their checked Scene handle alone.
+    std::optional<CombatTargetId> life{};
+};
 struct InterestEntry {
     EntityHandle entity;
     InterestVisibility visibility{InterestVisibility::hidden};
@@ -21,6 +27,8 @@ struct InterestEntry {
     // absent actor may despawn while its prior public pose remains public.
     // Privacy validation still checks absent rows and queued prior disclosures.
     bool present{true};
+    // Optional public locomotion follows exactly the same disclosure as pose.
+    std::optional<InterestAnimation> animation{};
 };
 
 struct InterestLimits {
@@ -97,14 +105,14 @@ struct InterestStats {
 };
 
 // Single-owner CPU service. Catalog, Scene and character-to-observer binding
-// belong to the trusted server. The only replicated field remains public pose.
+// belong to the trusted server. Only pose and optional animation are public.
 // Call publish/control with the current complete catalog before polling output
 // after policy changes. A newly forbidden live last-sent entity aborts that actual
 // transport, revokes its exact session and forgets its stream, including after ACK.
 // Bytes already delivered cannot be recalled. Destroyed handles are normal exits.
 // On a failed Result, close/release or repair and revalidate before polling output;
 // owner/time failures may precede policy validation.
-// No callback, Scene mutation, global origin, new wire schema or socket owner.
+// No callback, Scene mutation, global origin or new socket owner.
 class InterestServer final {
   public:
     [[nodiscard]] static Result<std::unique_ptr<InterestServer>>
