@@ -68,6 +68,7 @@ The offscreen completion waiter retains them with the target through a timeout.
 Drain retires pending work. Same-extent allocation failure leaves the installed
 target usable, and successful resizing retains the existing generation behavior.
 The sampled GUI path compares palette data, influences and the shader when
-deciding whether native resources can be reused. The renderer rebuilds per-frame
-uploads in this profile. Sustained crowd measurements belong to the
-[M06 acceptance checkpoints](roadmap/character-animation-plan.md).
+deciding whether native resources can be reused. Synchronous offscreen views reuse a compatible
+idle allocation set after successful readback. The next submission uploads
+the complete current pose. See [viewport lifetime](scene-viewport.md) and
+the [crowd measurements](handoffs/M06g-character-acceptance.md).

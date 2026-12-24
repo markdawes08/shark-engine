@@ -323,6 +323,17 @@ Result<tools::AuthoringProtocolReply> ProjectSession::request(std::string_view m
         [&] { return impl_->request(method, parameters_json); });
 }
 
+Result<tools::AuthoringCharacter>
+ProjectSession::character_snapshot(AssetId id, const tools::AssetTargetProfile& target) {
+    return boundary<tools::AuthoringCharacter>([&]() -> Result<tools::AuthoringCharacter> {
+        impl_->check_thread();
+        auto result = impl_->owner->character_snapshot(id, target);
+        if (!result)
+            impl_->console.record("editor.character", result.error());
+        return result;
+    });
+}
+
 Result<RenderScene>
 ProjectSession::viewport_snapshot(const tools::AuthoringViewportRequest& request) {
     return boundary<RenderScene>([&]() -> Result<RenderScene> {

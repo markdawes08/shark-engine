@@ -323,7 +323,10 @@ class AuthoringImportProcessTests(unittest.TestCase):
         with self.client() as client:
             self.add_asset(client, 1, "rig.gltf", (rig / "rig.gltf").read_bytes(),
                            kind="gltf-character", audience="client",
-                           settings={"path": "models/rig.gltf", "resources": [
+                           settings={"path": "models/rig.gltf", "presentation": {
+                               "clip": 0, "loop": True, "seconds": 1.25, "lod": "reduced",
+                               "attachments": [{"socket": 7, "joint": 0, "mesh": "cube"}]},
+                               "resources": [
                                {"path": "models/rig.bin", "asset": asset_id(2)}]},
                            dependencies=[asset_id(2)])
             self.add_asset(client, 2, "rig.bin", (rig / "rig.bin").read_bytes(),
@@ -334,6 +337,30 @@ class AuthoringImportProcessTests(unittest.TestCase):
             self.assertEqual(artifact["importer"], "shark.gltf-character")
             self.assertEqual(artifact["dependencies"], [
                 {"asset_id": asset_id(2), "key": self.query(client, 2)["last_valid_key"]}])
+            self.assertEqual(self.query(client)["last_valid_key"], key)
+            client.finish()
+        with self.client() as client:
+            self.refresh(client)
+            saved = client.result("character.prepare", self.inputs(client))
+            self.assertEqual(saved, {"asset_id": asset_id(1), "key": key, "lod": "reduced",
+                              "clips": [{"clip": 0, "name": "Turn", "seconds": 1.0}],
+                              "joint_nodes": [0, 2], "sampled_seconds": 0.25, "attachments": 1})
+            path = self.sidecars[0]
+            current = client.result("asset.metadata.read", {"path": path})
+            profile = current["metadata"]["settings"]["presentation"]
+            change = {"path": path, "metadata": current["metadata"],
+                      "expected_revision": current["revision"]}
+            profile["lod"] = "invalid"
+            self.rpc_error(client.call("asset.metadata.write", change))
+            profile["lod"] = "standard"
+            profile["attachments"][0]["joint"] = 1  # Mesh node, not a joint.
+            client.result("asset.metadata.write", change)
+            self.refresh(client)
+            self.rpc_error(client.call("character.prepare", self.inputs(client)))
+            job = self.submit(client)
+            self.ready(client, job)
+            failed = self.drain(client, job, "failed")
+            self.assertEqual(client.result("asset.jobs.take", {"job_id": job}), failed)
             self.assertEqual(self.query(client)["last_valid_key"], key)
             client.finish()
 

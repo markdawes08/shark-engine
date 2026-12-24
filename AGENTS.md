@@ -54,14 +54,21 @@ native interactive checks to [BL-20D-UI-01](docs/backlog.md#deferred-items) and
 authorized 20e; unperformed checks remain NOT_RUN and full REQ-20 stays NOT_RUN.
 Preserve prior evidence and failures.
 
-**Current handoff: [M06f, character LOD](docs/handoffs/M06f-character-lod.md).**
+**Current handoff: [M06g, character acceptance](docs/handoffs/M06g-character-acceptance.md).**
+Use the [shared profile](docs/character-authoring.md) and [ADR 0076](docs/architecture/0076-character-authoring-and-crowds.md).
+Keep character settings on the existing sidecar. Resolve clips, sockets and LOD
+from a fresh client import. Preview and capture never change gameplay or Scene
+state. Reuse offscreen storage only after successful completion and readback.
+Preserve the original crowd budgets and report the two device profiles separately.
+Manual interaction stays deferred under BL-M06G-UI-01. Full REQ-M06 stays NOT_RUN.
+
+The [M06f handoff](docs/handoffs/M06f-character-lod.md) remains applicable.
 Follow the [LOD contract](docs/character-lod.md) and
 [ADR 0075](docs/architecture/0075-character-lod.md). Use fresh view instance
 IDs on life changes, current placement and a single displayed pose for body
 and gear. Keep focused actors at full detail. Never omit visible gameplay
 actors under pressure. Preserve source residency, projected error checks,
-shared upload accounting and atomic view history. M06g owns saved shared
-authoring and the [crowd profile](docs/roadmap/character-animation-plan.md#crowd-acceptance-profile).
+shared upload accounting and atomic view history. Preserve the [crowd profile](docs/roadmap/character-animation-plan.md#crowd-acceptance-profile).
 Full REQ-M06 remains NOT_RUN. The manual UI pause applies.
 
 The [M06e handoff](docs/handoffs/M06e-character-motion.md) remains applicable.

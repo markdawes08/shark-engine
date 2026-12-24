@@ -415,6 +415,9 @@ M06e drives [character playback](../character-motion.md) from replicated
 motion and the local player's committed corrections.
 M06f adds [character LOD](../character-lod.md) and sets the
 [crowd measurement profile](character-animation-plan.md#crowd-acceptance-profile).
+M06g connects [character authoring](../character-authoring.md) to that
+renderer. The [handoff](../handoffs/M06g-character-acceptance.md) records
+both local GPU profiles and remaining manual evidence.
 [Character animation](../character-animation.md) ·
 [GPU character rendering](../character-rendering.md) ·
 [Character appearance](../character-appearance.md)

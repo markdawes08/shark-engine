@@ -56,6 +56,10 @@ void read_rows(nvrhi::IDevice& device, nvrhi::IStagingTexture* staging, WindowEx
     if (!mapped || pitch < packed_pitch ||
         pitch > std::numeric_limits<std::size_t>::max() / extent.height)
         throw failure("graphics.scene.readback", "Invalid staging mapping or row pitch");
+    if (pitch == packed_pitch) {
+        std::memcpy(destination, mapped, packed_pitch * extent.height);
+        return;
+    }
     auto* output = static_cast<std::byte*>(destination);
     for (std::uint32_t row = 0; row < extent.height; ++row)
         std::memcpy(output + row * packed_pitch, mapped + row * pitch, packed_pitch);
@@ -107,6 +111,35 @@ std::unique_ptr<SceneTarget> create_window_scene_target(nvrhi::IDevice& device,
     return create_target(device, extent, fail_partial, color, capture);
 }
 
+bool SceneFrameResources::fits(const SceneViewportRequest& request) const {
+    const auto same = [](const ShaderArtifact& a, const ShaderArtifact& b) {
+        return a.stage == b.stage && a.entry_point == b.entry_point && a.words == b.words;
+    };
+    if (!layout || commands || submitted || unretired_recording ||
+        draws.size() != request.draws.size() || draws.empty() ||
+        skin_palettes.size() != request.skin_palettes.size() ||
+        !same(layout->vertex, request.vertex_shader) ||
+        !same(layout->pixel, request.pixel_shader) ||
+        layout->skinned.has_value() != request.skinned_vertex_shader.has_value() ||
+        (layout->skinned && !same(*layout->skinned, *request.skinned_vertex_shader)) ||
+        vertices->getDesc().byteSize < request.vertices.size() * sizeof(SceneViewportVertex) ||
+        indices->getDesc().byteSize < request.indices.size() * sizeof(std::uint32_t) ||
+        (skin_vertices && skin_vertices->getDesc().byteSize <
+                              request.skin_vertices.size() * sizeof(SceneViewportSkinVertex)))
+        return false;
+    for (std::size_t i = 0; i < skin_palettes.size(); ++i)
+        if (skin_palettes[i]->getDesc().byteSize !=
+            request.skin_palettes[i].size() * sizeof(std::array<float, 16>))
+            return false;
+    for (std::size_t i = 0; i < draws.size(); ++i) {
+        const auto& draw = request.draws[i];
+        const auto& variant = draw.palette_index ? skinned : rigid;
+        if (draw.palette_index != draws[i].palette || !variant.pipelines[pipeline_index(draw)])
+            return false;
+    }
+    return true;
+}
+
 std::unique_ptr<SceneFrameResources> create_scene_frame(nvrhi::IDevice& device,
                                                         const SceneViewportRequest& request,
                                                         const SceneTarget& target,
@@ -121,6 +154,9 @@ std::unique_ptr<SceneFrameResources> create_scene_frame(nvrhi::IDevice& device,
     if (request.draws.empty())
         return frame;
 
+    if (own_commands)
+        resources.layout.emplace(SceneFrameResources::Layout{
+            request.vertex_shader, request.pixel_shader, request.skinned_vertex_shader});
     const auto shader = [&device, &resources](const ShaderArtifact& artifact,
                                               nvrhi::ShaderType type) {
         nvrhi::ShaderDesc desc;
@@ -242,6 +278,7 @@ std::unique_ptr<SceneFrameResources> create_scene_frame(nvrhi::IDevice& device,
                 resources);
         }
         SceneDrawResources value;
+        value.palette = draw.palette_index;
         value.constants =
             checked(device.createBuffer(
                         nvrhi::BufferDesc()
@@ -267,6 +304,25 @@ void record_frame(SceneFrameResources& resources, const SceneViewportRequest& re
                   const SceneTarget& target, nvrhi::ICommandList& commands, bool upload,
                   bool clear_color) {
     if (upload && !request.draws.empty()) {
+        // The complete draw inventory is known before recording. Transition
+        // all uploads in two batches. Lazy per-binding transitions would
+        // force Vulkan to end and restart rendering between successive draws.
+        const auto transition = [&](bool writing) {
+            using State = nvrhi::ResourceStates;
+            const auto set = [&](nvrhi::IBuffer* buffer, State reading) {
+                commands.setBufferState(buffer, writing ? State::CopyDest : reading);
+            };
+            set(resources.vertices, State::VertexBuffer);
+            set(resources.indices, State::IndexBuffer);
+            if (resources.skin_vertices)
+                set(resources.skin_vertices, State::VertexBuffer);
+            for (const auto& palette : resources.skin_palettes)
+                set(palette, State::NonPixelShaderResource);
+            for (const auto& draw : resources.draws)
+                set(draw.constants, State::ConstantBuffer);
+            commands.commitBarriers();
+        };
+        transition(true);
         commands.writeBuffer(resources.vertices, request.vertices.data(),
                              request.vertices.size() * sizeof(SceneViewportVertex));
         commands.writeBuffer(resources.indices, request.indices.data(),
@@ -285,6 +341,7 @@ void record_frame(SceneFrameResources& resources, const SceneViewportRequest& re
                                       request.draws[index].base_color};
             commands.writeBuffer(resources.draws[index].constants, &constants, sizeof(constants));
         }
+        transition(false);
     }
     if (clear_color)
         commands.clearTextureFloat(target.color, nvrhi::AllSubresources, nvrhi::Color(0, 0, 0, 1));
@@ -353,8 +410,11 @@ OffscreenReadback read_scene_frame(nvrhi::IDevice& device, const SceneFrameResou
     return read_scene_target(device, target, frame.submitted, frame.created);
 }
 OffscreenReadback read_scene_target(nvrhi::IDevice& device, const SceneTarget& target,
-                                    std::uint64_t submitted, std::uint32_t created) {
+                                    std::uint64_t submitted, std::uint32_t created,
+                                    OffscreenReadback recycle) {
     OffscreenReadback result;
+    result.rgba8 = std::move(recycle.rgba8);
+    result.depth = std::move(recycle.depth);
     result.extent = target.extent;
     const auto pixels = static_cast<std::size_t>(target.extent.width) * target.extent.height;
     result.rgba8.resize(pixels * 4);

@@ -88,6 +88,8 @@ struct SceneViewportStats {
     std::uint64_t rendered_frames{0};
     std::uint32_t live_target_resources{0};
     bool pending{false};
+    // Idle offscreen storage. Released on incompatible layout, resize, drain or close.
+    std::uint32_t reusable_resources{};
 };
 struct SceneViewportReadback {
     // Linear RGBA8 + D32. Resource counts here describe transient frame handles;

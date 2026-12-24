@@ -193,7 +193,7 @@ Json page_schema() {
         {"revision", "scope", "entities", "scanned_slots", "complete", "next_cursor"});
 }
 
-Json discovery(bool export_available, bool capture_available) {
+Json discovery(bool export_available, bool capture_available, bool characters) {
     const auto components = take(wire::component_schemas_json());
     const Json empty = object_schema(Json::object());
     const Json selected{
@@ -380,7 +380,8 @@ Json discovery(bool export_available, bool capture_available) {
         methods.push_back(std::move(method));
     for (auto& method : authoring_asset_wire::methods_json())
         methods.push_back(std::move(method));
-    for (auto& method : authoring_execution_wire::methods(export_available, capture_available))
+    for (auto& method :
+         authoring_execution_wire::methods(export_available, capture_available, characters))
         methods.push_back(std::move(method));
     for (auto& method : authoring_cell_wire::methods())
         methods.push_back(std::move(method));
@@ -821,7 +822,7 @@ struct AuthoringProtocol::Impl {
                 exporting ? std::optional{take(authoring_execution_wire::parse_export(parameters),
                                                -32602)}
                           : std::nullopt;
-            const auto capture_request =
+            auto capture_request =
                 !exporting ? std::optional{take(authoring_execution_wire::parse_capture(parameters),
                                                 -32602)}
                            : std::nullopt;
@@ -829,9 +830,26 @@ struct AuthoringProtocol::Impl {
             check_source_files(current);
             auto& asset_owner = assets(current);
             const auto candidate = asset_owner.prepare_export(*current.owner, request);
+            if (capture_request && capture_request->character_id) {
+                if (!capture_provider->supports_characters())
+                    fail(-32000, ErrorCode::capability_unavailable,
+                         "Configure the skinned vertex shader for character capture");
+                capture_request->character =
+                    std::make_shared<const AuthoringCharacter>(asset_owner.prepare_character(
+                        *capture_request->character_id, request.target, request.catalog_revision,
+                        request.cache_revision));
+            }
             const auto validate = [&]() -> Result<void> {
                 try {
                     check_source_files(current);
+                    if (capture_request && capture_request->character &&
+                        asset_owner.character_key(*capture_request->character_id, request.target,
+                                                  request.catalog_revision,
+                                                  request.cache_revision) !=
+                            capture_request->character->key)
+                        return Error{ErrorCode::conflict,
+                                     "Character changed before capture publication",
+                                     {"authoring.capture"}};
                     return asset_owner.validate_export(candidate, *current.owner);
                 } catch (ProtocolFailure& failure) {
                     return std::move(failure.error);
@@ -891,7 +909,8 @@ struct AuthoringProtocol::Impl {
         }
         if (method == "protocol.discover") {
             empty_parameters(parameters);
-            return {discovery(export_available(), capture_provider != nullptr)};
+            return {discovery(export_available(), capture_provider != nullptr,
+                              capture_provider && capture_provider->supports_characters())};
         }
         if (method == "schema.components") {
             empty_parameters(parameters);
@@ -1458,6 +1477,27 @@ Result<AuthoringProtocolReply> AuthoringProtocol::handle(std::string_view reques
         return Error{ErrorCode::execution_failed,
                      "Authoring protocol operation failed",
                      {.operation = "authoring.protocol.handle"}};
+    }
+}
+
+Result<AuthoringCharacter> AuthoringProtocol::character_snapshot(AssetId id,
+                                                                 const AssetTargetProfile& target) {
+    if (impl_->thread != std::this_thread::get_id())
+        return Error{ErrorCode::conflict,
+                     "Character preview requires its creating thread",
+                     {"authoring.character.snapshot"}};
+    try {
+        auto& current = impl_->require_session();
+        impl_->check_project_file(current);
+        return impl_->assets(current).current_character(id, target);
+    } catch (ProtocolFailure& failure) {
+        return std::move(failure.error);
+    } catch (AuthoringAssetFailure& failure) {
+        return std::move(failure.error);
+    } catch (...) {
+        return Error{ErrorCode::execution_failed,
+                     "Cannot prepare character preview",
+                     {"authoring.character.snapshot"}};
     }
 }
 

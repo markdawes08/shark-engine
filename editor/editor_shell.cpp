@@ -90,7 +90,7 @@ class Shell {
     Shell(const EditorLaunch& launch, const ShaderArtifact& scene_vertex,
           const ShaderArtifact& scene_pixel)
         : input_trace_(launch.input_trace, std::cout), scene_vertex_(scene_vertex),
-          scene_pixel_(scene_pixel) {
+          scene_pixel_(scene_pixel), skin_path_(launch.scene_skinned_shader) {
         buffer(root_, utf8(launch.root));
         buffer(project_, launch.project);
         if (!launch.project.empty())
@@ -327,7 +327,7 @@ class Shell {
                 return;
             }
             auto candidate_workspace = std::make_unique<WorkspacePanel>(
-                *candidate.value(), scene_vertex_, scene_pixel_, &input_trace_);
+                *candidate.value(), scene_vertex_, scene_pixel_, &input_trace_, skin_path_);
             buffer(root_, utf8(candidate.value()->root()));
             workspace_.reset();
             session_ = std::move(candidate).value();
@@ -412,6 +412,7 @@ class Shell {
     std::unique_ptr<WorkspacePanel> workspace_;
     ShaderArtifact scene_vertex_;
     ShaderArtifact scene_pixel_;
+    std::filesystem::path skin_path_;
     std::array<char, 4097> root_{};
     std::array<char, 4097> project_{};
     std::optional<Error> error_;
@@ -457,6 +458,8 @@ Result<EditorLaunch> parse_editor_arguments(std::span<const std::string_view> ar
                 launch.pixel_shader = native_path(value);
             else if (flag == "--scene-vertex")
                 launch.scene_vertex_shader = native_path(value);
+            else if (flag == "--scene-skinned")
+                launch.scene_skinned_shader = native_path(value);
             else if (flag == "--scene-pixel")
                 launch.scene_pixel_shader = native_path(value);
             else if (flag == "--input-trace") {

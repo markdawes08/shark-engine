@@ -68,6 +68,8 @@ class ProjectSession final {
     [[nodiscard]] Result<void> open(std::string_view relative_project);
     [[nodiscard]] Result<SaveReceipt> save(SceneRevision expected_revision);
     [[nodiscard]] Result<CloseReceipt> close(CloseChoice choice, SceneRevision expected_revision);
+    [[nodiscard]] Result<tools::AuthoringCharacter>
+    character_snapshot(AssetId, const tools::AssetTargetProfile&);
     [[nodiscard]] Result<RenderScene>
     viewport_snapshot(const tools::AuthoringViewportRequest& request);
     // Explicit complete metadata inventory; never walks directories or imports.

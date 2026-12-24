@@ -1,3 +1,4 @@
+#include "character_presentation.hpp"
 #include "gltf_character_geometry.hpp"
 
 #include "asset_cache_format.hpp"
@@ -734,9 +735,14 @@ struct Settings {
     std::optional<std::size_t> scene;
     std::vector<std::pair<ProjectPath, AssetId>> resources;
 };
-Settings settings(std::string_view text) {
+Settings settings(std::string_view text, Json* presentation = nullptr) {
     const auto canonical = take(detail::canonical_import_object(text));
-    const auto object = Json::parse(canonical);
+    auto object = Json::parse(canonical);
+    if (presentation && object.contains("presentation")) {
+        take(detail::validate_presentation(object.at("presentation")));
+        *presentation = std::move(object.at("presentation"));
+        object.erase("presentation");
+    }
     require(object.contains("path") && object.at("path").is_string(),
             "glTF settings require a logical path");
     for (const auto& [key, value] : object.items()) {
@@ -1082,13 +1088,24 @@ Result<std::vector<std::byte>> prepare_character_asset(AssetId asset, Bytes payl
     });
 }
 const AssetImporterInfo& GltfCharacterImporter::info() const noexcept {
-    static const AssetImporterInfo value{"shark.gltf-character", 1, "gltf-character",
-                                         character_payload_version,
-                                         GltfAssetImporter{}.info().settings_schema_json};
+    static const AssetImporterInfo value{
+        "shark.gltf-character", 1, "gltf-character", character_payload_version, [] {
+            auto schema = Json::parse(GltfAssetImporter{}.info().settings_schema_json);
+            schema["properties"]["presentation"] = detail::presentation_schema();
+            return schema.dump();
+        }()};
     return value;
 }
 Result<std::string> GltfCharacterImporter::normalize_settings(std::string_view json) const {
-    return GltfAssetImporter{}.normalize_settings(json);
+    return boundary<std::string>("asset.gltf.character.settings", [&] {
+        Json presentation;
+        auto result = normalized(settings(json, &presentation));
+        if (presentation.is_null())
+            return result;
+        auto object = Json::parse(result);
+        object["presentation"] = std::move(presentation);
+        return take(detail::canonical_import_object(object.dump()));
+    });
 }
 Result<std::vector<std::byte>> GltfCharacterImporter::import(const AssetImportInput& input) {
     return boundary<std::vector<std::byte>>("asset.gltf.character.import", [&] {
@@ -1097,13 +1114,18 @@ Result<std::vector<std::byte>> GltfCharacterImporter::import(const AssetImportIn
                     input.source.size() <= asset_import_maximum_source_bytes,
                 "Expected a client glTF character source");
         take(detail::validate_target(input.target));
-        const auto selected = settings(input.settings_json);
+        Json presentation;
+        const auto selected = settings(input.settings_json, &presentation);
         const auto sources = capture_sources(input, selected);
         GltfAsset appearance{};
         const auto character = take(
             detail::convert_character_source({selected.path, input.source, sources, input.stop},
                                              input.asset, {selected.scene}, &appearance));
         validate_asset(appearance, input.stop);
+        if (!presentation.is_null()) {
+            poll(input.stop);
+            static_cast<void>(take(prepare_character_presentation(character, input.settings_json)));
+        }
         const auto prepared = take(encode_character_asset(character));
         return encode_payload(appearance, prepared, input.stop);
     });

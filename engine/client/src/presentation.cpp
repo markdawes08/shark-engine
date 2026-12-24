@@ -110,7 +110,8 @@ PresentationReport Presentation::report(PresentationStatus status, bool recreate
     return {status, stats_, recreated};
 }
 Result<DrainStatus> Presentation::drain_for(std::uint64_t timeout) {
-    if (!attempted_ && !backend_.offscreen_pending()) {
+    if (!attempted_ && !backend_.offscreen_pending() &&
+        !backend_.scene_viewport_stats().reusable_resources) {
         return DrainStatus::complete;
     }
     auto drained = backend_.drain_presentation(timeout);

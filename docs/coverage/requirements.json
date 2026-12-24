@@ -871,7 +871,7 @@
       "planned_fixture": "SkinnedCharacterProfile, AnimationBlendLOD, MMOWorld/Crowd32 and AnimatedOriginCorrection fixtures.",
       "verification": {
         "status": "NOT_RUN",
-        "reason": "M06a implements explicit client glTF character import, bounded skins and TRS clip storage, shared importer discovery, last-valid replacement and independent Core reload. M06b implements CPU poses, ordered skin palettes, STEP and LINEAR sampling, clamp and loop playback and checked crossfades. M06c connects the prepared CPU poses to bounded GPU skinning with normal viewport ownership and independent RGBA8 and D32 comparisons. M06d adds bone sockets, revisioned visual equipment updates and tint through owned viewport requests. M06e connects replicated motion and committed corrections to playback across life changes, streaming and origin shifts. M06f adds actor visibility, checked mesh reduction, bounded animation holds and frame budgets. Full REQ-M06 remains NOT_RUN pending shared authoring and measured crowd acceptance. See docs/handoffs/M06f-character-lod.md."
+        "reason": "M06a implements explicit client glTF character import, bounded skins and TRS clip storage, shared importer discovery, last-valid replacement and independent Core reload. M06b implements CPU poses, ordered skin palettes, STEP and LINEAR sampling, clamp and loop playback and checked crossfades. M06c connects the prepared CPU poses to bounded GPU skinning with normal viewport ownership and independent RGBA8 and D32 comparisons. M06d adds bone sockets, revisioned visual equipment updates and tint through owned viewport requests. M06e connects replicated motion and committed corrections to playback across life changes, streaming and origin shifts. M06f adds actor visibility, checked mesh reduction, bounded animation holds and frame budgets. M06g adds shared saved character profiles, preparation and capture. Both local 32-actor profiles passed. Full REQ-M06 remains NOT_RUN pending native Editor interaction under BL-M06G-UI-01. See docs/handoffs/M06g-character-acceptance.md."
       }
     },
     {
@@ -1013,6 +1013,17 @@
   "implemented_surface": {
     "features": [
       {
+        "id": "tools.character-presentation",
+        "name": "Character profile authoring, saved-pose reload and shared viewport capture",
+        "requirement_ids": ["REQ-M06", "REQ-15", "REQ-16"],
+        "test_ids": ["shark.editor.assets", "shark.tools.authoring-import-process", "shark.client.scene-render-cli", "shark.tooling.scene-render-smoke"],
+        "test_sources": ["tests/editor_asset_panel_tests.cpp", "tools/tests/test_authoring_import_process.py", "tests/scene_render_smoke.cpp", "tools/tests/test_scene_render_smoke.py"],
+        "fixtures": ["docs/character-authoring.md", "editor/character_view.hpp", "tests/fixtures/gltf_character/rig.gltf", "tests/fixtures/gltf_character/rig.bin", "tests/character_crowd.hpp", "tools/character_crowd.py"],
+        "fixture_reason": "The licensed rig exercises saved settings, asset revision checks, rig and clip binding, fan refinement and typed reload. Native fixtures measure the 32-actor workload with complete readback and check independent projected color and depth.",
+        "external_fixture_reason": "Worker publication, real file conflicts, cross-process reopening and explicit device, shader and timing requirements need external fixtures. Native Editor interaction is deferred under BL-M06G-UI-01.",
+        "featureworld_cases": []
+      },
+      {
         "id": "client.character-lod",
         "name": "Character visibility, projected mesh detail and animation cadence",
         "requirement_ids": ["REQ-M06"],
@@ -1020,7 +1031,7 @@
         "test_sources": ["tests/client_scene_viewport_tests.cpp", "tests/character_animation_tests.cpp", "tests/scene_render_smoke.cpp", "tools/tests/test_scene_render_smoke.py"],
         "fixtures": ["docs/character-lod.md", "docs/roadmap/character-animation-plan.md", "tools/scene_render_smoke.py", "tests/skinned_shader_fixture.hpp"],
         "fixture_reason": "CPU cases exercise distance changes, binding and motion observations, mesh compatibility, projected error, socket visibility, held poses, shared uploads, required actor rejection and optional palette pressure. Equipment mode checks a reduced mesh on two mirrored placements against analytic color and depth.",
-        "external_fixture_reason": "This runtime presentation API needs controlled camera, motion and frame budgets plus native GPU readbacks. M06g owns saved authoring and the measured 32-actor profile.",
+        "external_fixture_reason": "This runtime presentation API needs controlled camera, motion and frame budgets plus native GPU readbacks. M06g connects saved authoring and the measured 32-actor profile.",
         "featureworld_cases": []
       },
       {
@@ -4196,6 +4207,17 @@
       }
     ],
     "commands": [
+      {
+        "id": "terminal.character.prepare",
+        "name": "SharkAuthor JSON-RPC character.prepare",
+        "requirement_ids": ["REQ-M06", "REQ-15", "REQ-16"],
+        "test_ids": ["shark.tools.authoring-protocol-process", "shark.tools.authoring-import-process", "shark.editor.assets"],
+        "test_sources": ["tools/tests/test_authoring_protocol_process.py", "tools/tests/test_authoring_import_process.py", "tests/editor_asset_panel_tests.cpp"],
+        "fixtures": ["docs/character-authoring.md", "tests/fixtures/gltf_character/rig.gltf", "tests/fixtures/gltf_character/rig.bin", "editor/asset_widget.cpp"],
+        "fixture_reason": "Public discovery and a fresh terminal process inspect the same saved rig, clip phase, attachment and LOD through retained imports. The Editor adapter exercises typed preparation, ownable pose data and stale dependency rejection.",
+        "external_fixture_reason": "The asset inventory, cache and exact metadata revisions need real project files and process owners. They do not mutate a FeatureWorld Scene.",
+        "featureworld_cases": []
+      },
       {
         "id": "terminal.scene.cell.prepare",
         "name": "SharkAuthor JSON-RPC scene.cell.prepare",

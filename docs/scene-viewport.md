@@ -72,8 +72,9 @@ constructs all replacement target/frame resources before changing the current
 target. Creation failure leaves old extent/generation usable. Valid resize retires
 the completed old target once; `close` retires the final target before NVRHI.
 
-Each call creates bounded transient shared vertex/index buffers, per-draw 80-byte
-constants/bindings, up to three raster pipelines and one command list. The command
+Each call uses shared vertex/index buffers, per-draw 80-byte constants
+and bindings, up to three raster pipelines per shader path and a fresh
+command list. The command
 list clears color to black/alpha one and depth to one, draws every primitive into
 the same depth surface, then copies color/depth to staging. Depth uses LESS_OR_EQUAL
 with writes; opaque draw order cannot overwrite nearer geometry with farther
@@ -85,10 +86,20 @@ Successful readback owns tightly packed top-left RGBA8 linear bytes and D32 floa
 the queried subpixel precision, submission serial, draw count, scene/origin
 metadata and viewport statistics. Readback creation/retirement counts describe
 transient frame handles only; `live_target_resources` separately reports five
-persistent handles. Generation/retired-generation and successful readback-frame
-counters remain inspectable after close. These counts do not measure driver
-allocations. Geometry uploads and pipelines are currently rebuilt per frame;
-this synchronous diagnostic path makes no interactive performance claim.
+persistent handles. M06g separates the transient command list from one
+idle set of reusable buffers, bindings, shaders and pipelines. See
+[ADR 0076](architecture/0076-character-authoring-and-crowds.md). Inspect
+`SceneViewportStats::reusable_resources` for the idle handle count.
+Resize, incompatible layouts, explicit drain and close retire the set.
+Every frame uploads current geometry and pose data. Buffer transitions
+are grouped before writing and before drawing. For repeated captures,
+`render_scene_offscreen(request, std::move(previous.pixels))` transfers
+CPU vector storage to the call. Even a rejected call consumes that argument.
+The returned values always describe the current draw and complete copies of
+both attachments. Without this argument each result has independent storage.
+Generation and frame
+counters remain inspectable after close. Handle counts exclude opaque driver
+allocations.
 
 Timeout or failed readback retains frame/target owners. Pending scene work blocks
 new scene, diagnostic offscreen and presentation submissions; callers explicitly

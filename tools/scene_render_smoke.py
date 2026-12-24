@@ -12,6 +12,7 @@ import struct
 import sys
 import time
 
+import character_crowd as crowd
 import graphics_device_smoke as foundation
 import offscreen_smoke as raster
 import offscreen_faults
@@ -36,7 +37,7 @@ CHARACTER_EXTENTS = ((128, 96), (128, 96), (96, 80), (96, 80))
 CHARACTER_GENERATIONS = (1, 1, 2, 2)
 EQUIPMENT_NAMES = ("equipped", "replaced", "detached", "lod", "retained")
 EQUIPMENT_EXTENT = (128, 96)
-SKINNED_MODES = ("character", "equipment")
+SKINNED_MODES = ("character", "equipment", *crowd.MODES)
 TIMEOUT_SECONDS = 45
 require = raster.require
 integer = raster.integer
@@ -45,7 +46,13 @@ integer = raster.integer
 def source_inputs() -> dict[str, str]:
     inputs = foundation.source_inputs()
     del inputs["tests/graphics_device_smoke.cpp"]
-    inputs["tests/scene_render_smoke.cpp"] = sha256(ROOT / "tests/scene_render_smoke.cpp")
+    for name in ("tests/scene_render_smoke.cpp", "tests/character_crowd.hpp",
+                 "tests/fixtures/gltf_character/rig.gltf", "tests/fixtures/gltf_character/rig.bin",
+                 "engine_tools/CMakeLists.txt"):
+        inputs[name] = sha256(ROOT / name)
+    for path in (ROOT / "engine_tools").rglob("*"):
+        if path.is_file() and path.suffix in (".cpp", ".hpp"):
+            inputs[path.relative_to(ROOT).as_posix()] = sha256(path)
     return dict(sorted(inputs.items()))
 
 
@@ -428,6 +435,40 @@ def inspect_character(result: ProcessResult, device: str, validation: str, lock:
     return rows, errors, comparisons
 
 
+def inspect_crowd(result: ProcessResult, device: str, lock: str, digest: str, readbacks: Path,
+                  mode: str, report: dict) -> tuple[list[dict], list[str], list[dict]]:
+    rows, errors, comparisons = [], [], []
+    try:
+        require(result.returncode == 0 and not result.stderr,
+                "Native crowd fixture failed or emitted diagnostics")
+        rows = rows_from(result)
+        require(len(rows) == crowd.MEASURED + 4, "Incomplete crowd run")
+        check_identity(rows[0], mode, device, "required", lock, digest)
+        require(set(rows[1]) == {"kind", "adapter"} and rows[1]["kind"] == "adapter" and
+                not foundation.adapter_errors(rows[1]["adapter"], require_supported=True) and
+                rows[1]["adapter"]["uuid"] == device, "Wrong crowd rendering adapter")
+        profile, final = rows[2], rows[-1]
+        crowd.check_profile(profile, rows[1]["adapter"], mode)
+        report.update(crowd.measure(rows[3:-1]), client_peak_bytes=final["peak_working_set"],
+                      device_peak_bytes=final["device_peak_bytes"], handoff_ms=final["handoff_ms"],
+                      variant_load_ms=final["variant_load_ms"])
+        extent = crowd.MODES[mode]
+        comparisons = crowd.read_captures(readbacks, extent, profile["variant_bytes"])
+        report["variant_sha256"] = sha256(shader_pipeline.contained(readbacks, crowd.VARIANT))
+        for comparison in comparisons:
+            if comparison["status"] != "PASS":
+                errors.append(f"Crowd capture {comparison['frame']} failed fixed color/depth tolerances")
+        crowd.check_complete(final)
+        clean(final["diagnostics"])
+        resource_state(final["resources"], 0)
+        check_viewport(final["viewport"], extent, 1, 60 + crowd.MEASURED + 1, True)
+        if not crowd.meets_frame_target(mode, report["timings"]["frame_ms"]):
+            errors.append("RTX crowd exceeded p95 33.33 ms or p99 50 ms")
+    except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError) as error:
+        errors.append(str(error))
+    return rows, errors, comparisons
+
+
 def check_viewport(value: object, extent: tuple[int,int], generation: int, frames: int, closed: bool=False) -> None:
     expected = {"extent":dict(zip(("width","height"),(0,0) if closed else extent)),"generation":generation,
                 "retired_generations":generation if closed else generation-1,"rendered_frames":frames,
@@ -687,7 +728,7 @@ def cli_checks(executable: Path) -> int:
     for flag in ("--describe","--help"):
         result=run_process([str(executable),flag],cwd=executable.parent,timeout=5)
         errors.extend(inspect_result(result,"describe","auto","required",lock,digest)[1])
-    for arguments in ([],["--render"],["--physics"],["--spawning"],["--character"],["--equipment"],["--describe","extra"],["--native-fault","unknown","--device","0"*32,"--vertex","x","--pixel","y"]):
+    for arguments in ([],["--render"],["--physics"],["--spawning"],*(["--"+mode] for mode in SKINNED_MODES),["--describe","extra"],["--native-fault","unknown","--device","0"*32,"--vertex","x","--pixel","y"]):
         result=run_process([str(executable),*arguments],cwd=executable.parent,timeout=5)
         try:
             rows=rows_from(result)
@@ -712,8 +753,12 @@ def main() -> int:
     args=parser.parse_args()
     executable=args.executable.resolve()
     if not executable.is_file(): parser.error("Requires built SceneRenderSmoke executable")
+    is_crowd = args.mode in crowd.MODES
+    if is_crowd and (args.validation != "required" or not args.build_dir or
+                     not executable.is_relative_to(args.build_dir.resolve())):
+        parser.error("Crowd measurement requires validation and the executable's Release --build-dir")
     if (args.mode in SKINNED_MODES) != (args.skin_shaders is not None):
-        parser.error("Character and equipment modes require --skin-shaders")
+        parser.error("Only character, equipment and crowd modes require --skin-shaders")
     if args.cli_only:
         if args.mode!="describe" or args.device!="auto" or args.shaders or args.output or args.validation_manifest or args.validation!="required": parser.error("CLI-only accepts no native inputs")
         return cli_checks(executable)
@@ -727,14 +772,15 @@ def main() -> int:
     except (OSError,ValueError) as error: parser.error(str(error))
     checkpoint = {"spawning": "21e", "physics": "18e", "character": "M06c",
                   "equipment": "M06f"}.get(args.mode, "13d")
-    summary={"schema_version":1,"checkpoint":checkpoint,"assignment_13":"NOT_RUN","status":"FAIL","qualification":"NOT_RUN","mode":args.mode,
-             "started_utc":datetime.now(timezone.utc).isoformat(),"timeout_seconds_per_child":TIMEOUT_SECONDS,"runs":[],"errors":[]}
+    timeout = crowd.TIMEOUT if is_crowd else TIMEOUT_SECONDS
+    summary={"schema_version":1,"checkpoint":"M06g" if is_crowd else checkpoint,"assignment_13":"NOT_RUN","status":"FAIL","qualification":"NOT_RUN","mode":args.mode,
+             "started_utc":datetime.now(timezone.utc).isoformat(),"timeout_seconds_per_child":timeout,"runs":[],"errors":[]}
     started=time.monotonic(); exit_code=1
     try:
         lock=sha256(ROOT/"dependencies.lock.json"); inputs=source_inputs(); digest=foundation.source_digest(inputs)
         summary.update(dependency_lock_sha256=lock,source_sha256=digest,input_sha256=inputs,executable_sha256=sha256(executable),
                        git_revision=command_output(["git","rev-parse","HEAD"]),git_status=command_output(["git","status","--short"]))
-        tool_names=("scene_render_smoke.py","offscreen_smoke.py","offscreen_faults.py","presentation_faults.py","shader_pipeline.py","graphics_device_smoke.py","graphics_probe.py","process_runner.py","toolchain_report.py","windows_unelevated.py")
+        tool_names=("scene_render_smoke.py","character_crowd.py","offscreen_smoke.py","offscreen_faults.py","presentation_faults.py","shader_pipeline.py","graphics_device_smoke.py","graphics_probe.py","process_runner.py","toolchain_report.py","windows_unelevated.py")
         summary["tool_inputs"]={name:sha256(ROOT/"tools"/name) for name in tool_names}
         manifest=None; validation=None
         skin_manifest = skinned_vertex = None
@@ -751,7 +797,12 @@ def main() -> int:
         settings=output/"vk_layer_settings.txt"; settings.write_text("# Required core/synchronization and NVRHI validation; no overrides.\n",encoding="utf-8")
         implicit=output/"implicit-layers-empty"; implicit.mkdir()
         environment,summary["layer_environment"]=layer_environment(validation,settings,implicit)
-        (output/"environment.json").write_text(json.dumps(collect(args.build_dir.resolve() if args.build_dir else None),indent=2)+"\n",encoding="utf-8")
+        toolchain = collect(args.build_dir.resolve() if args.build_dir else None)
+        (output/"environment.json").write_text(json.dumps(toolchain,indent=2)+"\n",encoding="utf-8")
+        if is_crowd:
+            require(toolchain.get("cmake_inputs", {}).get("CMAKE_BUILD_TYPE") == "Release",
+                    "Crowd measurement requires a Release build")
+            summary["crowd"] = {"before": crowd.host_inventory(output)}
         modes=FAULTS if args.mode=="faults" else (args.mode,)
         for mode in modes:
             command=[str(executable),"--native-fault",mode] if args.mode=="faults" else [str(executable),"--"+mode]
@@ -759,19 +810,22 @@ def main() -> int:
             if args.mode in ("render", "physics", "spawning", *SKINNED_MODES): command += ["--output",str(output/"readbacks"),"--validation",args.validation]
             if args.mode in SKINNED_MODES:
                 command += ["--skinned-vertex", str(skinned_vertex)]
-            result=run_process(command,cwd=executable.parent,timeout=TIMEOUT_SECONDS,env=environment)
+            result=run_process(command,cwd=executable.parent,timeout=timeout,env=environment)
             (output/(mode+".jsonl")).write_text(result.stdout,encoding="utf-8"); (output/(mode+".stderr.log")).write_text(result.stderr,encoding="utf-8")
             comparisons=[]
             if args.mode=="faults": rows,errors=inspect_fault(result,mode,args.device,lock,digest)
             elif args.mode=="physics": rows,errors,comparisons=inspect_physics(result,args.device,args.validation,lock,digest,output/"readbacks")
             elif args.mode=="spawning": rows,errors,comparisons=inspect_spawning(result,args.device,args.validation,lock,digest,output/"readbacks")
+            elif is_crowd:
+                rows, errors, comparisons = inspect_crowd(
+                    result, args.device, lock, digest, output/"readbacks", mode, summary["crowd"])
             elif args.mode in SKINNED_MODES:
                 rows, errors, comparisons = inspect_character(
                     result, args.device, args.validation, lock, digest, output/"readbacks", mode)
             else: rows,errors,comparisons=inspect_result(result,mode,args.device,args.validation,lock,digest,output/"readbacks")
             summary["runs"].append({"mode":mode,"command":command,"process_exit_code":result.returncode,"timed_out":result.timed_out,"cleanup_errors":list(result.cleanup_errors),"records":rows,"comparisons":comparisons,"errors":errors})
             summary["errors"].extend(errors)
-            if args.mode in ("render", "physics", "spawning", *SKINNED_MODES):
+            if not is_crowd and args.mode in ("render", "physics", "spawning", *SKINNED_MODES):
                 fixtures = {"spawning": spawning_fixture, "physics": physics_fixture,
                             "render": fixture, "character": character_fixture,
                             "equipment": equipment_fixture}
@@ -790,6 +844,19 @@ def main() -> int:
         if skin_manifest is not None:
             require(skin_shader_inputs(args.skin_shaders.absolute())[0] == skin_manifest,
                     "Character shader changed during run")
+        if is_crowd and integer(summary["crowd"].get("client_peak_bytes")):
+            report = summary["crowd"]
+            # Count the scratch variant and reserve space for the final summary fields.
+            retained = sum(path.stat().st_size for path in output.rglob("*") if path.is_file())
+            retained += len(json.dumps(summary, indent=2).replace("\n", "\r\n")) + 1024
+            peak = crowd.supervisor_peak()
+            combined = peak + report["client_peak_bytes"]
+            report.update(supervisor_peak_bytes=peak, combined_peak_bound_bytes=combined,
+                          evidence_bound_bytes=retained)
+            require(0 < peak <= 512 * crowd.MIB and combined <= 2560 * crowd.MIB and
+                    retained <= 256 * crowd.MIB, "Crowd supervisor or evidence exceeded budget")
+            if not summary["errors"]:
+                shader_pipeline.contained(output/"readbacks", crowd.VARIANT).unlink()
         if not summary["errors"]:
             summary["status"]="NOT_RUN" if args.validation=="off" else "PASS"
             if args.mode!="describe" and args.validation=="required": summary["qualification"]="PASS"

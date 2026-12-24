@@ -802,6 +802,11 @@ if(TARGET EngineClient)
             target_include_directories(${shark_offscreen_fixture} PRIVATE "${PROJECT_SOURCE_DIR}"
                 "${PROJECT_SOURCE_DIR}/engine/client/src")
             target_link_libraries(${shark_offscreen_fixture} PRIVATE EngineClient)
+            if(shark_offscreen_fixture STREQUAL "SceneRenderSmoke" AND TARGET EngineTools)
+                target_link_libraries(SceneRenderSmoke PRIVATE EngineTools Psapi)
+                target_compile_definitions(SceneRenderSmoke PRIVATE
+                    SHARK_CHARACTER_FIXTURE_DIRECTORY="${PROJECT_SOURCE_DIR}/tests/fixtures/gltf_character")
+            endif()
             shark_configure_target(${shark_offscreen_fixture})
             shark_classify_target(${shark_offscreen_fixture} test)
         endforeach()
@@ -884,6 +889,13 @@ if(TARGET EngineClient)
                 set(shark_fixture_source "tests/offscreen_faults.cpp")
             endif()
             set(shark_fixture_sources ${shark_graphics_source_paths} "${shark_fixture_source}")
+            if(shark_fixture STREQUAL "SceneRenderSmoke")
+                file(GLOB_RECURSE shark_crowd_tools CONFIGURE_DEPENDS RELATIVE "${PROJECT_SOURCE_DIR}"
+                    "${PROJECT_SOURCE_DIR}/engine_tools/*.cpp" "${PROJECT_SOURCE_DIR}/engine_tools/*.hpp")
+                list(APPEND shark_fixture_sources ${shark_crowd_tools} "engine_tools/CMakeLists.txt"
+                    "tests/character_crowd.hpp" "tests/fixtures/gltf_character/rig.gltf"
+                    "tests/fixtures/gltf_character/rig.bin")
+            endif()
             list(SORT shark_fixture_sources)
             set(shark_fixture_material "")
             foreach(shark_source IN LISTS shark_fixture_sources)

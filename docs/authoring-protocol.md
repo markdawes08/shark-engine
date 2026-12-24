@@ -54,7 +54,8 @@ SharkAuthor --stdio|--request [--root DIRECTORY] [--project RELATIVE_PATH]
 SharkAuthor --help|--version
 SharkAuthorClient --stdio|--request [same ownership/export options]
                   [--capture-vertex-shader PATH --capture-pixel-shader PATH
-                   --capture-device UUID --capture-validation required|off]
+                   --capture-device UUID --capture-validation required|off
+                   [--capture-skinned-shader PATH]]
 ```
 
 Select exactly one transport mode. `--root` fixes an existing project root for the
@@ -215,6 +216,7 @@ Query the actual host rather than assuming a method count or device capability:
 | `asset.catalog.query` | `expected_revision`; optional `offset`, `page_size` | `{revision,total,records,next_offset}` |
 | `asset.catalog.resolve` | `asset_id`, `expected_revision` | `{revision,asset_id,availability,record}` |
 | `asset.cache.status` | `{}` | Cache revision, counts, bytes and unpublished-stage observation |
+| `character.prepare` | `asset_id`, `target`, `expected_catalog`, `expected_cache` | Fresh rig key, clip durations, joint nodes, sampled phase, attachment count and LOD. See [character authoring](character-authoring.md). |
 | `asset.cache.query` | `asset_id`, `target`, `expected_catalog`, `expected_cache` | Fresh/stale/missing state, required/last-valid keys and nullable input failure |
 | `asset.cache.inspect` | `key`, `expected_revision` | Validated artifact descriptor, digests and payload byte count |
 | `asset.cache.reload` | `expected_revision` | `{revision}` after adopting the validated disk cache |
@@ -231,7 +233,7 @@ Query the actual host rather than assuming a method count or device capability:
 | `scene.cell.export` | Preparation fields plus relative `.sharkcell` `path` and required `expected_digest` | Create-only publication receipt and prepared payload report |
 | `cell.inspect` | Relative `.sharkcell` `path` | Validated current payload digest/key/revision/count observation; no original publication receipt |
 | `scene.export` (configured Windows host) | Common content fields below plus `build_dir`, `crt_dir`, `shaders`; optional `notices` | Existing standalone export report with status and publication outcome |
-| `scene.capture` (configured Client host) | Common content fields below; optional `width`, `height`, `local_origin` | Capture artifact report with source identity, raw-file digests and actual GPU diagnostics |
+| `scene.capture` (configured Client host) | Common content fields below; optional `width`, `height`, `local_origin`, `character_id` (with skinned shader) | Capture artifact report with source identity, raw-file digests and actual GPU diagnostics |
 
 The fixed capabilities are `cpu_authoring:true`, `mutations:true`, `imports:true`,
 `background_jobs:true`, `scene_runs:true`, `physics_preview:true` and
@@ -693,6 +695,12 @@ reloads the saved scene behind unsaved authoring state. Return fields remain the
 `shark.client-export` version-1 report, including `status`, `published`, artifact
 metadata and `qualification:"NOT_RUN"`. Package creation alone is not GPU or
 isolated deployment qualification.
+
+The optional `--capture-skinned-shader` enables `character_id` in the
+discovered capture schema. It resolves the saved character at the same
+catalog/cache revisions and client target. The additional `character`
+report contains `asset_id`, `key`, `visible`, `reduced_mesh` and
+`upload_bytes`. The static scene digest excludes this visual overlay.
 
 `scene.capture` defaults to 160x120. Each dimension is 1..2,048 and the combined
 limit is 1,048,576 pixels. Optional `local_origin` is three finite numbers within

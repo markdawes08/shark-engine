@@ -13,7 +13,7 @@ in the [backlog](../backlog.md). Manual UI testing remains paused.
 | M06d | Bone sockets, revisioned equipment replacement, and body and item tint. See [Character appearance](../character-appearance.md) and the [handoff](../handoffs/M06d-character-appearance.md). |
 | M06e | [Replicated character motion](../character-motion.md) drives idle and locomotion from authoritative movement. Cover corrections, life changes, origin shifts and streaming. Client root motion and clip events grant no displacement, damage or rewards. See the [handoff](../handoffs/M06e-character-motion.md). |
 | M06f | [Character LOD](../character-lod.md) covers visibility, mesh and animation transitions, error limits and resource pressure. See the [handoff](../handoffs/M06f-character-lod.md) and the crowd profile below. |
-| M06g | Connect shared Editor and terminal character, clip, attachment and LOD authoring to saved assets, preparation, reload and rendering. Measure LOCAL-MMO-1 with 32 visible animated actors on the RTX 4070 Laptop and check the reduced-quality Intel profile. Cover corrections, streaming, attachments and static regressions. |
+| M06g | [Shared character authoring](../character-authoring.md) connects saved clips, attachments and detail settings to reload and rendering. The [handoff](../handoffs/M06g-character-acceptance.md) covers both crowd profiles, corrections, streaming and static regressions. |
 
 Verify each changed path as it lands and reuse applicable evidence. Record actual
 measurements and unperformed gates separately. The crowd fixture establishes no
@@ -22,7 +22,9 @@ production capacity or Intel frame rate guarantee. Assignment 22 follows M06.
 ## Crowd acceptance profile
 
 These are M06g targets set before measurement under
-[LOCAL-MMO-1](../architecture/0007-mmorpg-architecture.md). Status is NOT_RUN.
+[LOCAL-MMO-1](../architecture/0007-mmorpg-architecture.md). Both measured
+profiles passed. Full REQ-M06 stays NOT_RUN pending the native Editor
+checks under [BL-M06G-UI-01](../backlog.md#deferred-items).
 Use the existing unlit scene pipeline with linear RGBA8 and D32, one view,
 one submission in flight and no dynamic resolution.
 

@@ -162,16 +162,19 @@ Options parse(int argc, char* argv[]) {
         return std::filesystem::path(std::u8string(value.begin(), value.end()));
     };
     const auto invalid = [] {
-        throw Failure(
-            {ErrorCode::invalid_argument,
-             "Use --describe, --render|--physics|--spawning|--character|--equipment --device UUID "
-             "--vertex "
-             "PATH "
-             "--pixel PATH --output "
-             "FRESH_DIRECTORY --validation required|off, or --native-fault NAME --device "
-             "UUID --vertex PATH --pixel PATH. Character and equipment modes also require "
-             "--skinned-vertex PATH",
-             {.operation = "scene-render-smoke.arguments"}});
+        throw Failure({ErrorCode::invalid_argument,
+                       "Use --describe, --render|--physics|--spawning|--character|--equipment"
+#ifdef SHARK_CHARACTER_FIXTURE_DIRECTORY
+                       "|--crowd|--crowd-reduced"
+#endif
+                       " --device UUID "
+                       "--vertex "
+                       "PATH "
+                       "--pixel PATH --output "
+                       "FRESH_DIRECTORY --validation required|off, or --native-fault NAME --device "
+                       "UUID --vertex PATH --pixel PATH. Skinned modes also require "
+                       "--skinned-vertex PATH",
+                       {.operation = "scene-render-smoke.arguments"}});
     };
     if (argc == 2 &&
         (std::string_view(argv[1]) == "--describe" || std::string_view(argv[1]) == "--help"))
@@ -191,8 +194,13 @@ Options parse(int argc, char* argv[]) {
             invalid();
         return options;
     }
-    const bool skinned = argc > 1 && (std::string_view(argv[1]) == "--character" ||
-                                      std::string_view(argv[1]) == "--equipment");
+    const std::string_view mode = argc > 1 ? argv[1] : "";
+#ifdef SHARK_CHARACTER_FIXTURE_DIRECTORY
+    const bool crowd = mode == "--crowd" || mode == "--crowd-reduced";
+#else
+    constexpr bool crowd = false;
+#endif
+    const bool skinned = crowd || mode == "--character" || mode == "--equipment";
     if (argc != (skinned ? 14 : 12) ||
         (std::string_view(argv[1]) != "--render" && std::string_view(argv[1]) != "--physics" &&
          std::string_view(argv[1]) != "--spawning" && !skinned))
@@ -221,7 +229,8 @@ Options parse(int argc, char* argv[]) {
     }
     if (options.config.adapter_uuid.empty() || options.vertex.empty() || options.pixel.empty() ||
         options.output.empty() || !seen.contains("--validation") ||
-        (skinned && options.skinned_vertex.empty()))
+        (skinned && options.skinned_vertex.empty()) ||
+        (crowd && options.config.validation != GraphicsValidation::required))
         invalid();
     return options;
 }
@@ -1182,6 +1191,13 @@ int character_run(const Options& options, const ShaderArtifact& vertex, const Sh
     return 0;
 }
 
+} // namespace
+
+#ifdef SHARK_CHARACTER_FIXTURE_DIRECTORY
+#include "character_crowd.hpp"
+#endif
+
+namespace {
 int run(const Options& options) {
     emit(identity(options));
     if (options.mode == "describe") {
@@ -1202,6 +1218,10 @@ int run(const Options& options) {
         return physics_run(options, vertex, pixel);
     if (options.mode == "spawning")
         return spawning_run(options, vertex, pixel);
+#ifdef SHARK_CHARACTER_FIXTURE_DIRECTORY
+    if (options.mode == "crowd" || options.mode == "crowd-reduced")
+        return crowd::run(options, vertex, pixel);
+#endif
     if (options.mode == "character" || options.mode == "equipment")
         return character_run(options, vertex, pixel, options.mode == "equipment");
     auto source = fixture();

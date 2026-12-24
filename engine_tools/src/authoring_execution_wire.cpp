@@ -155,8 +155,11 @@ Result<AuthoringExportRequest> parse_export(const Json& value) {
 Result<AuthoringCaptureRequest> parse_capture(const Json& value) {
     return boundary<AuthoringCaptureRequest>([&] {
         fields(value, {"expected_revision", "expected_catalog", "expected_cache", "camera_id",
-                       "target", "output", "width", "height", "local_origin"});
+                       "target", "output", "width", "height", "local_origin", "character_id"});
         AuthoringCaptureRequest result{path(required(value, "output"))};
+        if (value.contains("character_id"))
+            result.character_id = take(authoring_asset_wire::parse_asset_id(
+                value.at("character_id"), "/params/character_id"));
         if (value.contains("width"))
             result.viewport.width = count(value.at("width"), authoring_capture_maximum_extent);
         if (value.contains("height"))
@@ -181,7 +184,7 @@ Result<AuthoringCaptureRequest> parse_capture(const Json& value) {
     });
 }
 
-Json methods(bool export_available, bool capture_available) {
+Json methods(bool export_available, bool capture_available, bool characters) {
     Json result = Json::array();
     const Json revision = revision_schema();
     const Json example_revision{{"scene_instance", "1"}, {"revision", "0"}};
@@ -261,6 +264,12 @@ Json methods(bool export_available, bool capture_available) {
     }
     if (capture_available) {
         auto props = properties;
+        if (characters)
+            props["character_id"] = {
+                {"type", "string"},
+                {"format", "uuid"},
+                {"description",
+                 "Optional fresh client character with saved settings.presentation"}};
         props["width"] = integer(authoring_capture_maximum_extent);
         props["height"] = integer(authoring_capture_maximum_extent);
         props["local_origin"] = {{"type", "array"},

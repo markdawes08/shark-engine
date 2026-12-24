@@ -1,6 +1,7 @@
 #pragma once
 
 #include "shark/scene_render.hpp"
+#include "shark/tools/character_presentation.hpp"
 #include "shark/tools/client_export.hpp"
 
 #include <filesystem>
@@ -15,6 +16,8 @@ struct AuthoringCaptureRequest {
     std::filesystem::path output;
     RenderViewport viewport{160, 120};
     RenderOrigin origin{};
+    std::optional<AssetId> character_id{};
+    std::shared_ptr<const AuthoringCharacter> character{};
 };
 
 struct AuthoringArtifactResult {
@@ -30,6 +33,9 @@ struct AuthoringArtifactResult {
 class AuthoringCaptureProvider {
   public:
     virtual ~AuthoringCaptureProvider() = default;
+    [[nodiscard]] virtual bool supports_characters() const noexcept {
+        return false;
+    }
     [[nodiscard]] virtual Result<AuthoringArtifactResult>
     capture(const PreparedClientExport& content, const AuthoringCaptureRequest& request,
             const std::function<Result<void>()>& validate) = 0;

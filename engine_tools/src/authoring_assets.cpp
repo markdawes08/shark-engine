@@ -27,7 +27,7 @@ constexpr std::array methods{
     std::string_view{"asset.cache.recover"},  std::string_view{"asset.jobs.submit"},
     std::string_view{"asset.jobs.list"},      std::string_view{"asset.jobs.cancel"},
     std::string_view{"asset.jobs.drain"},     std::string_view{"asset.jobs.take"},
-    std::string_view{"asset.jobs.close"}};
+    std::string_view{"asset.jobs.close"},     std::string_view{"character.prepare"}};
 
 [[noreturn]] void fail(int code, ErrorCode engine_code, const char* message,
                        std::string path = {}) {
@@ -193,6 +193,54 @@ PreparedClientExport AuthoringAssets::prepare_current_export(const AuthoredScene
 Result<void> AuthoringAssets::validate_export(const PreparedClientExport& candidate,
                                               const AuthoredScene& owner) {
     return validate_client_export(candidate, owner, *impl_->catalog, impl_->cache());
+}
+
+AssetCacheKey AuthoringAssets::character_key(AssetId id, const AssetTargetProfile& target,
+                                             AssetCatalogRevision catalog,
+                                             AssetCacheRevision cache) {
+    if (target.side != AssetAudience::client)
+        fail(-32000, ErrorCode::invalid_configuration,
+             "Character presentation requires a client target");
+    auto& imports = impl_->cache();
+    accept(imports.check_context(impl_->project.project, catalog, cache));
+    const auto status = take(imports.query(id, target, catalog, cache));
+    if (status.blocked_by)
+        throw AuthoringAssetFailure{-32000, *status.blocked_by};
+    if (status.state != AssetCacheState::fresh || !status.required_key ||
+        status.required_key != status.last_valid_key)
+        fail(-32000, ErrorCode::conflict, "Character requires a fresh explicit import");
+    return *status.required_key;
+}
+
+AuthoringCharacter AuthoringAssets::current_character(AssetId id,
+                                                      const AssetTargetProfile& target) {
+    return prepare_character(id, target, take(impl_->catalog->revision()),
+                             take(impl_->cache().revision()));
+}
+
+AuthoringCharacter AuthoringAssets::prepare_character(AssetId id, const AssetTargetProfile& target,
+                                                      AssetCatalogRevision catalog,
+                                                      AssetCacheRevision cache) {
+    const auto key = character_key(id, target, catalog, cache);
+    const auto artifact = take(impl_->cache().read(key, cache));
+    const auto record = take(impl_->catalog->resolve(id, catalog)).record;
+    const auto& info = impl_->character.info();
+    if (!record || record->metadata.project != impl_->project.project || artifact.asset != id ||
+        artifact.key != key || artifact.target != target ||
+        artifact.audience == AssetAudience::server || artifact.kind != info.kind ||
+        artifact.importer != info.id || artifact.importer_version != info.version ||
+        artifact.payload_version != info.payload_version)
+        fail(-32000, ErrorCode::invalid_configuration, "Expected a client glTF character artifact");
+    const auto settings = take(impl_->character.normalize_settings(record->metadata.settings_json));
+    if (take(detail::hash_text(take(detail::canonical_import_object(settings)))) !=
+        artifact.settings_digest)
+        fail(-32000, ErrorCode::conflict, "Character settings differ from the imported artifact");
+    const auto bytes = take(prepare_character_asset(id, artifact.payload));
+    auto presentation =
+        take(prepare_character_presentation(take(decode_character_asset(bytes)), settings));
+    if (character_key(id, target, catalog, cache) != key)
+        fail(-32000, ErrorCode::conflict, "Character changed during preparation");
+    return {key, std::move(presentation)};
 }
 
 AuthoringPreparedCell AuthoringAssets::prepare_cell(const AuthoredScene& owner,
@@ -406,6 +454,8 @@ AuthoringAssetReply AuthoringAssets::dispatch(std::string_view method, const Jso
         auto metadata = take(wire::parse_metadata(parameter(parameters, "metadata")), -32602);
         impl_->check_path(path);
         impl_->check_project(metadata);
+        if (metadata.importer == impl_->character.info().id)
+            static_cast<void>(take(impl_->character.normalize_settings(metadata.settings_json)));
         const auto& revision = parameter(parameters, "expected_revision");
         std::optional<std::string> consumed;
         std::optional<FileRevision> expected;
@@ -492,7 +542,8 @@ AuthoringAssetReply AuthoringAssets::dispatch(std::string_view method, const Jso
         auto& cache = impl_->cache();
         return {wire::usage_json(take(cache.usage(take(cache.revision()))))};
     }
-    if (method == "asset.cache.query" || method == "asset.jobs.submit") {
+    if (method == "asset.cache.query" || method == "asset.jobs.submit" ||
+        method == "character.prepare") {
         fields(parameters, {"asset_id", "target", "expected_catalog", "expected_cache"});
         const auto asset = take(wire::parse_asset_id(parameter(parameters, "asset_id")), -32602);
         const auto target = take(wire::parse_target(parameter(parameters, "target")), -32602);
@@ -503,6 +554,35 @@ AuthoringAssetReply AuthoringAssets::dispatch(std::string_view method, const Jso
         const auto cache = take(wire::parse_cache_revision(parameter(parameters, "expected_cache"),
                                                            "/params/expected_cache"),
                                 -32602);
+        if (method == "character.prepare") {
+            const auto prepared = prepare_character(asset, target, catalog, cache);
+            const auto& view = prepared.presentation;
+            const auto& rig = view.rig->asset();
+            Json clips = Json::array();
+            for (std::uint32_t i = 0; i < rig.clips.size(); ++i)
+                clips.push_back({{"clip", i},
+                                 {"name", rig.clips[i].name},
+                                 {"seconds", take(view.rig->clip_duration(i))}});
+            std::set<std::uint32_t> joints;
+            for (const auto& skin : rig.skins)
+                for (const auto joint : skin.joints)
+                    joints.insert(rig.nodes[joint].source_node);
+            auto animator = take(CharacterAnimator::create(view.rig));
+            if (view.playback)
+                accept(animator.play(*view.playback));
+            const auto items = take(view.appearance.evaluate(animator));
+            return {Json{
+                {"asset_id", asset.value().to_string()},
+                {"key", prepared.key.to_hex()},
+                {"clips", std::move(clips)},
+                {"joint_nodes", joints},
+                {"attachments", items.size()},
+                {"lod", view.coarse
+                            ? (view.detail == CharacterDetail::standard ? "standard" : "reduced")
+                            : "full"},
+                {"sampled_seconds",
+                 animator.playback() ? Json(animator.playback()->seconds) : Json(nullptr)}}};
+        }
         if (method == "asset.cache.query")
             return {
                 wire::cache_status_json(take(impl_->cache().query(asset, target, catalog, cache)))};

@@ -5,6 +5,10 @@ See [ADR 0070](architecture/0070-character-assets.md) and the
 [M06 checkpoints](roadmap/character-animation-plan.md). M06b evaluates poses
 and playback from the checked Core value. See [Character animation](character-animation.md).
 
+For optional saved poses, equipment and detail settings, see
+[Character authoring](character-authoring.md). Existing metadata without
+the profile keeps the same normalized settings and development key.
+
 ## Import a rig
 
 Use `asset.importers` or the Editor Assets panel to discover

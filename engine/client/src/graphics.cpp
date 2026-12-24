@@ -787,12 +787,17 @@ Result<OffscreenReadback> GraphicsDevice::render_offscreen(const OffscreenReques
 }
 
 Result<SceneViewportReadback>
-detail::GraphicsBackend::render_scene_offscreen(const SceneViewportRequest&) {
+detail::GraphicsBackend::render_scene_offscreen(const SceneViewportRequest&, OffscreenReadback) {
     return graphics_error(ErrorCode::capability_unavailable, "graphics.scene.backend",
                           "Scene viewport backend is unavailable");
 }
 Result<SceneViewportReadback>
 GraphicsDevice::render_scene_offscreen(const SceneViewportRequest& request) {
+    return render_scene_offscreen(request, {});
+}
+Result<SceneViewportReadback>
+GraphicsDevice::render_scene_offscreen(const SceneViewportRequest& request,
+                                       OffscreenReadback recycle) {
     if (auto checked = impl_->check_live(); !checked)
         return checked.error();
     if (auto checked = validate_scene_viewport_request(request); !checked)
@@ -804,7 +809,7 @@ GraphicsDevice::render_scene_offscreen(const SceneViewportRequest& request) {
     try {
         if (auto checked = impl_->check_diagnostics(); !checked)
             return checked.error();
-        auto result = impl_->backend->render_scene_offscreen(request);
+        auto result = impl_->backend->render_scene_offscreen(request, std::move(recycle));
         if (!result)
             return result.error();
         if (auto checked = impl_->check_diagnostics(); !checked)

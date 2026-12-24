@@ -8,10 +8,11 @@ evidence effort; historical full-profile counts are not recurring run lists.
 
 ## Current state
 
-M06f adds character visibility, compatible lower meshes, bounded pose reuse
-and explicit frame budgets. Full REQ-M06 remains NOT_RUN pending shared
-authoring and measured crowd acceptance. See the
-[M06f handoff](../handoffs/M06f-character-lod.md).
+M06g adds [shared character authoring](../character-authoring.md), saved
+pose capture and the measured 32-actor profile. The [handoff](../handoffs/M06g-character-acceptance.md)
+records the device results. Full REQ-M06 remains NOT_RUN pending native
+interaction under [BL-M06G-UI-01](../backlog.md). The [LOD handoff](../handoffs/M06f-character-lod.md)
+covers visibility, compatible lower meshes, pose reuse and frame budgets.
 
 M06e connects replicated idle and locomotion to character playback, including
 corrections, life changes, streaming and origin shifts.
@@ -183,8 +184,8 @@ lifetime cases retain their evidence under the
 remain complete under current-machine scope and approved amendments.
 
 FeatureWorld has eighteen native cases, four saved entity IDs and 58 exercised
-CPU surfaces, plus 44 external CPU commands (the exporter and 43 terminal methods,
-including configured export) and three GPU commands, including optional terminal capture.
+CPU surfaces. External fixtures also cover the exporter, 47 terminal methods
+including configured export, and three GPU commands including optional terminal capture.
 Real source/geometry/texture/material/
 payload cases supplement owner/cache/job paths. The manifest and independent
 executable inventories, not this prose, define the actual mappings. Lua stays

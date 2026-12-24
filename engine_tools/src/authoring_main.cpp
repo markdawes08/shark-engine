@@ -44,6 +44,7 @@ constexpr std::string_view help =
 #ifdef SHARK_AUTHOR_CLIENT
     "--capture-vertex-shader PATH --capture-pixel-shader PATH --capture-device UUID\n"
     "--capture-validation required|off enable capture; all four options are required.\n"
+    "--capture-skinned-shader PATH enables optional character_id on scene.capture.\n"
 #endif
     "Discover methods with protocol.discover and protocol_version:1. No TTY is needed.\n"
     "Machine stdout contains only JSON responses; startup errors go to stderr.\n"
@@ -101,6 +102,7 @@ int run(const std::vector<std::string>& arguments) {
     std::optional<std::string> export_tool;
 #ifdef SHARK_AUTHOR_CLIENT
     std::optional<std::string> capture_vertex;
+    std::optional<std::string> capture_skin;
     std::optional<std::string> capture_pixel;
     std::optional<std::string> capture_device;
     std::optional<std::string> capture_validation;
@@ -124,6 +126,8 @@ int run(const std::vector<std::string>& arguments) {
 #ifdef SHARK_AUTHOR_CLIENT
             else if (argument == "--capture-vertex-shader")
                 destination = &capture_vertex;
+            else if (argument == "--capture-skinned-shader")
+                destination = &capture_skin;
             else if (argument == "--capture-pixel-shader")
                 destination = &capture_pixel;
             else if (argument == "--capture-device")
@@ -155,13 +159,14 @@ int run(const std::vector<std::string>& arguments) {
     }
 #ifdef SHARK_AUTHOR_CLIENT
     std::unique_ptr<AuthoringCaptureProvider> capture;
-    if (capture_vertex || capture_pixel || capture_device || capture_validation) {
+    if (capture_skin || capture_vertex || capture_pixel || capture_device || capture_validation) {
         if (!capture_vertex || !capture_pixel || !capture_device || !capture_validation)
             return failure(std::cerr, "arguments",
                            "Capture requires two shaders, a GPU UUID and validation mode");
         auto configured = shark::editor::make_authoring_capture(
             {native_path(*capture_vertex), native_path(*capture_pixel), *capture_device,
-             *capture_validation});
+             *capture_validation,
+             capture_skin ? native_path(*capture_skin) : std::filesystem::path{}});
         if (!configured)
             return service_failure(configured.error());
         capture = std::move(configured).value();

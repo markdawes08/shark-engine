@@ -12,6 +12,7 @@ struct AuthoringCaptureConfig {
     std::filesystem::path pixel_shader;
     std::string adapter_uuid;
     std::string validation;
+    std::filesystem::path skinned_shader{};
 };
 
 // Validates and retains shader inputs without opening a window or GPU. The

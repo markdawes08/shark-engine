@@ -11,9 +11,8 @@ actual UI acceptance follows the [16e procedure](editor-acceptance.md).
 [17a navigation/picking](viewport-navigation.md) extends the viewport; transform
 drag transactions and gizmos remain later assignment-17 checkpoints.
 
-Desktop testing resumed by explicit user instruction on 2026-10-31 after 18e
-implementation. Follow the [backlog](backlog.md#desktop-ui-deferral) for the
-remaining actual interactions; resumption alone does not change NOT_RUN results.
+Manual desktop testing is paused. Follow the [backlog](backlog.md#desktop-ui-deferral)
+for the remaining interactions.
 
 ## Launch and use
 
@@ -30,9 +29,13 @@ $guiPixel = Join-Path out/shaders/editor ($guiManifest.shaders | Where-Object id
 $sceneManifest = Get-Content out/shaders/editor-scene/shader-manifest.json -Raw | ConvertFrom-Json
 $sceneVertex = Join-Path out/shaders/editor-scene ($sceneManifest.shaders | Where-Object id -eq scene-unlit-vs).file
 $scenePixel = Join-Path out/shaders/editor-scene ($sceneManifest.shaders | Where-Object id -eq scene-unlit-ps).file
-# Desktop testing resumed on 2026-10-31; use current-lock shader/tool receipts.
 build/windows-debug/bin/Editor.exe --editor --gui-vertex $guiVertex --gui-pixel $guiPixel --scene-vertex $sceneVertex --scene-pixel $scenePixel
 ```
+
+For [character preview](character-authoring.md#editor) also build
+`shaders/character_scene_recipe.json` into a separate output directory.
+Pass the resulting vertex shader with `--scene-skinned PATH`. This stage
+is optional for static scenes.
 
 The receipt path identifies the retained current-lock validation tools on this
 machine; use the actual fresh receipt if preparing elsewhere. The

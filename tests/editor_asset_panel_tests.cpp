@@ -148,6 +148,71 @@ AssetJobStatus drain_one(AssetPanel& panel, AssetImportJobId id) {
 }
 } // namespace
 
+TEST_CASE("Editor prepares a saved pose and rejects stale character dependencies",
+          "[editor-assets]") {
+    Workspace work;
+    auto& fixture = work.fixture;
+    const fs::path directory = "tests/fixtures/gltf_character";
+    for (const auto* file : {"rig.bin", "rig.gltf"}) {
+        const auto path = std::string{"assets/"} + file;
+        write(fixture.root / path, read(directory / file));
+        fixture.sidecars.push_back(path + ".sharkasset");
+    }
+    auto buffer = Json::parse(fixture.metadata(1));
+    buffer["kind"] = "gltf-resource";
+    buffer["importer"] = "shark.gltf-resource";
+    take(work.panel.write_metadata(fixture.sidecars[0], buffer.dump(), true));
+    accepted(work.panel.release_metadata());
+    auto rig = Json::parse(fixture.metadata(2));
+    rig["kind"] = "gltf-character";
+    rig["audience"] = "client";
+    rig["importer"] = "shark.gltf-character";
+    rig["dependencies"] = {stable(1).to_string()};
+    rig["settings"] = {
+        {"path", "assets/rig.gltf"},
+        {"resources",
+         Json::array({{{"path", "assets/rig.bin"}, {"asset", stable(1).to_string()}}})},
+        {"presentation",
+         {{"clip", 0},
+          {"seconds", 0.5},
+          {"lod", "standard"},
+          {"position", {1, 2, 3}},
+          {"attachments",
+           Json::array(
+               {{{"socket", 1}, {"joint", 0}, {"mesh", "cube"}, {"tint", {1, 0, 0, 1}}}})}}}};
+    const auto path = fixture.sidecars[1];
+    auto invalid = rig;
+    invalid["settings"]["presentation"]["attachments"][0]["scale"] = 0;
+    CHECK_FALSE(work.panel.write_metadata(path, invalid.dump(), true));
+    CHECK_FALSE(fs::exists(fixture.root / path));
+    take(work.panel.write_metadata(path, rig.dump(), true));
+    work.inventory();
+    accepted(work.panel.select(asset(2)));
+    const auto job = take(work.panel.submit_selected(target)).id;
+    static_cast<void>(ready(work.panel, job));
+    REQUIRE(drain_one(work.panel, job).state == AssetImportJobState::succeeded);
+    take(work.panel.take_job(job));
+    auto prepared = take(work.session->character_snapshot(asset(2), target));
+    auto& view = prepared.presentation;
+    REQUIRE(view.coarse);
+    CHECK(view.rig->asset().geometry.meshes[0].primitives[0].indices.size() == 18);
+    CHECK(view.coarse->asset().geometry.meshes[0].primitives[0].indices.size() == 6);
+    CHECK(view.actor_to_scene[3][2] == 3);
+    auto animator = take(CharacterAnimator::create(view.rig));
+    REQUIRE(view.playback);
+    accepted(animator.play(*view.playback));
+    const auto attachments = take(view.appearance.evaluate(animator));
+    REQUIRE(attachments.size() == 1);
+    CHECK(attachments[0].tint == CharacterTint{1, 0, 0, 1});
+    CHECK(attachments[0].item_to_asset == animator.pose().node_to_asset[2]);
+    CHECK_FALSE(
+        work.session->character_snapshot(asset(2), {"windows-client", AssetAudience::server}));
+    write(fixture.root / "assets/rig.bin", "changed");
+    CHECK_FALSE(work.session->character_snapshot(asset(2), target));
+    CHECK_FALSE(work.session->state().dirty);
+    CHECK(read(fixture.root / "scenes/Main.sharkscene") == fixture.source_scene);
+}
+
 TEST_CASE("Editor asset catalog is bounded revision paged and source presence is not freshness",
           "[editor-assets]") {
     Workspace work;

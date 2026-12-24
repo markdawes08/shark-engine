@@ -65,6 +65,9 @@ struct GraphicsResourceSnapshot {
     std::uint32_t scene_frame_resources{0};
     std::uint32_t scene_submissions{0};
     std::uint32_t scene_recordings{0};
+    // Private native fixtures only. Peak offscreen scene image/buffer allocation
+    // requirements including readback, upload and overlapping resize targets.
+    std::uint64_t device_peak_bytes{};
 };
 
 // Failed/throwing stages may partially acquire resources. The owner marks each
@@ -86,7 +89,7 @@ class GraphicsBackend {
     [[nodiscard]] virtual Result<void> window_command(WindowCommand, WindowExtent);
     [[nodiscard]] virtual Result<OffscreenReadback> render_offscreen(const OffscreenRequest&);
     [[nodiscard]] virtual Result<SceneViewportReadback>
-    render_scene_offscreen(const SceneViewportRequest&);
+    render_scene_offscreen(const SceneViewportRequest&, OffscreenReadback);
     [[nodiscard]] virtual SceneViewportStats scene_viewport_stats() const noexcept {
         return {};
     }

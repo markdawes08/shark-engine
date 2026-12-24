@@ -1,4 +1,5 @@
 #include "authoring_capture.hpp"
+#include "character_view.hpp"
 
 #include "shark/client/graphics.hpp"
 #include "shark/content_digest.hpp"
@@ -120,9 +121,12 @@ Json write_bytes(const fs::path& path, std::span<const std::byte> bytes) {
 class Capture final : public AuthoringCaptureProvider {
   public:
     Capture(ShaderArtifact vertex, ShaderArtifact pixel, std::string adapter,
-            GraphicsValidation validation)
+            GraphicsValidation validation, std::optional<ShaderArtifact> skin)
         : vertex_(std::move(vertex)), pixel_(std::move(pixel)), adapter_(std::move(adapter)),
-          validation_(validation) {}
+          validation_(validation), skin_(std::move(skin)) {}
+    bool supports_characters() const noexcept override {
+        return skin_.has_value();
+    }
 
     Result<AuthoringArtifactResult>
     capture(const PreparedClientExport& content, const AuthoringCaptureRequest& request,
@@ -164,7 +168,24 @@ class Capture final : public AuthoringCaptureProvider {
             auto snapshot = take(extract_render_scene(
                 scene, *assets, {camera, rendered_revision, request.viewport, origin}));
             const auto extraction = snapshot.stats();
-            auto packed = take(make_scene_viewport_request(snapshot, vertex_, pixel_));
+            Json character;
+            auto packed = [&] {
+                if (!request.character && !request.character_id)
+                    return take(make_scene_viewport_request(snapshot, vertex_, pixel_));
+                if (!skin_ || !request.character || !request.character_id ||
+                    request.character->presentation.rig->asset().geometry.asset !=
+                        *request.character_id)
+                    fail(ErrorCode::invalid_argument, "Incomplete character capture request");
+                auto pose = take(character_view(snapshot, vertex_, pixel_, *skin_,
+                                                request.character->presentation));
+                const auto& decision = pose.decisions.front();
+                character = {{"asset_id", request.character_id->value().to_string()},
+                             {"key", request.character->key.to_hex()},
+                             {"visible", decision.visibility == CharacterVisibility::visible},
+                             {"reduced_mesh", decision.reduced_mesh},
+                             {"upload_bytes", pose.upload_bytes}};
+                return std::move(pose.request);
+            }();
             // This is a private read-only Core reconstruction of captured bytes,
             // not a second authoring owner. Both original and rendered identities
             // are reported; the fresh Core incarnation never impersonates source.
@@ -268,6 +289,8 @@ class Capture final : public AuthoringCaptureProvider {
                   {"completed", pixels.completed},
                   {"created_resources", pixels.created_resources},
                   {"retired_resources", pixels.retired_resources}}}};
+            if (!character.is_null())
+                report["character"] = std::move(character);
             auto json = report.dump();
             if (json.size() > 64 * 1024)
                 fail(ErrorCode::execution_failed, "Capture artifact description exceeds its bound");
@@ -295,6 +318,7 @@ class Capture final : public AuthoringCaptureProvider {
     ShaderArtifact pixel_;
     std::string adapter_;
     GraphicsValidation validation_;
+    std::optional<ShaderArtifact> skin_;
 };
 } // namespace
 
@@ -313,10 +337,15 @@ make_authoring_capture(AuthoringCaptureConfig config) {
                                                 ShaderStage::vertex, ShaderInterface::scene_unlit));
         auto pixel = take(load_shader_artifact(shader_path(config.pixel_shader), ShaderStage::pixel,
                                                ShaderInterface::scene_unlit));
+        std::optional<ShaderArtifact> skin;
+        if (!config.skinned_shader.empty())
+            skin = take(load_shader_artifact(shader_path(config.skinned_shader),
+                                             ShaderStage::vertex, ShaderInterface::scene_skinned));
         return std::unique_ptr<AuthoringCaptureProvider>{std::make_unique<Capture>(
             std::move(vertex), std::move(pixel), std::move(config.adapter_uuid),
             config.validation == "required" ? GraphicsValidation::required
-                                            : GraphicsValidation::off)};
+                                            : GraphicsValidation::off,
+            std::move(skin))};
     } catch (Failure& failure) {
         return std::move(failure.error);
     } catch (...) {

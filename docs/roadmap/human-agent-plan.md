@@ -95,8 +95,9 @@ for both audiences. Device-dependent rendering follows in later checkpoints.
 
 M06a exposes [glTF characters](../character-assets.md) through the same importer
 discovery, typed resource aliases, metadata and retained job service for both
-audiences. The [M06 checkpoints](character-animation-plan.md) keep character,
-clip, attachment and LOD editing on shared services as those capabilities land.
+audiences. M06g adds [saved character settings](../character-authoring.md).
+The Editor and terminal share metadata validation, checked preparation and
+the same rendered pose. Native interaction remains in the UI backlog.
 
 ## Assessment of existing work
 

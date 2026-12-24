@@ -1,5 +1,7 @@
 #include "asset_widget.hpp"
 
+#include <shark/tools/gltf_character.hpp>
+
 #include <algorithm>
 #include <array>
 #include <imgui.h>
@@ -111,6 +113,104 @@ bool selectable_literal(std::string_view label, bool selected) {
     ImGui::GetWindowDrawList()->AddText(position, ImGui::GetColorU32(ImGuiCol_Text), label.data(),
                                         label.data() + label.size());
     return clicked;
+}
+
+using Json = nlohmann::json;
+
+void placement_controls(Json& value, const char* position_label) {
+    constexpr double low = -8192, high = 8192, small = .001, large = 100;
+    auto position = value.value("position", std::array<double, 3>{});
+    if (ImGui::DragScalarN(position_label, ImGuiDataType_Double, position.data(), 3, .01F, &low,
+                           &high, "%.5g", ImGuiSliderFlags_AlwaysClamp)) {
+        value["position"] = position;
+    }
+    auto scale = value.value("scale", 1.0);
+    if (ImGui::DragScalar("Scale", ImGuiDataType_Double, &scale, .01F, &small, &large, "%.5g",
+                          ImGuiSliderFlags_AlwaysClamp)) {
+        value["scale"] = scale;
+    }
+    auto tint = value.value("tint", std::array<float, 4>{1, 1, 1, 1});
+    if (ImGui::ColorEdit4("Tint", tint.data(), ImGuiColorEditFlags_Float)) {
+        value["tint"] = tint;
+    }
+}
+
+void attachment_controls(Json& items) {
+    ImGui::SeparatorText("Attachments");
+    ImGui::TextWrapped(
+        "Use the original glTF node index for a joint. Each socket needs a unique ID.");
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        auto& item = items[i];
+        auto socket = item.at("socket").get<std::uint32_t>();
+        ImGui::PushID(static_cast<int>(i));
+        bool remove = false;
+        if (ImGui::TreeNodeEx("item", ImGuiTreeNodeFlags_DefaultOpen, "Socket %u", socket)) {
+            if (ImGui::InputScalar("Socket ID", ImGuiDataType_U32, &socket))
+                item["socket"] = socket;
+            auto joint = item.at("joint").get<std::uint32_t>();
+            if (ImGui::InputScalar("Joint node", ImGuiDataType_U32, &joint))
+                item["joint"] = joint;
+            constexpr const char* meshes[]{"cube", "plane"};
+            int mesh = item.at("mesh") == "cube" ? 0 : 1;
+            if (ImGui::Combo("Mesh", &mesh, meshes, 2))
+                item["mesh"] = meshes[mesh];
+            placement_controls(item, "Socket offset");
+            remove = ImGui::SmallButton("Remove attachment");
+            ImGui::TreePop();
+        }
+        ImGui::PopID();
+        if (remove) {
+            items.erase(i);
+            return;
+        }
+    }
+    ImGui::BeginDisabled(items.size() >= 8);
+    if (ImGui::Button("Add attachment")) {
+        std::uint32_t socket = 1;
+        while (std::any_of(items.begin(), items.end(),
+                           [&](const Json& item) { return item.at("socket") == socket; }))
+            ++socket;
+        items.push_back({{"socket", socket}, {"joint", 0}, {"mesh", "cube"}});
+    }
+    ImGui::EndDisabled();
+}
+
+void presentation_controls(Json& profile) {
+    bool animated = profile.contains("clip");
+    if (ImGui::Checkbox("Use animation clip", &animated)) {
+        if (animated)
+            profile["clip"] = 0;
+        else {
+            profile.erase("clip");
+            profile.erase("seconds");
+            profile.erase("loop");
+        }
+    }
+    if (animated) {
+        int clip = profile.at("clip").get<int>();
+        if (ImGui::DragInt("Clip index", &clip, 1.0F, 0,
+                           static_cast<int>(character_maximum_clips) - 1, "%d",
+                           ImGuiSliderFlags_AlwaysClamp))
+            profile["clip"] = clip;
+        auto seconds = profile.value("seconds", 0.0);
+        constexpr double start = 0, end = character_maximum_duration_seconds;
+        if (ImGui::DragScalar("Seconds", ImGuiDataType_Double, &seconds, .01F, &start, &end, "%.5g",
+                              ImGuiSliderFlags_AlwaysClamp))
+            profile["seconds"] = seconds;
+        bool loop = profile.value("loop", false);
+        if (ImGui::Checkbox("Loop", &loop))
+            profile["loop"] = loop;
+    }
+    constexpr const char* levels[]{"full", "standard", "reduced"};
+    const auto lod = profile.value("lod", std::string{"full"});
+    int level = lod == "full" ? 0 : lod == "standard" ? 1 : 2;
+    if (ImGui::Combo("Level of detail", &level, levels, 3))
+        profile["lod"] = levels[level];
+    placement_controls(profile, "Actor position");
+    auto items = profile.value("attachments", Json::array());
+    attachment_controls(items);
+    if (!items.empty() || profile.contains("attachments"))
+        profile["attachments"] = std::move(items);
 }
 } // namespace
 
@@ -450,20 +550,81 @@ struct AssetWidget::Impl {
         const auto& importer = importers[static_cast<std::size_t>(template_importer)];
         // Provenance, license and audience require an explicit author decision.
         // Blank fields intentionally fail shared validation until completed.
-        const nlohmann::json value{{"format", "shark.asset"},
-                                   {"schema_version", 1},
-                                   {"project_id", session.state().project_id},
-                                   {"asset_id", identity.value().to_string()},
-                                   {"kind", importer.kind},
-                                   {"origin", ""},
-                                   {"license", ""},
-                                   {"importer", importer.id},
-                                   {"audience", ""},
-                                   {"settings", nlohmann::json::object()},
-                                   {"dependencies", nlohmann::json::array()},
-                                   {"extras", nlohmann::json::object()}};
+        nlohmann::json value{{"format", "shark.asset"},
+                             {"schema_version", 1},
+                             {"project_id", session.state().project_id},
+                             {"asset_id", identity.value().to_string()},
+                             {"kind", importer.kind},
+                             {"origin", ""},
+                             {"license", ""},
+                             {"importer", importer.id},
+                             {"audience", ""},
+                             {"settings", nlohmann::json::object()},
+                             {"dependencies", nlohmann::json::array()},
+                             {"extras", nlohmann::json::object()}};
         const std::string path{metadata_path.data()};
+        if (const auto sidecar = ProjectPath::parse(path);
+            sidecar && importer.id == GltfCharacterImporter{}.info().id) {
+            if (const auto source = asset_source_path(sidecar.value()))
+                value["settings"]["path"] = source.value().text();
+        }
         set_metadata(path, value.dump(2), true);
+    }
+    void character_editor() {
+        // The text remains the only draft. Decode the strict envelope first so
+        // a typed edit can never fold duplicate JSON keys into a single value.
+        auto decoded = decode_asset_metadata(metadata_text.data());
+        if (!decoded) {
+            ImGui::TextWrapped("Complete the metadata fields in JSON to edit a character.");
+            show_error(decoded.error());
+            return;
+        }
+        auto& metadata = decoded.value();
+        const GltfCharacterImporter importer;
+        if (metadata.importer != importer.info().id) {
+            ImGui::TextWrapped("Choose the glTF character importer for this editor.");
+            return;
+        }
+        if (const auto valid = importer.normalize_settings(metadata.settings_json); !valid) {
+            ImGui::TextWrapped("Correct the character settings in JSON to use these controls.");
+            show_error(valid.error());
+            return;
+        }
+        // The normalized form may reorder resource aliases. Preserve the
+        // author's settings and replace only the presentation member.
+        auto settings = Json::parse(metadata.settings_json);
+        ImGui::TextWrapped("Write metadata to save. Import the asset to check clips and joints "
+                           "against the rig.");
+        if (!settings.contains("presentation")) {
+            if (!ImGui::Button("Add character presentation"))
+                return;
+            settings["presentation"] = Json::object();
+        } else if (ImGui::Button("Remove character presentation")) {
+            settings.erase("presentation");
+        } else {
+            auto profile = settings.at("presentation");
+            presentation_controls(profile);
+            if (profile == settings.at("presentation"))
+                return;
+            settings["presentation"] = std::move(profile);
+        }
+        metadata.settings_json = settings.dump();
+        if (const auto valid = importer.normalize_settings(metadata.settings_json); !valid) {
+            error = valid.error();
+            notice = "Character edit rejected. The draft is unchanged.";
+            return;
+        }
+        auto candidate = encode_asset_metadata(metadata);
+        if (!candidate) {
+            error = candidate.error();
+            notice = "Character edit rejected. The draft is unchanged.";
+            return;
+        }
+        // Preserve the original baseline and metadata token for write, discard
+        // and project-close decisions, just like a direct edit in the text box.
+        copy_text(metadata_text, candidate.value());
+        error.reset();
+        notice.clear();
     }
     bool metadata_editor() {
         bool invalidate = false;
@@ -512,6 +673,10 @@ struct AssetWidget::Impl {
                                           : "Replace only the exact file revision read above");
             ImGui::InputTextMultiline("##metadata-json", metadata_text.data(), metadata_text.size(),
                                       {-1, ImGui::GetTextLineHeight() * 14});
+            if (ImGui::TreeNode("Character presentation")) {
+                character_editor();
+                ImGui::TreePop();
+            }
             if (changed())
                 ImGui::TextColored({1, .73F, .34F, 1}, "Unwritten metadata edits");
             if (ImGui::Button("Write metadata file")) {

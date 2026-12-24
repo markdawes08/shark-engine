@@ -421,4 +421,37 @@ class CharacterEvidenceTests(unittest.TestCase):
                 path.write_bytes(original)
 
 
+class CrowdEvidenceTests(unittest.TestCase):
+    def test_crowd_nearest_ranks_and_device_specific_target(self):
+        samples = [33.33] * 285 + [50.] * 12 + [95.] * 3
+        timing = smoke.crowd.timings(samples)
+        self.assertEqual(timing, {"p50": 33.33, "p95": 33.33, "p99": 50., "max": 95.})
+        self.assertTrue(smoke.crowd.meets_frame_target("crowd", timing))
+        for index, delay in ((284, 33.34), (296, 50.01)):
+            changed = samples.copy()
+            changed[index] = delay
+            timing = smoke.crowd.timings(changed)
+            self.assertFalse(smoke.crowd.meets_frame_target("crowd", timing))
+            self.assertTrue(smoke.crowd.meets_frame_target("crowd-reduced", timing))
+        with self.assertRaises(ValueError):
+            smoke.crowd.timings(samples[:-1])
+
+    def test_crowd_probes_detect_stale_placement_missing_item_and_wrong_depth(self):
+        width, height = extent = smoke.crowd.MODES["crowd-reduced"]
+        color = bytearray(4 * width * height)
+        depth = bytearray(len(color))
+        for x, y, rgba, z in smoke.crowd.probes(width, height, 0):
+            offset = 4 * (x + width * y)
+            color[offset:offset + 4] = bytes(rgba)
+            struct.pack_into("<f", depth, offset, z)
+        self.assertEqual(smoke.crowd.compare(color, depth, extent, 0)["status"], "PASS")
+        self.assertEqual(smoke.crowd.compare(color, depth, extent, 240)["status"], "FAIL")
+        # The last probe is the front face of the most distant NPC's gear.
+        color[offset + 1] = 0
+        self.assertEqual(smoke.crowd.compare(color, depth, extent, 0)["failed_pixels"], 1)
+        color[offset + 1] = 255
+        struct.pack_into("<f", depth, offset, 1.)
+        self.assertEqual(smoke.crowd.compare(color, depth, extent, 0)["failed_pixels"], 1)
+
+
 if __name__=="__main__": unittest.main()

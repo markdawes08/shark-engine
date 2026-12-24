@@ -23,6 +23,7 @@ struct SceneTarget final {
 struct SceneDrawResources final {
     nvrhi::BufferHandle constants;
     nvrhi::BindingSetHandle bindings;
+    std::optional<std::uint32_t> palette;
 };
 
 struct ScenePipelineResources final {
@@ -47,6 +48,15 @@ struct SceneFrameResources final {
     std::uint64_t submitted{0};
     std::uint32_t created{0};
     bool unretired_recording{false};
+    // Only synchronous offscreen frames retain this layout key. No previous
+    // scene, pose or mesh data is borrowed when the storage is reused.
+    struct Layout {
+        ShaderArtifact vertex;
+        ShaderArtifact pixel;
+        std::optional<ShaderArtifact> skinned;
+    };
+    std::optional<Layout> layout;
+    [[nodiscard]] bool fits(const SceneViewportRequest& request) const;
 };
 
 // Creation submits nothing. Install ownership and mark unretired_recording
@@ -71,6 +81,7 @@ void record_sampled_scene_frame(SceneFrameResources&, const SceneViewportRequest
 [[nodiscard]] OffscreenReadback read_scene_frame(nvrhi::IDevice&, const SceneFrameResources&,
                                                  const SceneTarget&);
 [[nodiscard]] OffscreenReadback read_scene_target(nvrhi::IDevice&, const SceneTarget&,
-                                                  std::uint64_t submitted, std::uint32_t created);
+                                                  std::uint64_t submitted, std::uint32_t created,
+                                                  OffscreenReadback recycle = {});
 
 } // namespace shark::client::detail

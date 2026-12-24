@@ -3,6 +3,7 @@
 #include "shark/error.hpp"
 #include "shark/scene_render.hpp"
 #include "shark/tools/asset_import.hpp"
+#include "shark/tools/character_presentation.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -95,6 +96,7 @@ class AuthoringProtocol final {
     // Dimensions are 1..2048, local origin is bounded by render_coordinate_limit,
     // and the source world anchor is retained independently of that local offset.
     // Imported content requires an explicitly populated retained asset catalog.
+    [[nodiscard]] Result<AuthoringCharacter> character_snapshot(AssetId, const AssetTargetProfile&);
     [[nodiscard]] Result<RenderScene> viewport_snapshot(const AuthoringViewportRequest& request);
 
   private:

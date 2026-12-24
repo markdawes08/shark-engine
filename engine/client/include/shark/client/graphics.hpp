@@ -182,6 +182,10 @@ class GraphicsDevice final {
     // on failure until explicit drain/close proves completion.
     [[nodiscard]] Result<SceneViewportReadback>
     render_scene_offscreen(const SceneViewportRequest& request);
+    // Transfer the previous readback to recycle its CPU storage. Contents and
+    // metadata are fully replaced. On rejection the donated storage is released.
+    [[nodiscard]] Result<SceneViewportReadback>
+    render_scene_offscreen(const SceneViewportRequest& request, OffscreenReadback recycle);
     [[nodiscard]] Result<SceneViewportStats> scene_viewport_stats() const;
     // Waits up to one second for application GPU/presentation synchronization.
     // A timeout retains live resources; callers must exit or retry explicitly.

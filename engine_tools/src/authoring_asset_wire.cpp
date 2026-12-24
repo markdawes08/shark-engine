@@ -536,6 +536,12 @@ Json methods_json() {
                        "unpublished_stage"},
                       "Current development-cache usage and publication-stage observation"),
         Json::object());
+    add("character.prepare", import_request,
+        result_schema(
+            {"asset_id", "key", "clips", "joint_nodes", "attachments", "lod", "sampled_seconds"},
+            "Reload a fresh client character and sample saved settings.presentation. "
+            "Discover clip indices and glTF joint nodes for the sidecar through asset.importers."),
+        sample_import);
     add("asset.cache.query", import_request,
         result_schema({"revision", "asset_id", "target", "state", "required_key", "last_valid_key",
                        "blocked_by"},

@@ -44,6 +44,7 @@
 # glTF dependency archives, validator output and source-inspection receipts stay there too.
 # Keep licensed .gltf/.glb/.bin/image fixtures and their source notices versioned.
 # Keep authored .sharkasset metadata, asset fixtures and public identity contracts versioned.
+# Character profiles belong in sidecars. Crowd traces, variant scratch and readbacks use out/.
 # Supervised CPU/GPU execution receipts, native readbacks and token evidence use out/ or build/.
 # Keep assets/FeatureWorld source project/scene, native cases and coverage documentation versioned.
 # Storage inventories, cleanup receipts and verified evidence archives also stay in out/.

@@ -39,7 +39,8 @@ class ViewportPointerRouter final {
 class WorkspacePanel final {
   public:
     WorkspacePanel(ProjectSession&, const client::ShaderArtifact& vertex,
-                   const client::ShaderArtifact& pixel, EditorInputTrace* input_trace = nullptr);
+                   const client::ShaderArtifact& pixel, EditorInputTrace* input_trace = nullptr,
+                   std::filesystem::path skin_path = {});
     ~WorkspacePanel();
     WorkspacePanel(const WorkspacePanel&) = delete;
     WorkspacePanel& operator=(const WorkspacePanel&) = delete;

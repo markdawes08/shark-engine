@@ -119,8 +119,8 @@ class OffscreenBackend final : public detail::GraphicsBackend {
     bool offscreen_pending() const noexcept override {
         return state_.pending;
     }
-    Result<SceneViewportReadback>
-    render_scene_offscreen(const SceneViewportRequest& request) override {
+    Result<SceneViewportReadback> render_scene_offscreen(const SceneViewportRequest& request,
+                                                         OffscreenReadback) override {
         // Reuse the existing owner fault seam; this fixture initializes no GPU.
         OffscreenRequest upload;
         upload.extent = request.extent;

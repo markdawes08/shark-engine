@@ -26,6 +26,8 @@ struct NativeGraphicsTestControl {
     bool armed{false};
     bool fired{false};
     std::uint32_t teardown_calls{0};
+    // Wall-clock diagnostics. No GPU timestamp or asynchronous accounting.
+    double scene_record_ms{}, scene_submit_ms{}, scene_wait_ms{}, scene_readback_ms{};
 };
 
 [[nodiscard]] std::unique_ptr<GraphicsBackend>

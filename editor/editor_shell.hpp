@@ -17,6 +17,7 @@ struct EditorLaunch {
     std::filesystem::path pixel_shader;
     std::filesystem::path scene_vertex_shader;
     std::filesystem::path scene_pixel_shader;
+    std::filesystem::path scene_skinned_shader;
     std::string adapter;
     client::GraphicsValidation validation{client::GraphicsValidation::off};
     bool input_trace{false};

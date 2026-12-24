@@ -478,6 +478,9 @@ class VulkanBackend final : public detail::GraphicsBackend {
                                "Selected adapter index is out of range");
             }
             selected_ = physical_devices_[adapter_index];
+            VkPhysicalDeviceProperties properties{};
+            vkGetPhysicalDeviceProperties(selected_, &properties);
+            subpixel_bits_ = properties.limits.subPixelPrecisionBits;
             queue_family_ = adapters_[adapter_index].queue_family;
             const auto extensions = enumerate<VkExtensionProperties>(
                 [&](auto* count, auto* values) {
@@ -724,9 +727,7 @@ class VulkanBackend final : public detail::GraphicsBackend {
             if (image.scene_target)
                 result.created_resources += image.scene_target->created;
             result.color_encoding = ReadbackColorEncoding::srgb;
-            VkPhysicalDeviceProperties properties{};
-            vkGetPhysicalDeviceProperties(selected_, &properties);
-            result.subpixel_precision_bits = properties.limits.subPixelPrecisionBits;
+            result.subpixel_precision_bits = subpixel_bits_;
             if (image.texture->getDesc().format == nvrhi::Format::SBGRA8_UNORM) {
                 for (std::size_t index = 0; index < result.rgba8.size(); index += 4) {
                     std::swap(result.rgba8[index], result.rgba8[index + 2]);
@@ -1322,9 +1323,7 @@ class VulkanBackend final : public detail::GraphicsBackend {
             }
             validation_->runGarbageCollection();
             auto result = detail::read_offscreen_resources(*validation_, resources);
-            VkPhysicalDeviceProperties properties{};
-            vkGetPhysicalDeviceProperties(selected_, &properties);
-            result.subpixel_precision_bits = properties.limits.subPixelPrecisionBits;
+            result.subpixel_precision_bits = subpixel_bits_;
             offscreen_.reset();
             result.retired_resources = result.created_resources;
             return result;
@@ -1336,11 +1335,12 @@ class VulkanBackend final : public detail::GraphicsBackend {
         result.extent = scene_target_ ? scene_target_->extent : WindowExtent{};
         result.live_target_resources = scene_target_ ? scene_target_->created : 0;
         result.pending = static_cast<bool>(scene_frame_);
+        result.reusable_resources = idle_scene_ ? idle_scene_->created : 0;
         return result;
     }
 
-    Result<SceneViewportReadback>
-    render_scene_offscreen(const SceneViewportRequest& request) override {
+    Result<SceneViewportReadback> render_scene_offscreen(const SceneViewportRequest& request,
+                                                         OffscreenReadback recycle) override {
         return phase<SceneViewportReadback>([&]() -> Result<SceneViewportReadback> {
             if (offscreen_ || scene_frame_ || queue_waiter_.pending() || device_lost_) {
                 return failure(ErrorCode::conflict, "graphics.scene.pending",
@@ -1361,14 +1361,44 @@ class VulkanBackend final : public detail::GraphicsBackend {
 #if defined(SHARK_GRAPHICS_TEST_HOOKS)
             fail_partial = inject(detail::NativeGraphicsFault::scene_partial_creation);
 #endif
+#if defined(SHARK_GRAPHICS_TEST_HOOKS)
+            auto stage_start = std::chrono::steady_clock::now();
+            const auto lap = [&](double& result) {
+                const auto now = std::chrono::steady_clock::now();
+                result = std::chrono::duration<double, std::milli>(now - stage_start).count();
+                stage_start = now;
+            };
+#endif
             // Build the whole candidate before replacing an idle viewport.
             // Allocation/resource creation failures leave its old target usable.
             std::unique_ptr<detail::SceneTarget> candidate;
-            if (resize)
+            if (resize) {
+                idle_scene_.reset();
                 candidate = detail::create_scene_target(*validation_, request.extent, fail_partial);
+            }
             const auto& target = candidate ? *candidate : *scene_target_;
-            auto frame =
-                detail::create_scene_frame(*validation_, request, target, fail_partial && !resize);
+            // Only a completed, read-back frame can donate storage. Re-record
+            // every upload, binding and draw on a fresh command list. A miss
+            // drops idle storage before allocating the replacement.
+            std::unique_ptr<detail::SceneFrameResources> frame;
+            const bool reuse = !fail_partial && idle_scene_ && idle_scene_->fits(request);
+            if (reuse) {
+                frame = std::move(idle_scene_);
+                frame->commands = validation_->createCommandList();
+                if (!frame->commands)
+                    return failure(ErrorCode::execution_failed, "graphics.scene.create",
+                                   "Cannot create scene command list");
+                ++frame->created;
+            } else {
+                idle_scene_.reset();
+                frame = detail::create_scene_frame(*validation_, request, target,
+                                                   fail_partial && !resize);
+            }
+#if defined(SHARK_GRAPHICS_TEST_HOOKS)
+            // An idle hit cannot grow any buffer or upload requirement.
+            if (test_ && !reuse)
+                observe_scene_memory(target, *frame);
+#endif
             if (nvrhi_diagnostics_.sink->has_errors())
                 return failure(ErrorCode::execution_failed, "graphics.scene.create",
                                "Validation reported an error while creating scene resources");
@@ -1390,6 +1420,10 @@ class VulkanBackend final : public detail::GraphicsBackend {
                                "Injected failure after opening an owned scene command list");
 #endif
             detail::record_scene_frame(resources, request, *scene_target_);
+#if defined(SHARK_GRAPHICS_TEST_HOOKS)
+            if (test_)
+                lap(test_->scene_record_ms);
+#endif
             if (nvrhi_diagnostics_.sink->has_errors())
                 return failure(ErrorCode::execution_failed, "graphics.scene.record",
                                "Validation reported an error while recording scene commands");
@@ -1408,6 +1442,8 @@ class VulkanBackend final : public detail::GraphicsBackend {
                 return failure(ErrorCode::execution_failed, "graphics.scene.submit",
                                "Validation reported an error during scene submission");
 #if defined(SHARK_GRAPHICS_TEST_HOOKS)
+            if (test_)
+                lap(test_->scene_submit_ms);
             if (inject(detail::NativeGraphicsFault::scene_submission_timeout))
                 return failure(
                     ErrorCode::execution_failed, "graphics.scene.wait_timeout",
@@ -1417,24 +1453,40 @@ class VulkanBackend final : public detail::GraphicsBackend {
                 return failure(
                     ErrorCode::execution_failed, "graphics.scene.wait_timeout",
                     "Scene submission did not complete within one second; owners are retained");
+#if defined(SHARK_GRAPHICS_TEST_HOOKS)
+            if (test_)
+                lap(test_->scene_wait_ms);
+#endif
             validation_->runGarbageCollection();
             SceneViewportReadback result;
-            result.pixels = detail::read_scene_frame(*validation_, resources, *scene_target_);
-            VkPhysicalDeviceProperties properties{};
-            vkGetPhysicalDeviceProperties(selected_, &properties);
-            result.pixels.subpixel_precision_bits = properties.limits.subPixelPrecisionBits;
+            // The command list is transient. The other handles move to one
+            // separately observable idle slot only after successful readback.
+            result.pixels = detail::read_scene_target(*validation_, *scene_target_,
+                                                      resources.submitted, 1, std::move(recycle));
+            result.pixels.subpixel_precision_bits = subpixel_bits_;
             result.scene_revision = request.scene_revision;
             result.origin = request.origin;
             result.draw_count = static_cast<std::uint32_t>(request.draws.size());
-            scene_frame_.reset();
+            resources.commands = nullptr;
+            resources.submitted = 0;
+            --resources.created;
+            if (resources.layout)
+                idle_scene_ = std::move(scene_frame_);
+            else
+                scene_frame_.reset();
             result.pixels.retired_resources = result.pixels.created_resources;
             ++scene_stats_.rendered_frames;
             result.viewport = scene_viewport_stats();
+#if defined(SHARK_GRAPHICS_TEST_HOOKS)
+            if (test_)
+                lap(test_->scene_readback_ms);
+#endif
             return result;
         });
     }
 
     Result<detail::DrainStatus> drain_presentation(std::uint64_t timeout_ns) override {
+        idle_scene_.reset();
         if (scene_frame_ && scene_frame_->unretired_recording)
             return failure(
                 ErrorCode::execution_failed, "graphics.scene.drain",
@@ -1515,6 +1567,9 @@ class VulkanBackend final : public detail::GraphicsBackend {
 
     detail::GraphicsResourceSnapshot presentation_resources() const noexcept override {
         detail::GraphicsResourceSnapshot result;
+#if defined(SHARK_GRAPHICS_TEST_HOOKS)
+        result.device_peak_bytes = device_peak_bytes_;
+#endif
         result.live_swapchains = swapchain_ != VK_NULL_HANDLE ? 1U : 0U;
         result.pending_queue_workers = queue_waiter_.pending() ? 1U : 0U;
         if (offscreen_) {
@@ -1674,6 +1729,7 @@ class VulkanBackend final : public detail::GraphicsBackend {
 
   private:
     void retire_scene_target() noexcept {
+        idle_scene_.reset();
         if (scene_target_) {
             scene_target_.reset();
             ++scene_stats_.retired_generations;
@@ -1687,6 +1743,60 @@ class VulkanBackend final : public detail::GraphicsBackend {
 #endif
     }
 #if defined(SHARK_GRAPHICS_TEST_HOOKS)
+    // Pinned NVRHI dedicates each Vulkan allocation at the reported requirement
+    // size. Its private staging and upload buffers use this transfer descriptor.
+    // Query the same descriptor without creating a second device allocation.
+    std::uint64_t transfer_bytes(std::uint64_t size) const {
+        VkBufferCreateInfo buffer{};
+        buffer.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+        buffer.size = size;
+        buffer.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        buffer.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        VkDeviceBufferMemoryRequirements info{};
+        info.sType = VK_STRUCTURE_TYPE_DEVICE_BUFFER_MEMORY_REQUIREMENTS;
+        info.pCreateInfo = &buffer;
+        VkMemoryRequirements2 requirements{};
+        requirements.sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2;
+        vkGetDeviceBufferMemoryRequirements(device_, &info, &requirements);
+        return requirements.memoryRequirements.size;
+    }
+    std::uint64_t target_bytes(const detail::SceneTarget& target) const {
+        // Color and depth each have a single tightly packed 4-byte readback.
+        const auto readback =
+            transfer_bytes(std::uint64_t{target.extent.width} * target.extent.height * 4);
+        return validation_->getTextureMemoryRequirements(target.color).size +
+               validation_->getTextureMemoryRequirements(target.depth).size + 2 * readback;
+    }
+    void observe_scene_memory(const detail::SceneTarget& target,
+                              const detail::SceneFrameResources& frame) {
+        auto bytes = target_bytes(target);
+        std::uint64_t transfer_total{};
+        const auto charge = [&](nvrhi::IBuffer* buffer) {
+            if (!buffer)
+                return;
+            bytes += validation_->getBufferMemoryRequirements(buffer).size;
+            // One write per buffer at offset zero. Up to 64 KiB is inline
+            // vkCmdUpdateBuffer. Conservatively allow a fresh 4 KiB-rounded
+            // NVRHI upload chunk for each larger write on this command list.
+            const auto size = buffer->getDesc().byteSize;
+            if (size > 65536)
+                transfer_total += transfer_bytes((size + 4095) & ~std::uint64_t{4095});
+        };
+        charge(frame.vertices);
+        charge(frame.indices);
+        charge(frame.skin_vertices);
+        for (const auto& palette : frame.skin_palettes)
+            charge(palette);
+        for (const auto& draw : frame.draws)
+            charge(draw.constants);
+        // The old target overlaps construction of the complete new frame,
+        // then retires before any upload commands are recorded.
+        const auto overlap =
+            scene_target_ && scene_target_.get() != &target ? target_bytes(*scene_target_) : 0;
+        device_peak_bytes_ =
+            std::max(device_peak_bytes_, bytes + std::max(transfer_total, overlap));
+    }
+    std::uint64_t device_peak_bytes_{};
     bool inject(detail::NativeGraphicsFault fault) noexcept {
         if (test_ && test_->armed && !test_->fired && test_->fault == fault) {
             test_->fired = true;
@@ -1796,6 +1906,7 @@ class VulkanBackend final : public detail::GraphicsBackend {
     std::unique_ptr<detail::OffscreenResources> offscreen_;
     std::unique_ptr<detail::SceneTarget> scene_target_;
     std::unique_ptr<detail::SceneFrameResources> scene_frame_;
+    std::unique_ptr<detail::SceneFrameResources> idle_scene_;
     SceneViewportStats scene_stats_;
     std::optional<OffscreenRequest> window_draw_;
     std::optional<SceneViewportRequest> window_scene_;
@@ -1820,6 +1931,7 @@ class VulkanBackend final : public detail::GraphicsBackend {
     std::vector<VkPhysicalDevice> physical_devices_;
     std::vector<GraphicsAdapter> adapters_;
     VkPhysicalDevice selected_{VK_NULL_HANDLE};
+    std::uint32_t subpixel_bits_{};
     VkDevice device_{VK_NULL_HANDLE};
     VkQueue queue_{VK_NULL_HANDLE};
     std::uint32_t queue_family_{0};

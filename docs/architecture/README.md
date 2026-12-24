@@ -128,6 +128,7 @@ not establish file or gameplay-wire formats.
 | [0073](0073-character-appearance.md) | Bone sockets, revisioned visual equipment and rigid attachment draws |
 | [0074](0074-character-motion.md) | Replicated motion, player life changes and tick-based character playback |
 | [0075](0075-character-lod.md) | Character visibility, projected mesh error and bounded pose reuse |
+| [0076](0076-character-authoring-and-crowds.md) | Saved character presentation, shared preview and offscreen resource reuse |
 
 The [machine-readable requirements](../coverage/requirements.json) assign
 implementation and verification ownership. A later assignment may refine an

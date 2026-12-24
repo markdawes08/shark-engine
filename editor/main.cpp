@@ -22,7 +22,8 @@ int main(int argc, char* argv[]) {
         std::cerr
             << "Usage: Editor [--help | --version | --editor [--root PATH] [--project RELATIVE] "
                "[--device UUID|auto] [--validation required|off] [--gui-vertex SPV --gui-pixel "
-               "SPV] [--scene-vertex SPV --scene-pixel SPV] [--input-trace on|off] | "
+               "SPV] [--scene-vertex SPV --scene-pixel SPV] [--scene-skinned SPV] [--input-trace "
+               "on|off] | "
                "--window [--window-ms 1..60000] | "
                "--graphics | --cube [--graphics-ms 1..60000] [--device UUID|auto] "
                "[--validation required|off] [--shader-bundle PATH]]\n"
@@ -128,7 +129,8 @@ int main(int argc, char* argv[]) {
 #ifdef SHARK_EDITOR_GUI
         std::cout << "  --editor [--root PATH] [--project RELATIVE] [--device UUID|auto]\n"
                      "           [--validation required|off] [--gui-vertex SPV --gui-pixel SPV]\n"
-                     "           [--scene-vertex SPV --scene-pixel SPV] [--input-trace on|off]\n"
+                     "           [--scene-vertex SPV --scene-pixel SPV] [--scene-skinned SPV] "
+                     "[--input-trace on|off]\n"
                      "      Open the project editor workspace (validation off by default).\n";
         std::cout << "      Input trace emits at most 256 diagnostic transitions to stdout.\n";
 #endif

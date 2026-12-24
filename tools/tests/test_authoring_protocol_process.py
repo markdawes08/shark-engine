@@ -36,6 +36,7 @@ METHODS |= {
     "asset.jobs.submit", "asset.jobs.list", "asset.jobs.cancel", "asset.jobs.drain",
     "asset.jobs.take", "asset.jobs.close",
 }
+METHODS.add("character.prepare")
 METHODS.add("scene.run")
 METHODS.add("scene.physics")
 METHODS |= {"scene.cell.prepare", "scene.cell.export", "cell.inspect"}
@@ -259,7 +260,7 @@ class AuthoringProtocolProcessTests(unittest.TestCase):
         for method in discovery["methods"]:
             self.assertTrue(method["params"] and method["result"] and method["example"], method)
             self.assertEqual(method["execution_context"], "cpu_owner_thread")
-            self.assertIs(method["requires_open_project"], method["name"].startswith(("scene.", "text.", "asset.", "prefab.", "cell.")))
+            self.assertIs(method["requires_open_project"], method["name"].startswith(("scene.", "text.", "asset.", "prefab.", "cell.", "character.")))
             self.assertIs(method["requires_project_root"], method["name"] in {"project.open", "project.create"})
         schema = self.finite("--request", encoded(request("schema.components")), root=False)["result"]
         self.assertEqual(schema["components"], discovery["components"])

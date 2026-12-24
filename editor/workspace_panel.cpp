@@ -1,5 +1,6 @@
 #include "workspace_panel.hpp"
 #include "asset_widget.hpp"
+#include "character_view.hpp"
 #include "console_widget.hpp"
 #include "gizmo_widget.hpp"
 #include "input_trace.hpp"
@@ -9,6 +10,7 @@
 #include "scene_panel.hpp"
 #include "script_panel.hpp"
 #include "world_cell_panel.hpp"
+#include <shark/client/shader_bundle.hpp>
 
 #include <algorithm>
 #include <array>
@@ -191,6 +193,10 @@ struct WorkspacePanel::Impl {
     SteadyMonotonicClock clock;
     ShaderArtifact vertex;
     ShaderArtifact pixel;
+    std::filesystem::path skin_path;
+    std::optional<ShaderArtifact> skin;
+    std::optional<AssetId> character;
+    std::string character_status;
     std::array<char, 4097> script_path{};
     std::array<char, 32769> script_text{};
     std::optional<Error> script_error;
@@ -226,11 +232,11 @@ struct WorkspacePanel::Impl {
     std::string notice;
 
     Impl(ProjectSession& owner, const ShaderArtifact& vs, const ShaderArtifact& ps,
-         EditorInputTrace* trace)
+         EditorInputTrace* trace, std::filesystem::path shader_path)
         : session(owner), input_trace(trace), hierarchy(owner), gizmo(hierarchy),
           inspector(hierarchy), inspector_widget(inspector, hierarchy), assets(owner),
           asset_widget(assets, owner), physics(owner), script(owner), prefab(owner),
-          world_cell(owner), vertex(vs), pixel(ps) {
+          world_cell(owner), vertex(vs), pixel(ps), skin_path(std::move(shader_path)) {
         text_buffer(script_path, "scripts/main.lua");
         text_buffer(prefab_path, "assets/object.sharkprefab");
         text_buffer(create_name, "Entity");
@@ -611,6 +617,43 @@ struct WorkspacePanel::Impl {
             refresh_view = true;
         }
     }
+    Result<SceneViewportRequest> pack_view(const RenderScene& scene,
+                                           const tools::AssetTargetProfile& profile) {
+        character_status.clear();
+        if (!character || physics.state().active)
+            return make_scene_viewport_request(scene, vertex, pixel);
+        if (!skin) {
+            if (skin_path.empty()) {
+                auto bundle = default_shader_bundle_path();
+                if (!bundle)
+                    return std::move(bundle).error();
+                skin_path = bundle.value().parent_path() / "scene-skinned-vs.spv";
+            }
+            auto loaded = load_shader_artifact(skin_path, ShaderStage::vertex,
+                                               ShaderInterface::scene_skinned);
+            if (!loaded)
+                return std::move(loaded).error();
+            skin = std::move(loaded).value();
+        }
+        auto prepared = session.character_snapshot(*character, profile);
+        if (!prepared)
+            return std::move(prepared).error();
+        const auto& presentation = prepared.value().presentation;
+        auto result = character_view(scene, vertex, pixel, *skin, presentation);
+        if (!result)
+            return std::move(result).error();
+        const auto& decision = result.value().decisions.front();
+        character_status = decision.visibility != CharacterVisibility::visible
+                               ? "Outside view or too small"
+                               : (decision.reduced_mesh ? "Reduced mesh" : "Full mesh");
+        if (presentation.playback)
+            character_status +=
+                " | " + presentation.rig->asset().clips[presentation.playback->clip].name;
+        else
+            character_status += " | Rest pose";
+        return std::move(result).value().request;
+    }
+
     void draw_viewport(const GraphicsWindowFrame& frame, bool blocked) {
         ImGui::TextUnformatted("SCENE VIEWPORT");
         ImGui::SameLine();
@@ -628,6 +671,28 @@ struct WorkspacePanel::Impl {
                                       {-1, ImGui::GetTextLineHeight() * 4});
             if (ImGui::Button("Load asset inventory"))
                 load_inventory();
+            ImGui::TextWrapped(
+                "Select an imported rig in Assets to preview its saved pose and equipment.");
+            ImGui::BeginDisabled(!assets.selection() || blocked);
+            if (ImGui::Button("Preview selected character")) {
+                cancel_gizmo();
+                character = assets.selection();
+                invalidate_view();
+                refresh_view = true;
+            }
+            ImGui::EndDisabled();
+        }
+        if (character) {
+            if (ImGui::Button("End character preview")) {
+                character.reset();
+                invalidate_view();
+                refresh_view = true;
+            } else {
+                ImGui::SameLine();
+                ImGui::TextDisabled("%s", character->value().to_string().c_str());
+                if (view && !physics.state().active)
+                    ImGui::TextWrapped("%s", character_status.c_str());
+            }
         }
         ImGui::EndDisabled();
         ImGui::BeginDisabled(!camera);
@@ -641,7 +706,7 @@ struct WorkspacePanel::Impl {
             invalidate_view(true);
         }
         ImGui::EndDisabled();
-        gizmo.controls(blocked || physics.state().active || !hierarchy.current() ||
+        gizmo.controls(blocked || character || physics.state().active || !hierarchy.current() ||
                        hierarchy.needs_reconciliation());
         if (!gizmo.preview())
             restore_committed_view();
@@ -658,9 +723,13 @@ struct WorkspacePanel::Impl {
             cancel_gizmo();
             return;
         }
-        ImGui::TextWrapped(
-            "Right drag: orbit. Middle drag: pan. Wheel: zoom. Left click: select. "
-            "Drag a colored handle to edit. Esc: cancel. Navigation never edits the camera.");
+        if (character && !physics.state().active)
+            ImGui::TextWrapped("Saved character preview. Orbit, pan or zoom to check detail. "
+                               "Picking and handles are paused.");
+        else
+            ImGui::TextWrapped(
+                "Right drag: orbit. Middle drag: pan. Wheel: zoom. Left click: select. "
+                "Drag a colored handle to edit. Esc: cancel. Navigation never edits the camera.");
         const auto available = ImGui::GetContentRegionAvail();
         if (available.x < 1 || available.y < 1)
             return;
@@ -711,7 +780,7 @@ struct WorkspacePanel::Impl {
                         return;
                     }
                 }
-                auto prepared = make_scene_viewport_request(captured.value(), vertex, pixel);
+                auto prepared = pack_view(captured.value(), request.target);
                 if (!prepared) {
                     invalidate_view();
                     view_error = prepared.error();
@@ -804,7 +873,7 @@ struct WorkspacePanel::Impl {
             const bool gesture_before = gizmo.has_changes();
             const auto selection_before = hierarchy.selection();
             const bool image_hovered = ImGui::IsItemHovered();
-            if (snapshot && !physics.state().active) {
+            if (snapshot && !character && !physics.state().active) {
                 manipulated = gizmo.overlay(frame.input, rectangle, *snapshot,
                                             ImGui::IsItemHovered(), input_blocked,
                                             [&](const tools::AuthoringTransformPreview& preview) {
@@ -834,7 +903,7 @@ struct WorkspacePanel::Impl {
             }
             const auto actions = pointer.route(frame.input, rectangle, ImGui::IsItemHovered(),
                                                input_blocked || manipulated.consumed);
-            if (actions.pick && snapshot && !physics.state().active) {
+            if (actions.pick && snapshot && !character && !physics.state().active) {
                 const auto hit =
                     pick_viewport(*snapshot, hierarchy.revision(), rectangle, actions.x, actions.y);
                 if (!hit)
@@ -1441,8 +1510,9 @@ struct WorkspacePanel::Impl {
 };
 
 WorkspacePanel::WorkspacePanel(ProjectSession& session, const ShaderArtifact& vertex,
-                               const ShaderArtifact& pixel, EditorInputTrace* input_trace)
-    : impl_(std::make_unique<Impl>(session, vertex, pixel, input_trace)) {}
+                               const ShaderArtifact& pixel, EditorInputTrace* input_trace,
+                               std::filesystem::path skin_path)
+    : impl_(std::make_unique<Impl>(session, vertex, pixel, input_trace, std::move(skin_path))) {}
 WorkspacePanel::~WorkspacePanel() = default;
 
 void WorkspacePanel::draw(const GraphicsWindowFrame& frame, bool blocked) {
