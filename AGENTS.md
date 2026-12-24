@@ -54,15 +54,22 @@ native interactive checks to [BL-20D-UI-01](docs/backlog.md#deferred-items) and
 authorized 20e; unperformed checks remain NOT_RUN and full REQ-20 stays NOT_RUN.
 Preserve prior evidence and failures.
 
-**Current handoff: [M06c, GPU character rendering](docs/handoffs/M06c-character-rendering.md).**
+**Current handoff: [M06d, character appearance](docs/handoffs/M06d-character-appearance.md).**
+Bind sockets and equipment to the exact immutable rig used by the animator.
+Resolve rigid prepared mesh leases in a complete revision-checked update.
+Preserve full animated joint, socket and item transforms and per-item tint.
+Keep appearance state visual. M06e adds replicated animation semantics.
+Full REQ-M06 remains NOT_RUN. See the [appearance contract](docs/character-appearance.md)
+and [ADR 0073](docs/architecture/0073-character-appearance.md).
+
+The [M06c handoff](docs/handoffs/M06c-character-rendering.md) remains applicable.
 Follow the [GPU character contract](docs/character-rendering.md) and
 [ADR 0072](docs/architecture/0072-character-rendering.md). Bind each borrowed
 animator to its own prepared rig and publish an owned viewport request. Preserve
 asset-space joint palettes, origin-relative actor placement, rigid full node
 transforms and the static path. Keep upload budgets and all skinned frame
 resources under the existing completion owner. GUI viewport equality includes
-influences, palettes and the skinned artifact. M06d adds bone attachments and
-visual equipment. Full REQ-M06 remains NOT_RUN. The manual UI pause applies.
+influences, palettes and the skinned artifact. The manual UI pause applies.
 
 The [M06b handoff](docs/handoffs/M06b-character-animation.md) remains applicable.
 Follow the [animation contract](docs/character-animation.md) and

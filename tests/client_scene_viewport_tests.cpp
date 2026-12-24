@@ -170,6 +170,70 @@ TEST_CASE("Scene viewport owns shared character geometry and separate actor pale
     CHECK_FALSE(validate_scene_viewport_request(malformed));
 }
 
+TEST_CASE("Viewport packs equipped rigid meshes with the active pose and appearance",
+          "[scene-viewport]") {
+    PreparedPrimitive body = triangle({1, 1, 1, 1});
+    body.material.base_color = {0.5F, 0.75F, 1, 0.5F};
+    CharacterAsset rig{{id<AssetId>(55), {{{body}}}}, {}, {}, {}, {}};
+    rig.nodes = {{4, "joint", {}, {}, {}, {}}, {8, "body", {}, 0, 0, {}}};
+    rig.skins = {{0, "skin", 0, {0}, {math::Mat4{1.0}}}};
+    CharacterPrimitive skinning;
+    skinning.influences.resize(3, {{0, 0, 0, 0}, {1, 0, 0, 0}});
+    rig.meshes = {{{std::move(skinning)}}};
+    const auto animation = take(CharacterAnimation::create(rig));
+    const auto animator = take(CharacterAnimator::create(animation));
+    const std::array sockets{CharacterSocket{1, 4}};
+    auto appearance = take(CharacterAppearance::create(animation, sockets));
+    const auto foreign_animation = take(CharacterAnimation::create(rig));
+    auto foreign = take(CharacterAppearance::create(foreign_animation, sockets));
+
+    auto prop = triangle({1, 1, 1, 1});
+    prop.material.base_color = {1, 0.5F, 0.25F, 1};
+    const auto prop_id = id<AssetId>(56);
+    const auto bytes = take(encode_prepared_mesh({prop_id, {{{prop}}}}));
+    const std::array inputs{PreparedAssetInput{prop_id, bytes}};
+    const auto assets = take(PreparedAssets::create(inputs));
+    auto owner = take(Scene::create(AuthoredSceneScope{id<SceneId>(4)}));
+    const auto camera = add_camera(*owner);
+    EntitySeed prop_seed{id<AuthoredEntityId>(3)};
+    prop_seed.transform.translation.z = -4;
+    prop_seed.mesh_renderer = MeshRenderer{prop_id};
+    REQUIRE(owner->create_entity(prop_seed));
+    const auto scene =
+        take(extract_render_scene(*owner, *assets, {camera, revision(*owner), {64, 48}}));
+
+    CharacterEquipment item{1, prop_id};
+    item.local.scale.x = -1;
+    item.local.translation.y = 1;
+    item.tint = {0.25F, 0.5F, 1, 0.5F};
+    REQUIRE(appearance.replace(animator, *assets, std::span{&item, 1}, {0.5F, 1, 1, 0.5F}, 1));
+    math::Mat4 placement{1.0};
+    placement[3][2] = -3.0;
+    const auto& words = shark::test::shaders::scene_skinned_vs_words;
+    const ShaderArtifact skin{ShaderStage::vertex, "vsSkinned", {words.begin(), words.end()}};
+    const auto pack = [&](const CharacterAppearance& value) {
+        const std::array characters{SceneViewportCharacter{&animator, placement, &value}};
+        return make_scene_viewport_request(scene, vertex_shader(), pixel_shader(), characters,
+                                           skin);
+    };
+    CHECK_FALSE(pack(foreign));
+    const auto equipped = take(pack(appearance));
+    REQUIRE(equipped.draws.size() == 3);
+    CHECK(equipped.vertices.size() == 6);
+    CHECK(equipped.draws[2].first_index == equipped.draws[0].first_index);
+    CHECK(equipped.draws[2].mirrored);
+    CHECK_FALSE(equipped.draws[2].palette_index);
+    CHECK(equipped.draws[2].transform[13] == -1.0F);
+    CHECK(equipped.draws[0].base_color == prop.material.base_color);
+    CHECK(equipped.draws[1].base_color == CharacterTint{0.25F, 0.75F, 1, 0.25F});
+    CHECK(equipped.draws[2].base_color == CharacterTint{0.25F, 0.25F, 0.25F, 0.5F});
+    REQUIRE(appearance.replace(animator, *assets, {}, character_neutral_tint, 2));
+    const auto cleared = take(pack(appearance));
+    REQUIRE(cleared.draws.size() == 2);
+    CHECK(cleared.draws[1].base_color == body.material.base_color);
+    CHECK(equipped.draws.size() == 3);
+}
+
 TEST_CASE("Scene viewport preparation shares primitive uploads and preserves draw semantics",
           "[scene-viewport]") {
     auto first = triangle({.25F, .5F, .75F, 1});

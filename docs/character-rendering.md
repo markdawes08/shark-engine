@@ -14,6 +14,10 @@ can be submitted after releasing the source poses and assets. Supply the actors
 visible for this frame. Character discovery, authored placement and animated
 visibility and LOD follow in later M06 checkpoints.
 
+An optional `CharacterAppearance` supplies body tint and rigid equipment
+attached to the animated pose. The same viewport request owns the equipment
+geometry and its final draw transforms. [Character appearance](character-appearance.md)
+
 ## Draws and palettes
 
 - The viewport packs each distinct prepared primitive once across all instances

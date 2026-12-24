@@ -8,9 +8,13 @@ evidence effort; historical full-profile counts are not recurring run lists.
 
 ## Current state
 
+M06d adds rig-bound bone sockets, visual equipment replacement and tint, with
+CPU checks and a native equipment readback fixture. Full REQ-M06 remains
+NOT_RUN pending replicated state, LOD, authoring and crowd acceptance.
+See the [M06d handoff](../handoffs/M06d-character-appearance.md).
+
 M06c connects bounded skin palettes and shared character geometry to the scene
 viewport, with native readback and lifetime fixtures on both current GPUs.
-M06d adds attachments and visual equipment. Full REQ-M06 remains NOT_RUN.
 See the [M06c handoff](../handoffs/M06c-character-rendering.md).
 
 M06b covers CPU pose evaluation, joint palettes, clip sampling and crossfades

@@ -374,6 +374,13 @@ shark_classify_target(CharacterAnimationTests test)
 add_test(NAME shark.core.character-animation COMMAND CharacterAnimationTests "[character-animation]" --rng-seed 1337)
 set_tests_properties(shark.core.character-animation PROPERTIES LABELS "cpu;unit" TIMEOUT 60)
 
+add_executable(CharacterAppearanceTests character_appearance_tests.cpp)
+target_link_libraries(CharacterAppearanceTests PRIVATE EngineCore Catch2::Catch2WithMain)
+shark_configure_target(CharacterAppearanceTests)
+shark_classify_target(CharacterAppearanceTests test)
+add_test(NAME shark.core.character-appearance COMMAND CharacterAppearanceTests "[character-appearance]" --rng-seed 1337)
+set_tests_properties(shark.core.character-appearance PROPERTIES LABELS "cpu;unit" TIMEOUT 60)
+
 add_executable(PreparedStartupTests prepared_startup_tests.cpp)
 target_link_libraries(PreparedStartupTests PRIVATE EngineCore Catch2::Catch2WithMain)
 shark_configure_target(PreparedStartupTests)

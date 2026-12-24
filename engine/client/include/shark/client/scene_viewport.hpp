@@ -1,6 +1,6 @@
 #pragma once
 
-#include "shark/character_animation.hpp"
+#include "shark/character_appearance.hpp"
 #include "shark/client/gpu_resources.hpp"
 #include "shark/scene_render.hpp"
 
@@ -60,6 +60,7 @@ struct SceneViewportRequest {
 struct SceneViewportCharacter {
     const CharacterAnimator* animator{};
     math::Mat4 actor_to_scene{1.0};
+    const CharacterAppearance* appearance{};
 };
 
 // CPU-only preparation. Finite representable float MVPs, complete draw/work

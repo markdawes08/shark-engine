@@ -244,6 +244,28 @@ struct GeometryUpload {
     bool packed{false};
 };
 
+Result<SceneViewportDraw> rigid_character_draw(const math::Mat4& placement,
+                                               const math::Mat4& actor_clip,
+                                               const math::Mat4& part_to_asset,
+                                               bool camera_mirrored) {
+    const auto world = placement * part_to_asset;
+    if (auto valid = validate_transform_matrix(world); !valid)
+        return std::move(valid).error();
+    // Normalized columns preserve orientation through scale and shear.
+    glm::dmat3 basis{world};
+    for (int column = 0; column < 3; ++column) {
+        const auto& v = basis[column];
+        basis[column] /= std::max({std::abs(v.x), std::abs(v.y), std::abs(v.z)});
+    }
+    auto transform = pack_matrix(actor_clip * part_to_asset);
+    if (!transform)
+        return std::move(transform).error();
+    SceneViewportDraw draw;
+    draw.transform = transform.value();
+    draw.mirrored = (glm::determinant(basis) < 0.0) != camera_mirrored;
+    return draw;
+}
+
 struct ScenePacking {
     std::vector<DrawSource> draws;
     std::map<const PreparedPrimitive*, GeometryUpload> uploads;
@@ -253,7 +275,8 @@ struct ScenePacking {
     std::size_t joints{};
 
     Result<void> add(const PreparedPrimitive& primitive, SceneViewportDraw draw,
-                     std::span<const CharacterInfluence> influences = {}) {
+                     std::span<const CharacterInfluence> influences = {},
+                     const CharacterTint& tint = character_neutral_tint) {
         if (draws.size() == scene_viewport_maximum_draws)
             return invalid("Scene viewport exceeds its draw budget");
         if (primitive.indices.size() > scene_viewport_maximum_submitted_indices - submitted_indices)
@@ -267,7 +290,8 @@ struct ScenePacking {
             indices += primitive.indices.size();
             uploads.emplace(&primitive, GeometryUpload{});
         }
-        draw.base_color = primitive.material.base_color;
+        for (std::size_t channel = 0; channel < tint.size(); ++channel)
+            draw.base_color[channel] = primitive.material.base_color[channel] * tint[channel];
         draw.double_sided = draw.palette_index.has_value() || primitive.material.double_sided;
         draws.push_back({&primitive, influences, draw});
         return {};
@@ -288,6 +312,15 @@ struct ScenePacking {
         placement[3] = glm::dvec4{translation, 1.0};
         const auto& asset = character.animator->animation()->asset();
         const auto& pose = character.animator->pose();
+        std::vector<CharacterAttachmentPose> attachments;
+        auto body_tint = character_neutral_tint;
+        if (character.appearance) {
+            auto evaluated = character.appearance->evaluate(*character.animator);
+            if (!evaluated)
+                return std::move(evaluated).error();
+            attachments = std::move(evaluated).value();
+            body_tint = character.appearance->tint();
+        }
         std::array<std::optional<std::uint32_t>, character_maximum_skins> palettes{};
         const auto actor_clip = camera.view_projection * placement;
         for (std::size_t i = 0; i < asset.nodes.size(); ++i) {
@@ -314,29 +347,33 @@ struct ScenePacking {
                     }
                 }
                 draw.palette_index = slot;
+                auto transform = pack_matrix(actor_clip);
+                if (!transform)
+                    return std::move(transform).error();
+                draw.transform = transform.value();
             } else {
-                const auto world = placement * pose.node_to_asset[i];
-                if (auto valid = validate_transform_matrix(world); !valid)
-                    return valid;
-                // Normalized columns preserve orientation through scale/shear.
-                glm::dmat3 basis{world};
-                for (int column = 0; column < 3; ++column) {
-                    const auto& v = basis[column];
-                    basis[column] /= std::max({std::abs(v.x), std::abs(v.y), std::abs(v.z)});
-                }
-                draw.mirrored = (glm::determinant(basis) < 0.0) != camera.mirrored;
+                auto rigid = rigid_character_draw(placement, actor_clip, pose.node_to_asset[i],
+                                                  camera.mirrored);
+                if (!rigid)
+                    return std::move(rigid).error();
+                draw = rigid.value();
             }
-            auto transform =
-                pack_matrix(node.skin ? actor_clip : actor_clip * pose.node_to_asset[i]);
-            if (!transform)
-                return std::move(transform).error();
-            draw.transform = transform.value();
             const auto& mesh = asset.geometry.meshes[*node.mesh];
             const auto& skinning = asset.meshes[*node.mesh];
             for (std::size_t primitive = 0; primitive < mesh.primitives.size(); ++primitive)
                 if (auto added = add(mesh.primitives[primitive], draw,
-                                     skinning.primitives[primitive].influences);
+                                     skinning.primitives[primitive].influences, body_tint);
                     !added)
+                    return added;
+        }
+        // The serialized appearance owner retains these meshes through packing.
+        for (const auto& attachment : attachments) {
+            auto draw = rigid_character_draw(placement, actor_clip, attachment.item_to_asset,
+                                             camera.mirrored);
+            if (!draw)
+                return std::move(draw).error();
+            for (const auto& primitive : attachment.asset->meshes[attachment.mesh_index].primitives)
+                if (auto added = add(primitive, draw.value(), {}, attachment.tint); !added)
                     return added;
         }
         return {};

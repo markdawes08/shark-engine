@@ -871,7 +871,7 @@
       "planned_fixture": "SkinnedCharacterProfile, AnimationBlendLOD, MMOWorld/Crowd32 and AnimatedOriginCorrection fixtures.",
       "verification": {
         "status": "NOT_RUN",
-        "reason": "M06a implements explicit client glTF character import, bounded skins and TRS clip storage, shared importer discovery, last-valid replacement and independent Core reload. M06b implements CPU poses, ordered skin palettes, STEP and LINEAR sampling, clamp and loop playback and checked crossfades. M06c connects the prepared CPU poses to bounded GPU skinning with normal viewport ownership and independent RGBA8 and D32 comparisons. Full REQ-M06 remains NOT_RUN pending attachments, replicated state, LOD, authoring and connected crowd acceptance. See docs/handoffs/M06c-character-rendering.md."
+        "reason": "M06a implements explicit client glTF character import, bounded skins and TRS clip storage, shared importer discovery, last-valid replacement and independent Core reload. M06b implements CPU poses, ordered skin palettes, STEP and LINEAR sampling, clamp and loop playback and checked crossfades. M06c connects the prepared CPU poses to bounded GPU skinning with normal viewport ownership and independent RGBA8 and D32 comparisons. M06d adds bone sockets, revisioned visual equipment updates and tint through owned viewport requests. Full REQ-M06 remains NOT_RUN pending replicated state, LOD, authoring and connected crowd acceptance. See docs/handoffs/M06d-character-appearance.md."
       }
     },
     {
@@ -1012,6 +1012,17 @@
   ],
   "implemented_surface": {
     "features": [
+      {
+        "id": "client.character-appearance",
+        "name": "Bone sockets, visual equipment and tint",
+        "requirement_ids": ["REQ-M06"],
+        "test_ids": ["shark.core.character-appearance", "shark.client.scene-viewport", "shark.client.scene-render-cli", "shark.tooling.scene-render-smoke"],
+        "test_sources": ["tests/character_appearance_tests.cpp", "tests/client_scene_viewport_tests.cpp", "tests/scene_render_smoke.cpp", "tools/tests/test_scene_render_smoke.py"],
+        "fixtures": ["docs/character-appearance.md", "tools/scene_render_smoke.py"],
+        "fixture_reason": "CPU cases exercise checked source joint resolution, composed attachment transforms, revisioned replacement and mesh lease ownership. The equipment readback mode exercises full old and new appearance requests while animators advance, then detaches equipment and renders an independently packed prior request.",
+        "external_fixture_reason": "The existing Client device and scene supervisor exercise visual equipment and tint through native rendering and compare raw RGBA8 and D32 values against independent reference data.",
+        "featureworld_cases": []
+      },
       {
         "id": "client.character-rendering",
         "name": "GPU character skinning and scene frame ownership",

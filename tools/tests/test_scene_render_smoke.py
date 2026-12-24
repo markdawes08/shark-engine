@@ -383,4 +383,42 @@ class CharacterEvidenceTests(unittest.TestCase):
             self.assertIn("animated failed fixed character color/depth tolerances", errors())
 
 
+    def test_equipment_checks_replacement_detachment_and_retained_packet(self):
+        records = [identity("equipment"), {"kind": "adapter", "adapter": adapter()}]
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for case, name in enumerate(smoke.EQUIPMENT_NAMES):
+                expected = smoke.equipment_fixture(case)
+                reference = smoke.equipment_reference(case)
+                (root / expected["color_file"]).write_bytes(reference.color)
+                (root / expected["depth_file"]).write_bytes(
+                    struct.pack(f"<{len(reference.depth)}f", *reference.depth))
+                records.append({"kind": "equipment-case", **expected,
+                                "submitted": case+1, "completed": case+1,
+                                "created_resources": 10, "retired_resources": 10,
+                                "subpixel_precision_bits": 8, "resources": resources(5),
+                                "viewport": {"extent": expected["extent"], "generation": 1,
+                                             "retired_generations": 0, "rendered_frames": case+1,
+                                             "live_target_resources": 5, "pending": False}})
+            records.append({"kind": "complete", "status": "PASS", "qualification": "PASS",
+                            "requirement_m06": "NOT_RUN", "cases": len(smoke.EQUIPMENT_NAMES),
+                            "recovered_faults": 0, "teardown_calls": 5,
+                            "diagnostics": diagnostics(), "resources": resources(),
+                            "viewport": {"extent": {"width": 0, "height": 0}, "generation": 1,
+                                         "retired_generations": 1, "rendered_frames": 4,
+                                         "live_target_resources": 0, "pending": False}})
+
+            def errors():
+                return smoke.inspect_character(process(records), UUID, "required", LOCK, SOURCE,
+                                               root, "equipment")[1]
+
+            self.assertEqual(errors(), [])
+            for name, stale in (("replaced", 0), ("detached", 1), ("retained", 2)):
+                path = root / (name + ".rgba8")
+                original = path.read_bytes()
+                path.write_bytes(smoke.equipment_reference(stale).color)
+                self.assertIn(name + " failed fixed character color/depth tolerances", errors())
+                path.write_bytes(original)
+
+
 if __name__=="__main__": unittest.main()

@@ -1,5 +1,6 @@
 #include "engine/client/src/graphics_native_test.hpp"
 #include <shark/character_animation.hpp>
+#include <shark/character_appearance.hpp>
 #include <shark/client/graphics.hpp>
 #include <shark/client/scene_viewport.hpp>
 #include <shark/physics.hpp>
@@ -161,11 +162,13 @@ Options parse(int argc, char* argv[]) {
     const auto invalid = [] {
         throw Failure(
             {ErrorCode::invalid_argument,
-             "Use --describe, --render|--physics|--spawning|--character --device UUID --vertex "
+             "Use --describe, --render|--physics|--spawning|--character|--equipment --device UUID "
+             "--vertex "
              "PATH "
              "--pixel PATH --output "
              "FRESH_DIRECTORY --validation required|off, or --native-fault NAME --device "
-             "UUID --vertex PATH --pixel PATH. Character mode also requires --skinned-vertex PATH",
+             "UUID --vertex PATH --pixel PATH. Character and equipment modes also require "
+             "--skinned-vertex PATH",
              {.operation = "scene-render-smoke.arguments"}});
     };
     if (argc == 2 &&
@@ -186,10 +189,11 @@ Options parse(int argc, char* argv[]) {
             invalid();
         return options;
     }
-    const bool character = argc > 1 && std::string_view(argv[1]) == "--character";
-    if (argc != (character ? 14 : 12) ||
+    const bool skinned = argc > 1 && (std::string_view(argv[1]) == "--character" ||
+                                      std::string_view(argv[1]) == "--equipment");
+    if (argc != (skinned ? 14 : 12) ||
         (std::string_view(argv[1]) != "--render" && std::string_view(argv[1]) != "--physics" &&
-         std::string_view(argv[1]) != "--spawning" && !character))
+         std::string_view(argv[1]) != "--spawning" && !skinned))
         invalid();
     options.mode = std::string_view(argv[1]).substr(2);
     std::set<std::string_view> seen;
@@ -203,7 +207,7 @@ Options parse(int argc, char* argv[]) {
             options.vertex = path(value);
         else if (key == "--pixel")
             options.pixel = path(value);
-        else if (key == "--skinned-vertex" && character)
+        else if (key == "--skinned-vertex" && skinned)
             options.skinned_vertex = path(value);
         else if (key == "--output")
             options.output = path(value);
@@ -215,7 +219,7 @@ Options parse(int argc, char* argv[]) {
     }
     if (options.config.adapter_uuid.empty() || options.vertex.empty() || options.pixel.empty() ||
         options.output.empty() || !seen.contains("--validation") ||
-        (character && options.skinned_vertex.empty()))
+        (skinned && options.skinned_vertex.empty()))
         invalid();
     return options;
 }
@@ -871,9 +875,7 @@ int fault_run(const Options& options, const SceneViewportRequest& request) {
     require(control.teardown_calls == 5, "Scene-only device did not close all owners");
     return 1;
 }
-SceneViewportRequest character_request(std::size_t ordinal, const ShaderArtifact& vertex,
-                                       const ShaderArtifact& pixel,
-                                       const ShaderArtifact& skinned_vertex) {
+std::shared_ptr<const CharacterAnimation> character_animation() {
     const auto character = id<AssetId>(400);
     CharacterAsset rig{
         {character, {{{quad({1, 0, 0, 1})}}, {{quad({0, 1, 0, 1})}}}}, {}, {}, {}, {}};
@@ -901,13 +903,10 @@ SceneViewportRequest character_request(std::size_t ordinal, const ShaderArtifact
                     CharacterInterpolation::linear,
                     {{0, {0, .5F, 0, 0}}, {1, {.5F, .5F, .5F, 0}}}}}}};
     const auto reloaded = take(decode_character_asset(take(encode_character_asset(rig))));
-    auto animator_owner = take(CharacterAnimation::create(reloaded));
-    auto first = take(CharacterAnimator::create(animator_owner));
-    auto second = take(CharacterAnimator::create(animator_owner));
-    if (ordinal > 0) {
-        take(first.play({0, .5}));
-        take(second.play({0, 1.0}));
-    }
+    return take(CharacterAnimation::create(reloaded));
+}
+
+RenderScene character_scene(RenderViewport extent) {
     const auto static_mesh = id<AssetId>(401);
     const auto static_bytes = take(encode_prepared_mesh({static_mesh, {{{quad({0, 0, 1, 1})}}}}));
     const std::array static_inputs{PreparedAssetInput{static_mesh, static_bytes}};
@@ -924,19 +923,39 @@ SceneViewportRequest character_request(std::size_t ordinal, const ShaderArtifact
     take(scene->create_entity(backdrop));
     const auto state = take(scene->stats());
     RenderExtractionOptions extraction{camera_handle, {state.instance, state.revision}};
-    extraction.viewport = ordinal >= 2 ? RenderViewport{96, 80} : RenderViewport{128, 96};
+    extraction.viewport = extent;
     extraction.origin = {{1000, 0, 0}, 2, {}};
-    const auto snapshot = take(extract_render_scene(*scene, *assets, extraction));
+    auto snapshot = take(extract_render_scene(*scene, *assets, extraction));
     require(snapshot.records().size() == 1, "Character backdrop did not survive extraction");
-    if (ordinal == 3)
-        return take(make_scene_viewport_request(snapshot, vertex, pixel));
+    take(scene->close());
+    return snapshot;
+}
 
+std::array<SceneViewportCharacter, 2> character_actors(const CharacterAnimator& first,
+                                                       const CharacterAnimator& second) {
     math::Mat4 first_actor{1.0}, second_actor{1.0};
     first_actor[3] = {999, 0, -3, 1};
     second_actor[0][0] = -1;
     second_actor[3] = {1001, 0, -3, 1};
-    const std::array actors{SceneViewportCharacter{&first, first_actor},
-                            SceneViewportCharacter{&second, second_actor}};
+    return {SceneViewportCharacter{&first, first_actor},
+            SceneViewportCharacter{&second, second_actor}};
+}
+
+SceneViewportRequest character_request(std::size_t ordinal, const ShaderArtifact& vertex,
+                                       const ShaderArtifact& pixel,
+                                       const ShaderArtifact& skinned_vertex) {
+    const auto snapshot =
+        character_scene(ordinal >= 2 ? RenderViewport{96, 80} : RenderViewport{128, 96});
+    if (ordinal == 3)
+        return take(make_scene_viewport_request(snapshot, vertex, pixel));
+    const auto animation = character_animation();
+    auto first = take(CharacterAnimator::create(animation));
+    auto second = take(CharacterAnimator::create(animation));
+    if (ordinal > 0) {
+        take(first.play({0, .5}));
+        take(second.play({0, 1.0}));
+    }
+    const auto actors = character_actors(first, second);
     auto request =
         take(make_scene_viewport_request(snapshot, vertex, pixel, actors, skinned_vertex));
     require(request.draws.size() == 5 && request.vertices.size() == 12 &&
@@ -944,13 +963,82 @@ SceneViewportRequest character_request(std::size_t ordinal, const ShaderArtifact
                 request.skin_palettes.size() == 2 && request.skin_palettes[0].size() == 2 &&
                 request.skin_palettes[1].size() == 2,
             "Character poses did not share geometry or mixed draw ranges");
-    // The packed request must own its data after all source owners leave scope.
-    take(scene->close());
     return request;
 }
 
-int character_run(const Options& options, const ShaderArtifact& vertex,
-                  const ShaderArtifact& pixel) {
+std::array<SceneViewportRequest, 3> equipment_requests(const ShaderArtifact& vertex,
+                                                       const ShaderArtifact& pixel,
+                                                       const ShaderArtifact& skinned_vertex) {
+    const auto snapshot = character_scene({128, 96});
+    const auto animation = character_animation();
+    auto first = take(CharacterAnimator::create(animation));
+    auto second = take(CharacterAnimator::create(animation));
+    const std::array sockets{CharacterSocket{7, 1, translated({0, -.5, .125})}};
+    auto first_appearance = take(CharacterAppearance::create(animation, sockets));
+    auto second_appearance = take(CharacterAppearance::create(animation, sockets));
+    auto actors = character_actors(first, second);
+    actors[0].appearance = &first_appearance;
+    actors[1].appearance = &second_appearance;
+    take(first.play({0, 0.0}));
+    take(second.play({0, 0.0}));
+
+    const auto replace = [&](const PreparedAssets& assets,
+                             std::span<const CharacterEquipment> equipment, CharacterTint tint) {
+        take(first_appearance.replace(first, assets, equipment, tint, first_appearance.revision()));
+        take(second_appearance.replace(second, assets, equipment, tint,
+                                       second_appearance.revision()));
+    };
+    const auto equip = [&](bool replacement) {
+        const auto asset = id<AssetId>(replacement ? 403U : 402U);
+        auto primitive = quad({1, 1, 1, 1});
+        primitive.material.base_color =
+            replacement ? CharacterTint{.25F, 1, 1, 1} : CharacterTint{1, .5F, 0, 1};
+        const auto bytes = take(encode_prepared_mesh({asset, {{{std::move(primitive)}}}}));
+        const std::array inputs{PreparedAssetInput{asset, bytes}};
+        const auto assets = take(PreparedAssets::create(inputs));
+        CharacterEquipment item{7, asset};
+        item.local.translation =
+            replacement ? math::Vec3{-.25, -.125, 0} : math::Vec3{.25, .125, 0};
+        item.local.scale = {.5, .75, 1};
+        if (replacement) {
+            const double half_angle = std::numbers::pi / 4;
+            item.local.rotation = math::Quat{std::cos(half_angle), 0, 0, std::sin(half_angle)};
+        }
+        item.tint = replacement ? CharacterTint{1, .5F, .75F, 1} : CharacterTint{.5F, 1, 1, 1};
+        replace(*assets, std::span{&item, 1},
+                replacement ? CharacterTint{.5F, .5F, 1, 1} : character_neutral_tint);
+    };
+    const auto pack = [&](bool equipped) {
+        auto request =
+            take(make_scene_viewport_request(snapshot, vertex, pixel, actors, skinned_vertex));
+        const auto primitive_count = equipped ? 4U : 3U;
+        require(request.draws.size() == (equipped ? 7U : 5U) &&
+                    request.vertices.size() == primitive_count * 4 &&
+                    request.indices.size() == primitive_count * 6 &&
+                    request.skin_vertices.size() == request.vertices.size() &&
+                    request.skin_palettes.size() == 2,
+                "Equipment did not share geometry or retain separate actor palettes");
+        return request;
+    };
+
+    equip(false);
+    auto equipped = pack(true);
+    take(first.advance(.5));
+    take(second.advance(1.0));
+    equip(true);
+    auto replaced = pack(true);
+    take(first.advance(.25));
+    take(second.advance(.25));
+    replace(*take(PreparedAssets::create()), {}, {.5F, .5F, 1, 1});
+    auto detached = pack(false);
+    require(first_appearance.revision() == 4 && second_appearance.revision() == 4,
+            "Equipment revision did not advance through replacement and removal");
+    // All three packets outlive their Scene, prepared assets and appearance owners.
+    return {std::move(equipped), std::move(replaced), std::move(detached)};
+}
+
+int character_run(const Options& options, const ShaderArtifact& vertex, const ShaderArtifact& pixel,
+                  bool equipment) {
     const auto skinned_vertex = take(load_shader_artifact(
         options.skinned_vertex, ShaderStage::vertex, ShaderInterface::scene_skinned));
     require(!std::filesystem::exists(options.output), "Readback directory must be fresh");
@@ -960,11 +1048,19 @@ int character_run(const Options& options, const ShaderArtifact& vertex,
     auto* observed = backend.get();
     auto device = take(create_graphics(options.config, std::move(backend)));
     emit({{"kind", "adapter"}, {"adapter", adapter_json(take(device->adapter()))}});
-    constexpr std::array names{"bind", "animated", "resized", "static"};
+    const auto names = equipment ? std::array{"equipped", "replaced", "detached", "retained"}
+                                 : std::array{"bind", "animated", "resized", "static"};
+    std::array<SceneViewportRequest, 3> equipment_frames;
+    if (equipment)
+        equipment_frames = equipment_requests(vertex, pixel, skinned_vertex);
     std::uint64_t previous = 0;
     for (std::size_t ordinal = 0; ordinal < names.size(); ++ordinal) {
-        const auto request = character_request(ordinal, vertex, pixel, skinned_vertex);
-        if (ordinal == 1) {
+        SceneViewportRequest frame;
+        if (!equipment)
+            frame = character_request(ordinal, vertex, pixel, skinned_vertex);
+        const auto& request =
+            equipment ? equipment_frames[ordinal % equipment_frames.size()] : frame;
+        if (!equipment && ordinal == 1) {
             const auto original = take(device->scene_viewport_stats());
             control.fault = NativeGraphicsFault::scene_partial_creation;
             control.armed = true;
@@ -1011,7 +1107,7 @@ int character_run(const Options& options, const ShaderArtifact& vertex,
         write_file(options.output / (name + ".rgba8"), pixels.rgba8.data(), pixels.rgba8.size());
         write_file(options.output / (name + ".d32f"), pixels.depth.data(),
                    pixels.depth.size() * sizeof(float));
-        emit({{"kind", "character-case"},
+        emit({{"kind", equipment ? "equipment-case" : "character-case"},
               {"name", name},
               {"extent", extent_json(pixels.extent)},
               {"draw_count", captured.draw_count},
@@ -1041,7 +1137,7 @@ int character_run(const Options& options, const ShaderArtifact& vertex,
           {"qualification", status},
           {"requirement_m06", "NOT_RUN"},
           {"cases", names.size()},
-          {"recovered_faults", 2U},
+          {"recovered_faults", equipment ? 0U : 2U},
           {"teardown_calls", control.teardown_calls},
           {"diagnostics", diagnostics_json(diagnostics)},
           {"resources", resources_json(resources)},
@@ -1069,8 +1165,8 @@ int run(const Options& options) {
         return physics_run(options, vertex, pixel);
     if (options.mode == "spawning")
         return spawning_run(options, vertex, pixel);
-    if (options.mode == "character")
-        return character_run(options, vertex, pixel);
+    if (options.mode == "character" || options.mode == "equipment")
+        return character_run(options, vertex, pixel, options.mode == "equipment");
     auto source = fixture();
     if (options.mode == "fault")
         return fault_run(options, request(source, 0, vertex, pixel));

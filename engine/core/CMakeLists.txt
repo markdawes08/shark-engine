@@ -11,6 +11,7 @@ add_library(EngineCore STATIC
     src/physics.cpp
     src/physics_components.cpp
     src/character_animation.cpp
+    src/character_appearance.cpp
     src/character_asset.cpp
     src/prepared_assets.cpp
     src/prepared_scene.cpp
