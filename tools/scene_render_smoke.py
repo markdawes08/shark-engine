@@ -34,7 +34,7 @@ SPAWNING_CASES = SPAWNING_LIFETIMES * SPAWNING_CYCLES * 2
 CHARACTER_NAMES = ("bind", "animated", "resized", "static")
 CHARACTER_EXTENTS = ((128, 96), (128, 96), (96, 80), (96, 80))
 CHARACTER_GENERATIONS = (1, 1, 2, 2)
-EQUIPMENT_NAMES = ("equipped", "replaced", "detached", "retained")
+EQUIPMENT_NAMES = ("equipped", "replaced", "detached", "lod", "retained")
 EQUIPMENT_EXTENT = (128, 96)
 SKINNED_MODES = ("character", "equipment")
 TIMEOUT_SECONDS = 45
@@ -348,11 +348,12 @@ def character_reference(case: int) -> raster.Reference:
     return rendered_characters(CHARACTER_EXTENTS[case], phases)
 
 
-@lru_cache(maxsize=4)
+@lru_cache(maxsize=len(EQUIPMENT_NAMES))
 def equipment_reference(case: int) -> raster.Reference:
-    if case in (0, 3):
+    name = EQUIPMENT_NAMES[case]
+    if name in ("equipped", "retained"):
         return rendered_characters(EQUIPMENT_EXTENT, (0., 0.), "A")
-    if case == 1:
+    if name in ("replaced", "lod"):
         return rendered_characters(EQUIPMENT_EXTENT, (.25, .5), "B", 128)
     return rendered_characters(EQUIPMENT_EXTENT, (.375, .5), body_channel=128)
 
@@ -725,7 +726,7 @@ def main() -> int:
         shader_pipeline.no_links(output); output.mkdir(parents=True,exist_ok=False)
     except (OSError,ValueError) as error: parser.error(str(error))
     checkpoint = {"spawning": "21e", "physics": "18e", "character": "M06c",
-                  "equipment": "M06d"}.get(args.mode, "13d")
+                  "equipment": "M06f"}.get(args.mode, "13d")
     summary={"schema_version":1,"checkpoint":checkpoint,"assignment_13":"NOT_RUN","status":"FAIL","qualification":"NOT_RUN","mode":args.mode,
              "started_utc":datetime.now(timezone.utc).isoformat(),"timeout_seconds_per_child":TIMEOUT_SECONDS,"runs":[],"errors":[]}
     started=time.monotonic(); exit_code=1

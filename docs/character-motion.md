@@ -60,6 +60,13 @@ and `&player.animator()` together in the same
 [viewport request](character-rendering.md). Any [appearance](character-appearance.md)
 must reference the exact same rig. Handle errors before drawing a new sample.
 
+For [character LOD](character-lod.md), use the corresponding `observe`
+overload. It performs the same binding and life checks and returns optional
+`CharacterMotionSample` with placement and absolute loop playback. It updates
+the observation watermark without evaluating the rig. The view owns the
+displayed pose in this path. The motion player's own animator stays at its
+last successful `sample` or rest pose.
+
 Loop time comes from the absolute completed tick at 20 Hz. During successful
 remote pose interpolation the earlier motion holds until the later anchor.
 The fractional tick offset uses the same interpolation weight and the two

@@ -871,7 +871,7 @@
       "planned_fixture": "SkinnedCharacterProfile, AnimationBlendLOD, MMOWorld/Crowd32 and AnimatedOriginCorrection fixtures.",
       "verification": {
         "status": "NOT_RUN",
-        "reason": "M06a implements explicit client glTF character import, bounded skins and TRS clip storage, shared importer discovery, last-valid replacement and independent Core reload. M06b implements CPU poses, ordered skin palettes, STEP and LINEAR sampling, clamp and loop playback and checked crossfades. M06c connects the prepared CPU poses to bounded GPU skinning with normal viewport ownership and independent RGBA8 and D32 comparisons. M06d adds bone sockets, revisioned visual equipment updates and tint through owned viewport requests. M06e connects replicated motion and committed corrections to playback across life changes, streaming and origin shifts. Full REQ-M06 remains NOT_RUN pending LOD, authoring and connected crowd acceptance. See docs/handoffs/M06e-character-motion.md."
+        "reason": "M06a implements explicit client glTF character import, bounded skins and TRS clip storage, shared importer discovery, last-valid replacement and independent Core reload. M06b implements CPU poses, ordered skin palettes, STEP and LINEAR sampling, clamp and loop playback and checked crossfades. M06c connects the prepared CPU poses to bounded GPU skinning with normal viewport ownership and independent RGBA8 and D32 comparisons. M06d adds bone sockets, revisioned visual equipment updates and tint through owned viewport requests. M06e connects replicated motion and committed corrections to playback across life changes, streaming and origin shifts. M06f adds actor visibility, checked mesh reduction, bounded animation holds and frame budgets. Full REQ-M06 remains NOT_RUN pending shared authoring and measured crowd acceptance. See docs/handoffs/M06f-character-lod.md."
       }
     },
     {
@@ -1012,6 +1012,17 @@
   ],
   "implemented_surface": {
     "features": [
+      {
+        "id": "client.character-lod",
+        "name": "Character visibility, projected mesh detail and animation cadence",
+        "requirement_ids": ["REQ-M06"],
+        "test_ids": ["shark.client.scene-viewport", "shark.core.character-animation", "shark.client.scene-render-cli", "shark.tooling.scene-render-smoke"],
+        "test_sources": ["tests/client_scene_viewport_tests.cpp", "tests/character_animation_tests.cpp", "tests/scene_render_smoke.cpp", "tools/tests/test_scene_render_smoke.py"],
+        "fixtures": ["docs/character-lod.md", "docs/roadmap/character-animation-plan.md", "tools/scene_render_smoke.py", "tests/skinned_shader_fixture.hpp"],
+        "fixture_reason": "CPU cases exercise distance changes, binding and motion observations, mesh compatibility, projected error, socket visibility, held poses, shared uploads, required actor rejection and optional palette pressure. Equipment mode checks a reduced mesh on two mirrored placements against analytic color and depth.",
+        "external_fixture_reason": "This runtime presentation API needs controlled camera, motion and frame budgets plus native GPU readbacks. M06g owns saved authoring and the measured 32-actor profile.",
+        "featureworld_cases": []
+      },
       {
         "id": "core.character-motion",
         "name": "Replicated idle and locomotion with tick-based character playback",

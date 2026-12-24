@@ -1,5 +1,7 @@
 #include "shark/client/scene_viewport.hpp"
 
+#include "character_lod_packing.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -273,19 +275,32 @@ struct ScenePacking {
     std::size_t indices{};
     std::size_t submitted_indices{};
     std::size_t joints{};
+    bool exhausted{};
+
+    Error capacity(const char* message) {
+        exhausted = true;
+        return invalid(message);
+    }
+
+    std::size_t upload_bytes() const {
+        const auto stride =
+            sizeof(SceneViewportVertex) + (joints ? sizeof(SceneViewportSkinVertex) : 0);
+        return vertices * stride + indices * sizeof(std::uint32_t) + joints * 16 * sizeof(float) +
+               draws.size() * 20 * sizeof(float);
+    }
 
     Result<void> add(const PreparedPrimitive& primitive, SceneViewportDraw draw,
                      std::span<const CharacterInfluence> influences = {},
                      const CharacterTint& tint = character_neutral_tint) {
         if (draws.size() == scene_viewport_maximum_draws)
-            return invalid("Scene viewport exceeds its draw budget");
+            return capacity("Scene viewport exceeds its draw budget");
         if (primitive.indices.size() > scene_viewport_maximum_submitted_indices - submitted_indices)
-            return invalid("Scene viewport exceeds its submitted triangle work budget");
+            return capacity("Scene viewport exceeds its submitted triangle work budget");
         submitted_indices += primitive.indices.size();
         if (!uploads.contains(&primitive)) {
             if (primitive.vertices.size() > scene_viewport_maximum_vertices - vertices ||
                 primitive.indices.size() > scene_viewport_maximum_indices - indices)
-                return invalid("Scene viewport exceeds its unique geometry budget");
+                return capacity("Scene viewport exceeds its unique geometry budget");
             vertices += primitive.vertices.size();
             indices += primitive.indices.size();
             uploads.emplace(&primitive, GeometryUpload{});
@@ -310,7 +325,11 @@ struct ScenePacking {
                 std::abs(translation[axis]) > render_coordinate_limit)
                 return invalid("Character render placement exceeds its origin-relative bound");
         placement[3] = glm::dvec4{translation, 1.0};
-        const auto& asset = character.animator->animation()->asset();
+        const auto* rig = character.animator->animation();
+        if (character.reduced_mesh && &character.reduced_mesh->source() != rig)
+            return invalid("Reduced mesh belongs to another character rig");
+        const auto& asset =
+            (character.reduced_mesh ? character.reduced_mesh->reduced() : *rig).asset();
         const auto& pose = character.animator->pose();
         std::vector<CharacterAttachmentPose> attachments;
         auto body_tint = character_neutral_tint;
@@ -334,7 +353,7 @@ struct ScenePacking {
                     const auto& palette = pose.skin_palettes[*node.skin];
                     if (request.skin_palettes.size() == scene_viewport_maximum_skin_palettes ||
                         palette.size() > scene_viewport_maximum_joint_matrices - joints)
-                        return invalid("Scene viewport exceeds its joint palette upload budget");
+                        return capacity("Scene viewport exceeds its joint palette upload budget");
                     slot = static_cast<std::uint32_t>(request.skin_palettes.size());
                     joints += palette.size();
                     auto& packed = request.skin_palettes.emplace_back();
@@ -417,7 +436,8 @@ Result<SceneViewportRequest> prepare_request(const RenderScene& scene,
                                              const ShaderArtifact& vertex_shader,
                                              const ShaderArtifact& pixel_shader,
                                              std::span<const SceneViewportCharacter> characters,
-                                             const ShaderArtifact* skinned_vertex_shader) {
+                                             const ShaderArtifact* skinned_vertex_shader,
+                                             detail::CharacterPacking* budget = nullptr) {
     try {
         const WindowExtent extent{scene.viewport().width, scene.viewport().height};
         if (auto valid = metadata(extent, scene.revision(), scene.origin()); !valid)
@@ -471,9 +491,42 @@ Result<SceneViewportRequest> prepare_request(const RenderScene& scene,
                 if (auto added = packing.add(primitive, draw); !added)
                     return std::move(added).error();
         }
-        for (const auto& character : characters)
-            if (auto added = packing.add_character(result, scene.camera(), character); !added)
+        const auto fits = [&] {
+            return !budget || (packing.upload_bytes() <= budget->limits.upload_bytes &&
+                               packing.submitted_indices <= budget->limits.submitted_indices);
+        };
+        if (!fits())
+            return invalid("Static draws exceed the character frame budget");
+        for (const auto& character : characters) {
+            const auto draw_count = packing.draws.size(),
+                       palette_count = result.skin_palettes.size();
+            const auto vertices = packing.vertices, indices = packing.indices;
+            const auto joints = packing.joints, submitted = packing.submitted_indices;
+            auto added = packing.add_character(result, scene.camera(), character);
+            if (!added && (!budget || !packing.exhausted))
                 return std::move(added).error();
+            if (budget && (!added || !fits())) {
+                if (budget->admitted < budget->required)
+                    return Error{ErrorCode::conflict,
+                                 "Required actors exceed the character frame budget",
+                                 {.operation = "graphics.character.lod"}};
+                // No more geometry is added. Unreferenced upload keys vanish
+                // with the local table. Pack only the last complete prefix.
+                packing.draws.resize(draw_count);
+                result.skin_palettes.resize(palette_count);
+                packing.vertices = vertices;
+                packing.indices = indices;
+                packing.joints = joints;
+                packing.submitted_indices = submitted;
+                break;
+            }
+            if (budget)
+                ++budget->admitted;
+        }
+        if (budget) {
+            budget->upload_bytes = packing.upload_bytes();
+            budget->submitted_indices = packing.submitted_indices;
+        }
         if (!result.skin_palettes.empty()) {
             if (!skinned_vertex_shader)
                 return invalid("Scene characters require a precompiled skinning shader");
@@ -490,6 +543,15 @@ Result<SceneViewportRequest> prepare_request(const RenderScene& scene,
     }
 }
 } // namespace
+
+Result<SceneViewportRequest> detail::pack_lod(const RenderScene& scene,
+                                              const ShaderArtifact& vertex,
+                                              const ShaderArtifact& pixel,
+                                              const ShaderArtifact& skinned_vertex,
+                                              std::span<const SceneViewportCharacter> characters,
+                                              detail::CharacterPacking& budget) {
+    return prepare_request(scene, vertex, pixel, characters, &skinned_vertex, &budget);
+}
 
 Result<SceneViewportRequest> make_scene_viewport_request(const RenderScene& scene,
                                                          const ShaderArtifact& vertex_shader,

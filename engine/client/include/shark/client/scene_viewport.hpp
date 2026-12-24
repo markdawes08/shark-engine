@@ -6,6 +6,8 @@
 
 namespace shark::client {
 
+class CharacterLodMesh;
+
 inline constexpr std::uint32_t scene_viewport_maximum_extent = 2048;
 inline constexpr std::size_t scene_viewport_maximum_draws = 4096;
 inline constexpr std::size_t scene_viewport_maximum_vertices = 262144;
@@ -61,6 +63,8 @@ struct SceneViewportCharacter {
     const CharacterAnimator* animator{};
     math::Mat4 actor_to_scene{1.0};
     const CharacterAppearance* appearance{};
+    // Geometry only. Pose and attachment evaluation stay on the source rig.
+    const CharacterLodMesh* reduced_mesh{};
 };
 
 // CPU-only preparation. Finite representable float MVPs, complete draw/work

@@ -13,6 +13,11 @@ struct CharacterMotionClips {
     std::uint32_t locomotion;
 };
 
+struct CharacterMotionSample {
+    math::Mat4 actor_to_scene{1.0};
+    CharacterPlayback playback;
+};
+
 // One visual binding per replica or owned life. A successful empty sample
 // means omit the actor, including all attachments, from this frame. Otherwise
 // pass the matrix and animator() together to the character viewport.
@@ -28,6 +33,12 @@ class CharacterMotionPlayer final {
     [[nodiscard]] const CharacterAnimator& animator() const noexcept {
         return animator_;
     }
+    // For LOD, update the same binding and return the absolute playback
+    // request without evaluating a pose or changing the displayed animator.
+    [[nodiscard]] Result<std::optional<CharacterMotionSample>>
+    observe(const ReplicaPresentationSnapshot& frame);
+    [[nodiscard]] Result<std::optional<CharacterMotionSample>>
+    observe(const CombatClient& combat, const MovementPredictor& movement);
     // Sample all remote bindings from the same current ReplicaClient::sample.
     [[nodiscard]] Result<std::optional<math::Mat4>>
     sample(const ReplicaPresentationSnapshot& frame);
@@ -53,7 +64,14 @@ class CharacterMotionPlayer final {
     };
     using Binding = std::variant<Remote, Player>;
     CharacterMotionPlayer(CharacterAnimator animator, CharacterMotionClips clips, Binding binding);
-    [[nodiscard]] Result<void> play(ReplicatedAnimation state, double offset_ticks);
+    [[nodiscard]] Result<CharacterPlayback> playback(ReplicatedAnimation state,
+                                                     double offset_ticks) const;
+    [[nodiscard]] Result<std::optional<CharacterMotionSample>>
+    resolve(Binding& next, const ReplicaPresentationSnapshot& frame) const;
+    [[nodiscard]] Result<std::optional<CharacterMotionSample>>
+    resolve(Binding& next, const CombatClient& combat, const MovementPredictor& movement) const;
+    [[nodiscard]] Result<std::optional<math::Mat4>>
+    display(Result<std::optional<CharacterMotionSample>> observation, const Binding& next);
 
     CharacterAnimator animator_;
     CharacterMotionClips clips_;

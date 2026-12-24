@@ -8,9 +8,13 @@ evidence effort; historical full-profile counts are not recurring run lists.
 
 ## Current state
 
+M06f adds character visibility, compatible lower meshes, bounded pose reuse
+and explicit frame budgets. Full REQ-M06 remains NOT_RUN pending shared
+authoring and measured crowd acceptance. See the
+[M06f handoff](../handoffs/M06f-character-lod.md).
+
 M06e connects replicated idle and locomotion to character playback, including
-corrections, life changes, streaming and origin shifts. Full REQ-M06 remains
-NOT_RUN pending LOD, authoring and crowd acceptance.
+corrections, life changes, streaming and origin shifts.
 See the [M06e handoff](../handoffs/M06e-character-motion.md).
 
 M06d adds rig-bound bone sockets, visual equipment replacement and tint, with

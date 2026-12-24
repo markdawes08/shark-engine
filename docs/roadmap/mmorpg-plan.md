@@ -413,6 +413,8 @@ M06c draws skinned characters with the existing viewport renderer.
 M06d adds bone attachments, visual equipment changes and tint.
 M06e drives [character playback](../character-motion.md) from replicated
 motion and the local player's committed corrections.
+M06f adds [character LOD](../character-lod.md) and sets the
+[crowd measurement profile](character-animation-plan.md#crowd-acceptance-profile).
 [Character animation](../character-animation.md) ·
 [GPU character rendering](../character-rendering.md) ·
 [Character appearance](../character-appearance.md)

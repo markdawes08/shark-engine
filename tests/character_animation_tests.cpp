@@ -119,8 +119,15 @@ TEST_CASE("Replica clips seek by server phase and disappear across cache loss an
     auto& entity = frame.entities.front();
     entity.pose.coefficients[1] = .5;
     entity.pose.coefficients[3] = 12;
+    const auto observed = checked(player.observe(frame));
+    REQUIRE(observed);
+    CHECK(observed->playback == CharacterPlayback{1, 1.025, CharacterPlaybackMode::loop});
+    CHECK_FALSE(player.animator().playback());
+    CHECK(player.animator().pose() == animation->rest_pose());
     const auto placement = checked(player.sample(frame));
     REQUIRE(placement);
+    CHECK(*placement == observed->actor_to_scene);
+    CHECK(player.animator().playback() == observed->playback);
     CHECK((*placement)[1][0] == .5);
     CHECK((*placement)[3][0] == 12);
     CHECK(std::abs(player.animator().pose().locals[1].translation.x - 12.05) < 1e-9);
@@ -141,6 +148,12 @@ TEST_CASE("Replica clips seek by server phase and disappear across cache loss an
     CHECK_FALSE(checked(player.sample({stream, 2, false, false, {}})));
     CHECK_FALSE(player.sample(frame));
     frame.revision = 3;
+    entity.animation->completed_tick = 79;
+    const auto wrapped = checked(player.observe(frame));
+    REQUIRE(wrapped);
+    CHECK(std::abs(wrapped->playback.seconds - .025) < 1e-12);
+    CHECK(player.animator().pose() == original);
+    frame.revision = 4;
     frame.interpolated = false;
     entity.animation_offset_ticks = 0;
     entity.animation->completed_tick = std::numeric_limits<std::uint64_t>::max();
@@ -148,7 +161,7 @@ TEST_CASE("Replica clips seek by server phase and disappear across cache loss an
     REQUIRE(player.animator().playback());
     CHECK(player.animator().playback()->seconds == 0.75); // UINT64_MAX mod 80 = 15
     entity.id = {2};
-    frame.revision = 4;
+    frame.revision = 5;
     CHECK_FALSE(checked(player.sample(frame)));
 }
 
@@ -186,8 +199,13 @@ TEST_CASE("Living playback accepts corrected motion once and cannot follow a rep
     state.movement->position.y = 1;
     state.movement->velocity.y = 1;
     REQUIRE(combat->apply(state));
+    const auto observed = checked(player.observe(*combat, *movement));
+    REQUIRE(observed);
+    CHECK(observed->playback == CharacterPlayback{3, 0, CharacterPlaybackMode::loop});
+    CHECK(player.animator().playback()->clip == 1);
     const auto stopped = checked(player.sample(*combat, *movement));
     REQUIRE(stopped);
+    CHECK(*stopped == observed->actor_to_scene);
     CHECK(math::Vec3{(*stopped)[3]} == state.movement->position);
     CHECK(player.animator().playback()->clip == 3);
     CHECK(checked(movement->snapshot()).authoritative == correction);
@@ -202,6 +220,7 @@ TEST_CASE("Living playback accepts corrected motion once and cannot follow a rep
     state.movement.reset();
     REQUIRE(combat->apply(state));
     CHECK_FALSE(checked(player.sample(*combat, *movement)));
+    CHECK_FALSE(player.observe(*old, *movement));
     CHECK_FALSE(player.sample(*old, *movement));
     CHECK_FALSE(CharacterMotionPlayer::for_player(animation, {3, 1}, *combat));
     state = checked(old->snapshot()).state;
@@ -379,6 +398,27 @@ TEST_CASE("A finite sampled transform can fail when composing an ill-conditioned
     // At 45 degrees the two normalized basis columns become nearly parallel
     // after multiplication by the parent with an extreme scale on one axis.
     CHECK_FALSE(animation->sample({0, 1.5}));
+    // The LOD observation can skip evaluation at this time. An immediate
+    // pose failure cannot consume the revision used to construct that pose.
+    using namespace shark::net;
+    const auto stream =
+        ReplicaSessionId{checked(StableId::parse("0a600000-0000-4000-8000-000000000004"))};
+    auto motion = checked(CharacterMotionPlayer::for_replica(animation, {3, 0}, stream, {1}));
+    ReplicaPresentationSnapshot frame{
+        stream, 2, true, false, {{{1}, {}, ReplicatedAnimation{30, AnimationMotion::locomotion}}}};
+    CHECK_FALSE(motion.sample(frame));
+    frame.revision = 1;
+    frame.entities.front().animation->completed_tick = 0;
+    REQUIRE(checked(motion.sample(frame)));
+    frame.revision = 2;
+    frame.entities.front().animation->completed_tick = 30;
+    const auto observed = checked(motion.observe(frame));
+    REQUIRE(observed);
+    CHECK(observed->playback.seconds == 1.5);
+    CHECK(motion.animator().playback()->seconds == 0.0);
+    frame.revision = 1;
+    frame.entities.front().animation->completed_tick = 0;
+    CHECK_FALSE(motion.sample(frame));
     CHECK_FALSE(animator.advance(1.5));
     REQUIRE(animator.playback());
     CHECK(animator.playback()->seconds == 0.0);

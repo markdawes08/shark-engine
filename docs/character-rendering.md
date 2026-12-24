@@ -11,8 +11,9 @@ See the [viewport API](../engine/client/include/shark/client/scene_viewport.hpp)
 Call preparation on the serialized owner of the animators. Preparation borrows
 their current poses and produces an owned frame request. The resulting request
 can be submitted after releasing the source poses and assets. Supply the actors
-visible for this frame. Character discovery, authored placement and animated
-visibility and LOD follow in later M06 checkpoints.
+visible for this frame. For automatic visibility and mesh selection, use
+[CharacterLodViewport](character-lod.md). Both routes share the same packer
+and device validation. Saved character authoring follows in M06g.
 
 An optional `CharacterAppearance` supplies body tint and rigid equipment
 attached to the animated pose. The same viewport request owns the equipment

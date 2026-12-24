@@ -383,7 +383,7 @@ class CharacterEvidenceTests(unittest.TestCase):
             self.assertIn("animated failed fixed character color/depth tolerances", errors())
 
 
-    def test_equipment_checks_replacement_detachment_and_retained_packet(self):
+    def test_equipment_checks_replacement_detachment_lod_and_retained_packet(self):
         records = [identity("equipment"), {"kind": "adapter", "adapter": adapter()}]
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -405,7 +405,7 @@ class CharacterEvidenceTests(unittest.TestCase):
                             "recovered_faults": 0, "teardown_calls": 5,
                             "diagnostics": diagnostics(), "resources": resources(),
                             "viewport": {"extent": {"width": 0, "height": 0}, "generation": 1,
-                                         "retired_generations": 1, "rendered_frames": 4,
+                                         "retired_generations": 1, "rendered_frames": len(smoke.EQUIPMENT_NAMES),
                                          "live_target_resources": 0, "pending": False}})
 
             def errors():
@@ -413,7 +413,7 @@ class CharacterEvidenceTests(unittest.TestCase):
                                                root, "equipment")[1]
 
             self.assertEqual(errors(), [])
-            for name, stale in (("replaced", 0), ("detached", 1), ("retained", 2)):
+            for name, stale in (("replaced", 0), ("detached", 1), ("lod", 2), ("retained", 2)):
                 path = root / (name + ".rgba8")
                 original = path.read_bytes()
                 path.write_bytes(smoke.equipment_reference(stale).color)

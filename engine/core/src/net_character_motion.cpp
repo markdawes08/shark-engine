@@ -27,7 +27,8 @@ double phase(std::uint64_t tick, double offset, double duration) {
     const auto high = static_cast<double>(seconds >> 32U) * 0x1p32;
     const auto low = static_cast<double>(seconds & 0xffffffffU);
     const auto partial = std::fmod(std::fmod(high, duration) + std::fmod(low, duration), duration);
-    return partial + std::fmod((static_cast<double>(tick % hz) + offset) / hz, duration);
+    const auto fraction = std::fmod((static_cast<double>(tick % hz) + offset) / hz, duration);
+    return std::fmod(partial + fraction, duration);
 }
 } // namespace
 
@@ -64,7 +65,8 @@ CharacterMotionPlayer::for_player(std::shared_ptr<const CharacterAnimation> rig,
         Player{state.session, state.ownership_epoch, state.stream, state.self, *state.movement}};
 }
 
-Result<void> CharacterMotionPlayer::play(ReplicatedAnimation state, double offset_ticks) {
+Result<CharacterPlayback> CharacterMotionPlayer::playback(ReplicatedAnimation state,
+                                                          double offset_ticks) const {
     if (!animator_.animation() || !std::isfinite(offset_ticks) || offset_ticks < 0 ||
         (state.motion != AnimationMotion::idle && state.motion != AnimationMotion::locomotion))
         return rejected("Invalid character motion sample", ErrorCode::invalid_argument);
@@ -72,13 +74,13 @@ Result<void> CharacterMotionPlayer::play(ReplicatedAnimation state, double offse
     const auto duration = animator_.animation()->clip_duration(clip);
     if (!duration)
         return duration.error();
-    return animator_.play({clip, phase(state.completed_tick, offset_ticks, duration.value()),
-                           CharacterPlaybackMode::loop});
+    return CharacterPlayback{clip, phase(state.completed_tick, offset_ticks, duration.value()),
+                             CharacterPlaybackMode::loop};
 }
 
-Result<std::optional<math::Mat4>>
-CharacterMotionPlayer::sample(const ReplicaPresentationSnapshot& frame) {
-    auto* remote = std::get_if<Remote>(&binding_);
+Result<std::optional<CharacterMotionSample>>
+CharacterMotionPlayer::resolve(Binding& next, const ReplicaPresentationSnapshot& frame) const {
+    auto* remote = std::get_if<Remote>(&next);
     if (!remote || frame.stream != remote->stream || frame.revision == 0 ||
         frame.revision < remote->revision || frame.entities.size() > replication_max_entities)
         return rejected("Foreign or stale replica presentation");
@@ -94,7 +96,7 @@ CharacterMotionPlayer::sample(const ReplicaPresentationSnapshot& frame) {
     if (!found) {
         remote->revision = frame.revision;
         remote->absent = true;
-        return std::optional<math::Mat4>{};
+        return std::optional<CharacterMotionSample>{};
     }
     if (remote->absent && frame.revision == remote->revision)
         return rejected("Replica requires a newer live observation");
@@ -103,16 +105,18 @@ CharacterMotionPlayer::sample(const ReplicaPresentationSnapshot& frame) {
     const auto placement = replicated_matrix(found->pose);
     if (auto valid = validate_transform_matrix(placement); !valid)
         return std::move(valid).error();
-    if (auto played = play(*found->animation, found->animation_offset_ticks); !played)
-        return std::move(played).error();
+    auto request = playback(*found->animation, found->animation_offset_ticks);
+    if (!request)
+        return std::move(request).error();
     remote->revision = frame.revision;
     remote->absent = false;
-    return std::optional{placement};
+    return std::optional{CharacterMotionSample{placement, request.value()}};
 }
 
-Result<std::optional<math::Mat4>> CharacterMotionPlayer::sample(const CombatClient& combat,
-                                                                const MovementPredictor& movement) {
-    auto* player = std::get_if<Player>(&binding_);
+Result<std::optional<CharacterMotionSample>>
+CharacterMotionPlayer::resolve(Binding& next, const CombatClient& combat,
+                               const MovementPredictor& movement) const {
+    auto* player = std::get_if<Player>(&next);
     auto snapshot = combat.snapshot();
     if (!snapshot)
         return std::move(snapshot).error();
@@ -122,7 +126,7 @@ Result<std::optional<math::Mat4>> CharacterMotionPlayer::sample(const CombatClie
         return rejected("Combat observation belongs to a different player life");
     if (!state.movement) {
         player->ended = true;
-        return std::optional<math::Mat4>{};
+        return std::optional<CharacterMotionSample>{};
     }
     auto correction = movement.snapshot();
     if (!correction)
@@ -138,12 +142,50 @@ Result<std::optional<math::Mat4>> CharacterMotionPlayer::sample(const CombatClie
     if (current.completed_tick < player->last.completed_tick ||
         (current.completed_tick == player->last.completed_tick && current != player->last))
         return rejected("Player correction regressed or conflicts with the displayed tick");
-    if (auto played = play(movement_animation(current.completed_tick, current.velocity), 0);
-        !played)
-        return std::move(played).error();
+    auto request = playback(movement_animation(current.completed_tick, current.velocity), 0);
+    if (!request)
+        return std::move(request).error();
     player->last = current;
     math::Mat4 placement{1.0};
     placement[3] = glm::dvec4{current.position, 1.0};
-    return std::optional{placement};
+    return std::optional{CharacterMotionSample{placement, request.value()}};
+}
+
+Result<std::optional<CharacterMotionSample>>
+CharacterMotionPlayer::observe(const ReplicaPresentationSnapshot& frame) {
+    return resolve(binding_, frame);
+}
+
+Result<std::optional<CharacterMotionSample>>
+CharacterMotionPlayer::observe(const CombatClient& combat, const MovementPredictor& movement) {
+    return resolve(binding_, combat, movement);
+}
+
+Result<std::optional<math::Mat4>>
+CharacterMotionPlayer::display(Result<std::optional<CharacterMotionSample>> observation,
+                               const Binding& next) {
+    if (!observation)
+        return std::move(observation).error();
+    std::optional<math::Mat4> placement;
+    if (const auto& value = observation.value()) {
+        if (auto played = animator_.play(value->playback); !played)
+            return std::move(played).error();
+        placement = value->actor_to_scene;
+    }
+    // A rejected pose must leave both the binding and displayed clocks intact.
+    binding_ = next;
+    return placement;
+}
+
+Result<std::optional<math::Mat4>>
+CharacterMotionPlayer::sample(const ReplicaPresentationSnapshot& frame) {
+    auto next = binding_;
+    return display(resolve(next, frame), next);
+}
+
+Result<std::optional<math::Mat4>> CharacterMotionPlayer::sample(const CombatClient& combat,
+                                                                const MovementPredictor& movement) {
+    auto next = binding_;
+    return display(resolve(next, combat, movement), next);
 }
 } // namespace shark::net

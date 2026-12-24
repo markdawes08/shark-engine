@@ -1,3 +1,4 @@
+#include "shark/client/character_lod.hpp"
 #include "shark/client/scene_viewport.hpp"
 
 #include "gpu_shader_fixture.hpp"
@@ -65,6 +66,56 @@ PreparedPrimitive triangle(std::array<float, 4> color) {
     primitive.indices = {0, 1, 2};
     return primitive;
 }
+CharacterAsset lod_asset(bool detailed) {
+    auto body = triangle({1, 1, 1, 1});
+    if (detailed) {
+        auto center = body.vertices.front();
+        center.position = {0, -1.0F / 3, 0};
+        body.vertices.push_back(center);
+        body.indices = {0, 1, 3, 1, 2, 3, 2, 0, 3};
+    }
+    CharacterPrimitive skin;
+    skin.influences.resize(body.vertices.size(), {{0, 0, 0, 0}, {1, 0, 0, 0}});
+    CharacterAsset rig{{id<AssetId>(detailed ? 60 : 61), {{{body}}}}, {}, {}, {}, {}};
+    rig.nodes = {{0, "joint", {}, {}, {}, {}}, {1, "body", {}, 0, 0, {}}};
+    rig.skins = {{0, "skin", 0, {0}, {math::Mat4{1.0}}}};
+    rig.meshes = {{{std::move(skin)}}};
+    rig.clips = {{0,
+                  "move",
+                  {{0,
+                    CharacterPath::translation,
+                    CharacterInterpolation::linear,
+                    {{0, {0, 0, 0, 0}}, {1, {1, 0, 0, 0}}}}}}};
+    return rig;
+}
+RenderScene lod_scene() {
+    const auto owner = take(Scene::create(AuthoredSceneScope{id<SceneId>(5)}));
+    const auto camera = add_camera(*owner);
+    const auto assets = take(PreparedAssets::create());
+    return take(extract_render_scene(*owner, *assets, {camera, revision(*owner), {256, 256}}));
+}
+struct LodView {
+    RenderScene scene = lod_scene();
+    std::shared_ptr<const CharacterAnimation> source =
+        take(CharacterAnimation::create(lod_asset(true)));
+    std::shared_ptr<const CharacterLodMesh> mesh =
+        take(CharacterLodMesh::create(source, take(CharacterAnimation::create(lod_asset(false)))));
+    CharacterLodViewport view;
+
+    CharacterLodActor actor(std::uint64_t instance, double distance) const {
+        CharacterLodActor result{instance, source};
+        result.actor_to_scene[3][2] = -distance;
+        result.playback = CharacterPlayback{0, 0, CharacterPlaybackMode::loop};
+        result.mesh = mesh;
+        return result;
+    }
+    Result<CharacterLodFrame> prepare(std::span<const CharacterLodActor> actors, double seconds = 0,
+                                      CharacterLodLimits limits = {}) {
+        const auto& words = shark::test::shaders::scene_skinned_vs_words;
+        const ShaderArtifact skin{ShaderStage::vertex, "vsSkinned", {words.begin(), words.end()}};
+        return view.prepare(scene, vertex_shader(), pixel_shader(), skin, actors, seconds, limits);
+    }
+};
 SceneViewportRequest simple_request() {
     SceneViewportRequest request;
     request.extent = {64, 48};
@@ -88,6 +139,214 @@ SceneViewportRequest scene_viewport_request_fixture() {
     return simple_request();
 }
 } // namespace shark::client::test
+
+TEST_CASE("Character mesh LOD preserves the exact rig and each source fan", "[scene-viewport]") {
+    auto full = lod_asset(true);
+    auto low = lod_asset(false);
+    const auto pair = [&] {
+        return CharacterLodMesh::create(take(CharacterAnimation::create(full)),
+                                        take(CharacterAnimation::create(low)));
+    };
+    REQUIRE(pair());
+    SECTION("no reduction") {
+        low = full;
+    }
+    SECTION("broken fan edge") {
+        full.geometry.meshes[0].primitives[0].indices[3] = 0;
+    }
+    SECTION("center color") {
+        full.geometry.meshes[0].primitives[0].vertices[3].color[0] = .9F;
+    }
+    SECTION("different bind") {
+        low.skins[0].inverse_bind_matrices[0][3][1] = .01;
+    }
+    SECTION("different influence") {
+        low.meshes[0].primitives[0].influences[0].weights = {0, 1, 0, 0};
+    }
+    CHECK_FALSE(pair());
+}
+
+TEST_CASE("Projected size selects mesh detail with hysteresis and resident fallback",
+          "[scene-viewport]") {
+    LodView v;
+    const auto at = [&](double distance, double time) {
+        return take(v.prepare(std::array{v.actor(1, distance)}, time));
+    };
+    // FOV 90 degrees, two metres across. Projected extent is 256 / distance.
+    CHECK(at(2, 0).request.indices.size() == 9);
+    CHECK_FALSE(at(3, .1).decisions.at(0).reduced_mesh);
+    const auto distant = at(4, .2);
+    CHECK(distant.decisions.at(0).extent_pixels == Catch::Approx(64));
+    CHECK(distant.request.indices.size() == 3);
+    CHECK(at(3, .3).decisions.at(0).reduced_mesh);
+    CHECK_FALSE(at(2.5, .4).decisions.at(0).reduced_mesh);
+    const auto reduced =
+        take(v.prepare(std::array{v.actor(1, 2.5)}, .5, {.quality = CharacterQuality::reduced}));
+    CHECK(reduced.decisions.at(0).reduced_mesh);
+    auto missing = v.actor(1, 4);
+    missing.mesh.reset();
+    CHECK(take(v.prepare(std::array{missing}, .6)).request.indices.size() == 9);
+    auto foreign = v.actor(1, 4);
+    foreign.rig = take(CharacterAnimation::create(lod_asset(true)));
+    CHECK_FALSE(v.prepare(std::array{foreign}, .65));
+    auto source = lod_asset(true);
+    auto& center = source.geometry.meshes[0].primitives[0].vertices[3];
+    SECTION("screen space error") {
+        center.position[0] = .05F;
+    }
+    SECTION("depth error") {
+        center.position[2] = .05F;
+    }
+    auto displaced = v.actor(2, 4);
+    displaced.rig = take(CharacterAnimation::create(source));
+    displaced.mesh = take(CharacterLodMesh::create(
+        displaced.rig, take(CharacterAnimation::create(lod_asset(false)))));
+    const auto rejected = take(v.prepare(std::array{displaced}, .7));
+    CHECK_FALSE(rejected.decisions.at(0).reduced_mesh);
+    CHECK(rejected.request.indices.size() == 9);
+}
+
+TEST_CASE("Distant LOD holds only the sampled pose and commits a complete frame",
+          "[scene-viewport]") {
+    LodView v;
+    auto actor = v.actor(1, 8);
+    const auto frame = [&](double time, double phase) {
+        actor.playback->seconds = phase;
+        return take(v.prepare(std::array{actor}, time));
+    };
+    CHECK(frame(0, .95).evaluated_poses == 1);
+    actor.actor_to_scene[3][0] = .25;
+    actor.actor_to_scene[3][2] = -6; // Inside the 40..48 px hold band.
+    actor.playback->seconds = .6;
+    CHECK_FALSE(v.prepare(std::array{actor}, .5, {.upload_bytes = 1}));
+    const auto held = frame(.03, .98);
+    CHECK(held.evaluated_poses == 0);
+    CHECK(held.decisions.at(0).held_pose);
+    CHECK(held.decisions[0].pose_age_seconds == Catch::Approx(.03));
+    CHECK(held.request.draws.at(0).transform[12] == Catch::Approx(.25));
+    CHECK(held.request.skin_palettes.at(0).at(0)[12] == Catch::Approx(.95));
+    actor.actor_to_scene[3][2] = -8;
+    CHECK(frame(.06, .01).evaluated_poses == 1); // Loop wrap.
+    actor.instance = 2;
+    CHECK(frame(.07, .02).evaluated_poses == 1);
+    CHECK(frame(.18, .05).evaluated_poses == 1);
+    CHECK(frame(.19, .2).evaluated_poses == 1);
+    actor.actor_to_scene[3][2] = -5;
+    CHECK(frame(.2, .21).evaluated_poses == 1);
+}
+
+TEST_CASE("LOD uses one pose for equipment, corrections and frustum decisions",
+          "[scene-viewport]") {
+    LodView v;
+    auto actor = v.actor(7, 8);
+    auto animator = take(CharacterAnimator::create(actor.rig));
+    const std::array sockets{CharacterSocket{1, 0}};
+    auto appearance = take(CharacterAppearance::create(actor.rig, sockets));
+    auto assets = take(PreparedAssets::create());
+    CharacterEquipment gear{1, builtin_cube_asset_id()};
+    const auto equip = [&] {
+        REQUIRE(appearance.replace(animator, *assets, std::span{&gear, 1}, character_neutral_tint,
+                                   appearance.revision()));
+        actor.appearance = &appearance;
+    };
+    equip();
+    actor.playback->seconds = .1;
+    const auto first = take(v.prepare(std::array{actor}));
+    REQUIRE(first.request.draws.size() == 2);
+    actor.playback->seconds = .15;
+    actor.actor_to_scene[3][0] = 2;
+    const auto moved = take(v.prepare(std::array{actor}, .05));
+    REQUIRE(moved.decisions.front().held_pose);
+    CHECK(moved.request.draws.at(1).transform[12] == Catch::Approx(2.1));
+    CHECK(first.request.draws[1].transform[12] == Catch::Approx(.1));
+    // Body entirely outside. An updated socket item is still on screen.
+    actor.actor_to_scene[3][0] = 11;
+    gear.local.translation.x = -11;
+    equip();
+    const auto edge = take(v.prepare(std::array{actor}, .06));
+    REQUIRE(edge.request.draws.size() == 2);
+    CHECK_FALSE(edge.decisions.front().held_pose);
+    CHECK(edge.request.draws[1].transform[12] == Catch::Approx(.15));
+    actor.appearance = nullptr;
+    CHECK(take(v.prepare(std::array{actor}, .07)).request.draws.empty());
+}
+
+TEST_CASE("Character LOD preserves gameplay visibility under pressure", "[scene-viewport]") {
+    LodView v;
+    std::array actors{v.actor(1, 8), v.actor(2, 8), v.actor(3, 8), v.actor(4, 8)};
+    actors[0].priority = CharacterPriority::decorative;
+    actors[2].priority = CharacterPriority::focused;
+    actors[3].actor_to_scene[3][0] = 20;
+    const auto limited = take(v.prepare(actors, 0, {.visible_actors = 2}));
+    REQUIRE(limited.decisions.size() == actors.size());
+    CHECK(limited.decisions[0].visibility == CharacterVisibility::over_budget);
+    CHECK(limited.decisions[1].reduced_mesh);
+    CHECK(limited.decisions[2].visibility == CharacterVisibility::visible);
+    CHECK_FALSE(limited.decisions[2].reduced_mesh);
+    CHECK(limited.decisions[3].visibility == CharacterVisibility::outside);
+    CHECK(limited.submitted_indices == 12);
+    CHECK_FALSE(v.prepare(actors, .01, {.visible_actors = 1}));
+    const auto capped = take(v.prepare(actors, .01, {.upload_bytes = limited.upload_bytes}));
+    CHECK(capped.decisions[0].visibility == CharacterVisibility::over_budget);
+    CHECK(capped.request.draws.size() == 2);
+    CHECK(capped.upload_bytes == limited.upload_bytes);
+    for (auto& actor : actors)
+        actor.actor_to_scene[0][0] = actor.actor_to_scene[1][1] = .01;
+    const auto tiny = take(v.prepare(actors, .02));
+    CHECK(tiny.decisions.at(0).visibility == CharacterVisibility::subpixel);
+    CHECK(tiny.decisions.at(1).visibility == CharacterVisibility::visible);
+    CHECK(tiny.request.draws.size() == 2);
+}
+
+TEST_CASE("LOD does not submit part of an actor when native palette slots run out",
+          "[scene-viewport]") {
+    LodView v;
+    auto many = lod_asset(false);
+    for (std::uint32_t i = 1; i < character_maximum_skins; ++i) {
+        auto skin = many.skins[0];
+        skin.source_skin = i;
+        many.skins.push_back(skin);
+        many.nodes.push_back({i + 1, "body", {}, 0, i, {}});
+    }
+    const auto rig = take(CharacterAnimation::create(many));
+    std::array actors{v.actor(1, 8), CharacterLodActor{2, rig}, CharacterLodActor{3, rig}};
+    for (auto& actor : actors)
+        actor.actor_to_scene[3][2] = -8;
+    CHECK_FALSE(v.prepare(actors));
+    actors.back().priority = CharacterPriority::decorative;
+    const auto frame = take(v.prepare(actors));
+    CHECK(frame.decisions.at(2).visibility == CharacterVisibility::over_budget);
+    CHECK(frame.request.skin_palettes.size() == 65);
+    CHECK(frame.request.draws.size() == 65);
+    CHECK(frame.submitted_indices == 65 * 3);
+    CHECK(frame.request.vertices.size() == 6);
+    CHECK(frame.upload_bytes == 6 * (28 + 24 + 4) + 65 * (80 + 64));
+}
+
+TEST_CASE("32 distant actors share geometry but charge every draw and retained pose",
+          "[scene-viewport]") {
+    LodView v;
+    std::vector<CharacterLodActor> actors;
+    for (std::uint64_t i = 1; i <= 32; ++i)
+        actors.push_back(v.actor(i, 8));
+    const auto all = take(v.prepare(actors));
+    REQUIRE(all.request.draws.size() == 32);
+    CHECK(all.request.vertices.size() == 3);
+    CHECK(all.request.indices.size() == 3);
+    CHECK(all.request.draws.back().first_index == all.request.draws.front().first_index);
+    CHECK(all.submitted_indices == 32 * 3);
+    CHECK(all.upload_bytes == 3 * (28 + 24 + 4) + 32 * (80 + 64));
+    REQUIRE(all.pose_bytes > 0);
+    CharacterLodLimits exact{CharacterQuality::standard, 32, all.upload_bytes,
+                             all.submitted_indices, all.pose_bytes};
+    CHECK(take(v.prepare(actors, .02, exact)).evaluated_poses == 0);
+    for (auto* budget : {&exact.upload_bytes, &exact.submitted_indices, &exact.pose_bytes}) {
+        --*budget;
+        CAPTURE(exact.upload_bytes, exact.submitted_indices, exact.pose_bytes);
+        CHECK_FALSE(v.prepare(actors, .03, exact));
+        ++*budget;
+    }
+}
 
 TEST_CASE("Scene viewport owns shared character geometry and separate actor palettes",
           "[scene-viewport]") {

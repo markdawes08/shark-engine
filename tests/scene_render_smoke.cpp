@@ -1,6 +1,7 @@
 #include "engine/client/src/graphics_native_test.hpp"
 #include <shark/character_animation.hpp>
 #include <shark/character_appearance.hpp>
+#include <shark/client/character_lod.hpp>
 #include <shark/client/graphics.hpp>
 #include <shark/client/scene_viewport.hpp>
 #include <shark/physics.hpp>
@@ -14,6 +15,7 @@
 #include <fstream>
 #include <numbers>
 #include <set>
+#include <span>
 
 #include "probes/graphics/report.hpp"
 
@@ -875,7 +877,7 @@ int fault_run(const Options& options, const SceneViewportRequest& request) {
     require(control.teardown_calls == 5, "Scene-only device did not close all owners");
     return 1;
 }
-std::shared_ptr<const CharacterAnimation> character_animation() {
+std::shared_ptr<const CharacterAnimation> character_animation(bool detailed = false) {
     const auto character = id<AssetId>(400);
     CharacterAsset rig{
         {character, {{{quad({1, 0, 0, 1})}}, {{quad({0, 1, 0, 1})}}}}, {}, {}, {}, {}};
@@ -895,6 +897,20 @@ std::shared_ptr<const CharacterAnimation> character_animation() {
         {{1, 1, 1, 0}, {0, 0, 0, 1}},
         {{0, 0, 1, 0}, {0, .75F, .25F, 0}},
     }}};
+    if (detailed) {
+        // Fan each triangle around its centroid. The two joint slots carry the
+        // mean tip and root weights of its corners, preserving the animated plane.
+        auto& body = rig.geometry.meshes[0].primitives[0];
+        auto& influences = rig.meshes[0].primitives[0].influences;
+        auto center = body.vertices[0];
+        center.position = {1.F / 6, -1.F / 6, 0};
+        body.vertices.push_back(center);
+        influences.push_back({{0, 1, 0, 0}, {5.F / 12, 7.F / 12, 0, 0}});
+        center.position = {-1.F / 6, 1.F / 6, 0};
+        body.vertices.push_back(center);
+        influences.push_back({{0, 1, 0, 0}, {7.F / 12, 5.F / 12, 0, 0}});
+        body.indices = {0, 1, 4, 1, 2, 4, 2, 0, 4, 0, 2, 5, 2, 3, 5, 3, 0, 5};
+    }
     rig.meshes[1].primitives.resize(1);
     rig.clips = {{0,
                   "bend",
@@ -966,7 +982,7 @@ SceneViewportRequest character_request(std::size_t ordinal, const ShaderArtifact
     return request;
 }
 
-std::array<SceneViewportRequest, 3> equipment_requests(const ShaderArtifact& vertex,
+std::array<SceneViewportRequest, 4> equipment_requests(const ShaderArtifact& vertex,
                                                        const ShaderArtifact& pixel,
                                                        const ShaderArtifact& skinned_vertex) {
     const auto snapshot = character_scene({128, 96});
@@ -988,7 +1004,7 @@ std::array<SceneViewportRequest, 3> equipment_requests(const ShaderArtifact& ver
         take(second_appearance.replace(second, assets, equipment, tint,
                                        second_appearance.revision()));
     };
-    const auto equip = [&](bool replacement) {
+    const auto equip = [&](bool replacement, const auto& apply) {
         const auto asset = id<AssetId>(replacement ? 403U : 402U);
         auto primitive = quad({1, 1, 1, 1});
         primitive.material.base_color =
@@ -1005,8 +1021,8 @@ std::array<SceneViewportRequest, 3> equipment_requests(const ShaderArtifact& ver
             item.local.rotation = math::Quat{std::cos(half_angle), 0, 0, std::sin(half_angle)};
         }
         item.tint = replacement ? CharacterTint{1, .5F, .75F, 1} : CharacterTint{.5F, 1, 1, 1};
-        replace(*assets, std::span{&item, 1},
-                replacement ? CharacterTint{.5F, .5F, 1, 1} : character_neutral_tint);
+        return apply(*assets, std::span{&item, 1},
+                     replacement ? CharacterTint{.5F, .5F, 1, 1} : character_neutral_tint);
     };
     const auto pack = [&](bool equipped) {
         auto request =
@@ -1021,20 +1037,39 @@ std::array<SceneViewportRequest, 3> equipment_requests(const ShaderArtifact& ver
         return request;
     };
 
-    equip(false);
+    equip(false, replace);
     auto equipped = pack(true);
     take(first.advance(.5));
     take(second.advance(1.0));
-    equip(true);
+    equip(true, replace);
     auto replaced = pack(true);
+    auto lod = equip(true, [&](const PreparedAssets& assets,
+                               std::span<const CharacterEquipment> items, CharacterTint tint) {
+        const auto detailed = character_animation(true);
+        const auto reduced = take(CharacterLodMesh::create(detailed, animation));
+        auto owner = take(CharacterAnimator::create(detailed));
+        auto appearance = take(CharacterAppearance::create(detailed, sockets));
+        take(appearance.replace(owner, assets, items, tint, appearance.revision()));
+        const std::array inputs{CharacterLodActor{1, detailed, actors[0].actor_to_scene,
+                                                  first.playback(), &appearance, reduced},
+                                CharacterLodActor{2, detailed, actors[1].actor_to_scene,
+                                                  second.playback(), &appearance, reduced}};
+        CharacterLodViewport viewport;
+        auto frame = take(viewport.prepare(snapshot, vertex, pixel, skinned_vertex, inputs, 0.0));
+        require(frame.decisions.size() == 2 && frame.decisions[0].reduced_mesh &&
+                    frame.decisions[1].reduced_mesh && frame.request.vertices.size() == 16 &&
+                    frame.request.indices.size() == 24,
+                "LOD did not share the reduced animated body with equipped characters");
+        return std::move(frame.request);
+    });
     take(first.advance(.25));
     take(second.advance(.25));
     replace(*take(PreparedAssets::create()), {}, {.5F, .5F, 1, 1});
     auto detached = pack(false);
     require(first_appearance.revision() == 4 && second_appearance.revision() == 4,
             "Equipment revision did not advance through replacement and removal");
-    // All three packets outlive their Scene, prepared assets and appearance owners.
-    return {std::move(equipped), std::move(replaced), std::move(detached)};
+    // All packets outlive their Scene, prepared assets and appearance owners.
+    return {std::move(equipped), std::move(replaced), std::move(detached), std::move(lod)};
 }
 
 int character_run(const Options& options, const ShaderArtifact& vertex, const ShaderArtifact& pixel,
@@ -1048,9 +1083,11 @@ int character_run(const Options& options, const ShaderArtifact& vertex, const Sh
     auto* observed = backend.get();
     auto device = take(create_graphics(options.config, std::move(backend)));
     emit({{"kind", "adapter"}, {"adapter", adapter_json(take(device->adapter()))}});
-    const auto names = equipment ? std::array{"equipped", "replaced", "detached", "retained"}
-                                 : std::array{"bind", "animated", "resized", "static"};
-    std::array<SceneViewportRequest, 3> equipment_frames;
+    constexpr std::array equipment_names{"equipped", "replaced", "detached", "lod", "retained"};
+    constexpr std::array character_names{"bind", "animated", "resized", "static"};
+    using Names = std::span<const char* const>;
+    const auto names = equipment ? Names{equipment_names} : Names{character_names};
+    std::array<SceneViewportRequest, 4> equipment_frames;
     if (equipment)
         equipment_frames = equipment_requests(vertex, pixel, skinned_vertex);
     std::uint64_t previous = 0;

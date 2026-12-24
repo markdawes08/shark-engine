@@ -54,15 +54,24 @@ native interactive checks to [BL-20D-UI-01](docs/backlog.md#deferred-items) and
 authorized 20e; unperformed checks remain NOT_RUN and full REQ-20 stays NOT_RUN.
 Preserve prior evidence and failures.
 
-**Current handoff: [M06e, character motion](docs/handoffs/M06e-character-motion.md).**
+**Current handoff: [M06f, character LOD](docs/handoffs/M06f-character-lod.md).**
+Follow the [LOD contract](docs/character-lod.md) and
+[ADR 0075](docs/architecture/0075-character-lod.md). Use fresh view instance
+IDs on life changes, current placement and a single displayed pose for body
+and gear. Keep focused actors at full detail. Never omit visible gameplay
+actors under pressure. Preserve source residency, projected error checks,
+shared upload accounting and atomic view history. M06g owns saved shared
+authoring and the [crowd profile](docs/roadmap/character-animation-plan.md#crowd-acceptance-profile).
+Full REQ-M06 remains NOT_RUN. The manual UI pause applies.
+
+The [M06e handoff](docs/handoffs/M06e-character-motion.md) remains applicable.
 Follow the [motion contract](docs/character-motion.md) and
 [ADR 0074](docs/architecture/0074-character-motion.md). Publish checked
 horizontal motion and the completed tick with authorized replica poses.
 Keep player life private and replace the replica on respawn. Preserve v1
 pose-only and control traffic, pending ACKs and atomic pose/motion history.
 Use one timed remote sample and committed local corrections for playback.
-Root motion and attachments remain visual. M06f covers actor, mesh and
-animation LOD and budgets. Full REQ-M06 remains NOT_RUN.
+Root motion and attachments remain visual.
 
 The [M06d handoff](docs/handoffs/M06d-character-appearance.md) remains applicable.
 Bind sockets and equipment to the exact immutable rig used by the animator.
