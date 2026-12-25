@@ -129,6 +129,7 @@ not establish file or gameplay-wire formats.
 | [0074](0074-character-motion.md) | Replicated motion, player life changes and tick-based character playback |
 | [0075](0075-character-lod.md) | Character visibility, projected mesh error and bounded pose reuse |
 | [0076](0076-character-authoring-and-crowds.md) | Saved character presentation, shared preview and offscreen resource reuse |
+| [0077](0077-offline-play-lifecycle.md) | Offline play session ownership, source isolation and checked teardown |
 
 The [machine-readable requirements](../coverage/requirements.json) assign
 implementation and verification ownership. A later assignment may refine an

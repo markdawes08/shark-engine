@@ -206,12 +206,15 @@ struct PhysicsPanel::Impl {
             debug_query.reset();
             query_details.clear();
             body_details.clear();
-            if (!succeeded)
+            if (!succeeded) {
+                const auto& teardown = value.at("teardown");
+                if (!teardown.at("error").is_null())
+                    throw Failure{decode_error(teardown.at("error")), true};
                 throw Failure{{ErrorCode::execution_failed,
-                               "Preview stopped, but script teardown did not complete; inspect its "
-                               "retained details",
+                               "Play stopped but runtime cleanup could not be verified",
                                {.operation = "editor.physics"}},
                               true};
+            }
             return;
         }
         const auto id = take(StableId::parse(value.at("session_id").get<std::string>()));

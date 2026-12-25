@@ -160,9 +160,14 @@ TEST_CASE("Physics inspector uses the preview owner and invalidates query observ
     CHECK_FALSE(preview.debug_bodies());
 }
 
-TEST_CASE("Shared physics preview keeps source history and immutable views separate",
+TEST_CASE("Offline play rebuilds scripts and bodies without changing authored history",
           "[editor-physics]") {
-    Fixture fixture;
+    Fixture fixture{R"lua(
+        local ticks = 0
+        function on_init() shark.log.info(shark.entity.name()) end
+        function on_fixed_update() ticks = ticks + 1 end
+        function on_destroy() shark.log.info("ticks=" .. ticks) end
+    )lua"};
     auto& session = *fixture.session;
     ScenePanel source{session};
     accepted(source.refresh());
@@ -179,6 +184,8 @@ TEST_CASE("Shared physics preview keeps source history and immutable views separ
     REQUIRE(preview.state().active);
     REQUIRE(preview.state().session_id);
     const auto first_id = *preview.state().session_id;
+    REQUIRE(preview.script_details().size() == 1);
+    CHECK(preview.script_details().front().ends_with("Unsaved actor"));
     preview.pause(true);
     accepted(preview.step(1ns));
     CHECK(preview.state().tick == 1);
@@ -205,6 +212,8 @@ TEST_CASE("Shared physics preview keeps source history and immutable views separ
     accepted(preview.stop());
     CHECK_FALSE(preview.state().active);
     CHECK_FALSE(session.viewport_snapshot(request));
+    REQUIRE(preview.script_details().size() == 2);
+    CHECK(preview.script_details().back().ends_with("ticks=1"));
     CHECK(snapshot.records()[0].asset);
     CHECK(session.state() == before);
     CHECK(call(session, "scene.history") == history);
@@ -212,7 +221,25 @@ TEST_CASE("Shared physics preview keeps source history and immutable views separ
     REQUIRE(preview.state().session_id);
     CHECK(*preview.state().session_id != first_id);
     CHECK(preview.state().tick == 0);
+    CHECK_FALSE(session.viewport_snapshot(request));
+    request.physics_session = preview.state().session_id;
+    const auto fresh = take(session.viewport_snapshot(request));
+    CHECK(fresh.revision().scene_instance != snapshot.revision().scene_instance);
+    REQUIRE(fresh.records().size() == 1);
+    CHECK(fresh.records()[0].world_matrix[3].y == 2);
+    CHECK(snapshot.records()[0].world_matrix[3].y < 2);
+    REQUIRE(preview.script_details().size() == 1);
+    CHECK(take(preview.debug_bodies()).size() == 2);
+    preview.pause(true);
+    accepted(preview.step(3ns));
+    CHECK(preview.state().events == 1);
     accepted(preview.stop());
+    REQUIRE(preview.script_details().size() == 2);
+    CHECK(preview.script_details().back().ends_with("ticks=1"));
+    CHECK(session.state() == before);
+    CHECK(call(session, "scene.history") == history);
+    CHECK(call(session, "scene.mutation_status") == ledger);
+    CHECK(read(fixture.root / "Scene.sharkscene") == bytes);
     draft = take(source.inspect(entity(2), source.revision()));
     draft.name.value = "Editing resumed";
     CHECK(take(source.apply_components(draft)).changed);

@@ -95,7 +95,7 @@ subset walkable and accepts the cell coordinates, content revision, target and
 new output path. Selections bind to one exact Scene revision; source changes
 require clearing and selecting again. Explicit Export prepares and publishes
 through the same commands. Drawing the tab and reading status never publish.
-Preview blocks the human export action.
+Active offline play blocks export through both the Editor and terminal.
 
 The adapter retains the prepared digest/report before publication so a later
 Inspect can compare current bytes after uncertain completion. The UI distinguishes

@@ -740,10 +740,11 @@ struct AuthoringProtocol::Impl {
         }
         if ((method == "scene.mutate" || method == "scene.preview" || method == "scene.reload" ||
              method == "text.write" || method == "prefab.write" || method == "prefab.prepare" ||
-             method == "prefab.instantiate") &&
+             method == "prefab.instantiate" || method == "asset.metadata.write" ||
+             method == "scene.cell.export") &&
             session && session->physics && session->physics->active())
             fail(-32000, ErrorCode::conflict,
-                 "Stop the frozen physics preview before editing or reloading source");
+                 "Stop offline play before changing project content or reloading source");
         if (method == "cell.inspect") {
             if (!fields(parameters, {"path"}) || !parameters.contains("path") ||
                 !text(parameters.at("path"), 4096))

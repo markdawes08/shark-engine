@@ -543,7 +543,7 @@
       "planned_fixture": "FeatureWorld/PlayLifecycle, PlayStopStateIsolation, PauseSingleTick and AgentPlayControls fixtures.",
       "verification": {
         "status": "NOT_RUN",
-        "reason": "Editor play/pause/step/stop is not implemented; owner assignment 22."
+        "reason": "22a adds a checked offline play lifecycle over the existing shared preview. Editor adapter and terminal fixtures cover fresh runtime identity, unsaved source preservation, explicit authored Save, repeated teardown and failed initialization. Full REQ-22 remains NOT_RUN pending shared timing, control parity and connected acceptance in 22b-22d. See docs/handoffs/22a-play-lifecycle.md."
       }
     },
     {
@@ -3951,11 +3951,13 @@
         "id": "physics.authoring-preview",
         "name": "Shared frozen physics preview and editor controls",
         "requirement_ids": [
+          "REQ-22",
           "REQ-18",
           "REQ-16",
           "REQ-15"
         ],
         "test_ids": [
+          "shark.tools.authoring-import-process",
           "shark.editor.physics",
           "shark.editor.inspector",
           "shark.editor.gui-adapter",
@@ -3963,6 +3965,7 @@
           "shark.tools.authoring-protocol-process"
         ],
         "test_sources": [
+          "tools/tests/test_authoring_import_process.py",
           "tests/editor_physics_tests.cpp",
           "tests/editor_inspector_tests.cpp",
           "tests/editor_inspector_gui_tests.cpp",
@@ -3970,11 +3973,12 @@
           "tools/tests/test_authoring_protocol_process.py"
         ],
         "fixtures": [
+          "docs/architecture/0077-offline-play-lifecycle.md",
           "docs/physics-preview.md",
           "docs/physics-acceptance.md",
           "docs/architecture/0049-editor-physics-preview.md"
         ],
-        "fixture_reason": "The retained project owner captures a fresh prepared runtime Scene with frozen client assets and bounded native physics. Portable editor adapters and real terminal pipes independently check gravity, trigger enter/removal exit, bounded queries, original operation replay, stale/expired scopes, source/history/file preservation, stop/restart and close/reopen cleanup. Inspector fixtures check all body fields, atomic pose/settings edits, validation, undo/redo and saved-state restoration.",
+        "fixture_reason": "The retained project owner captures a fresh prepared runtime Scene with frozen client assets and bounded native physics. Portable editor adapters and real terminal pipes independently check gravity, trigger enter/removal exit, bounded queries, original operation replay, stale/expired scopes, source/history/file preservation, stop/restart and close/reopen cleanup. 22a checks VM, pose and contact reset across fresh runtime Scenes and verifies cleanup after a failed destroy callback. Inspector fixtures check all body fields, atomic pose/settings edits, validation, undo/redo and saved-state restoration.",
         "external_fixture_reason": "Preview protocol, editor scheduling and project writer lifetime require shared-owner/process fixtures. The existing FeatureWorld rigid-body case qualifies Core physics and source/runtime separation without a duplicate case. Both-GPU fixed readbacks and actual physics controls/body-setting terminal/native return now pass under current-machine scope; docs/handoffs/18e-editor-physics-preview.md records full REQ-18 closure, common-control reuse and exact remaining independent 16/17 native omissions. CPU passes alone are not GPU qualification.",
         "featureworld_cases": []
       }
@@ -7467,17 +7471,20 @@
         "id": "terminal.scene.physics",
         "name": "SharkAuthor JSON-RPC scene.physics",
         "requirement_ids": [
+          "REQ-22",
           "REQ-18",
           "REQ-15",
           "REQ-20"
         ],
         "test_ids": [
+          "shark.tools.authoring-import-process",
           "shark.tools.authoring-editing-process",
           "shark.tools.authoring-protocol-process",
           "shark.editor.physics",
           "shark.editor.gui-adapter"
         ],
         "test_sources": [
+          "tools/tests/test_authoring_import_process.py",
           "tools/tests/test_authoring_editing_process.py",
           "tools/tests/test_authoring_protocol_process.py",
           "tests/editor_physics_tests.cpp",
@@ -7485,12 +7492,13 @@
           "tests/editor_gizmo_gui_tests.cpp"
         ],
         "fixtures": [
+          "docs/architecture/0077-offline-play-lifecycle.md",
           "assets/FeatureWorld/FeatureWorld.sharkproject",
           "docs/physics-preview.md",
           "docs/physics-debug-inspection.md"
         ],
-        "fixture_reason": "Actual public terminal pipes discover and exercise status/start/step/remove/query/stop and bounded physics body, ray and overlap inspection over saved project copies, independent expected geometry/filter and gravity/contact values, original receipts and source/history/file isolation. Editor adapter and pure projection tests cover shared observations, lifecycle fencing, collider/query wire geometry and clipping; an actual WorkspacePanel/ImGui fixture exercises the controls and produced draw data.",
-        "external_fixture_reason": "Real redirected terminal output, lost-reply reconciliation and project owner teardown require process fixtures. Existing FeatureWorld physics remains the Core semantic owner; this RPC is an additive local authoring preview, not a player protocol or Lua runner.",
+        "fixture_reason": "Actual public terminal pipes discover and exercise status/start/step/remove/query/stop and bounded physics body, ray and overlap inspection over saved project copies, independent expected geometry/filter and gravity/contact values, original receipts and source/history/file isolation. 22a verifies distinct authored and runtime revisions, authored Save during play, metadata token preservation and exact Stop replay. Editor adapter and pure projection tests cover shared observations, lifecycle fencing, collider/query wire geometry and clipping; an actual WorkspacePanel/ImGui fixture exercises the controls and produced draw data.",
+        "external_fixture_reason": "Real redirected terminal output, lost-reply reconciliation and project owner teardown require process fixtures. Existing FeatureWorld physics covers Core behavior. These process cases exercise offline play on isolated copies with client presentation Lua and a real project writer.",
         "featureworld_cases": []
       }
     ],

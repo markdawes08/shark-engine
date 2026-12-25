@@ -131,38 +131,179 @@ Json script_logs_json(const std::vector<ScriptLogEntry>& logs) {
 constexpr double script_delta = 1.0 / 60.0;
 constexpr std::size_t maximum_ticks = 8;
 constexpr std::size_t maximum_events_per_tick = 128;
+// Retain values only. A lost Stop reply can be reconstructed even if encoding
+// failed after the last native owner was released.
+struct PlayTeardown {
+    ScriptStopReport scripts;
+    std::vector<ScriptLogEntry> logs;
+    bool scripts_closed{};
+    bool physics_closed{};
+    bool scene_closed{};
+    std::optional<Error> error;
+
+    // Each owner must still be released when an earlier stage failed.
+    template <class F> bool attempt(F&& release) noexcept {
+        try {
+            return release();
+        } catch (Failure& failure) {
+            if (!error)
+                error = std::move(failure.error);
+        } catch (...) {
+            // A false stage flag still identifies an interrupted release.
+        }
+        return false;
+    }
+};
+
+struct StoppedPlay {
+    StableId session;
+    SceneRevision revision;
+    std::uint64_t tick;
+    PlayTeardown teardown{};
+
+    Json receipt() const {
+        const auto& result = teardown;
+        Json errors = Json::array();
+        for (const auto& error : result.scripts.errors)
+            errors.push_back(authoring_asset_wire::error_json(error));
+        return {{"success", result.scripts_closed && result.physics_closed && result.scene_closed},
+                {"active", false},
+                {"session_id", session.to_string()},
+                {"runtime_revision", authoring_wire::revision_json(revision)},
+                {"tick", std::to_string(tick)},
+                {"script_logs", script_logs_json(result.logs)},
+                {"script_errors", std::move(errors)},
+                {"script_discarded", result.scripts.discarded},
+                {"teardown",
+                 {{"scripts_closed", result.scripts_closed},
+                  {"physics_closed", result.physics_closed},
+                  {"scene_closed", result.scene_closed},
+                  {"error", result.error ? authoring_asset_wire::error_json(*result.error)
+                                         : Json(nullptr)}}}};
+    }
+};
+
+// Own the complete offline island from first load through discard. The
+// authored Scene, history and project writer are never simulation inputs.
+struct PlaySession {
+    const StableId session;
+    const SceneRevision source;
+    const AuthoredEntityId camera;
+    const AssetTargetProfile target;
+    std::unique_ptr<LoadedPreparedScene> loaded;
+    std::vector<AuthoredEntityId> entities;
+    std::map<AuthoredEntityId, PhysicsBodyHandle> bodies;
+    std::unique_ptr<PhysicsWorld> world;
+    std::unique_ptr<ScriptRuntime> scripts;
+    std::uint64_t tick{0};
+    std::uint64_t next_sequence{1};
+    bool faulted{false};
+
+    explicit PlaySession(const ClientExportRequest& request)
+        : session(take(generate_stable_id())), source(request.scene_revision),
+          camera(request.camera), target(request.target) {}
+
+    SceneRevision revision() const {
+        const auto state = take(loaded->scene().stats());
+        return {state.instance, state.revision};
+    }
+
+    void initialize(
+        const PreparedClientExport& candidate,
+        const std::function<Result<std::vector<ScriptSourceSnapshot>>(Scene&)>& capture_scripts) {
+        std::vector<PreparedAssetInput> inputs;
+        inputs.reserve(candidate.meshes().size());
+        for (const auto& mesh : candidate.meshes())
+            inputs.push_back({mesh.asset, mesh.payload});
+        const auto prepared = take(PreparedAssets::create(inputs));
+        loaded = take(LoadedPreparedScene::load(candidate.scene_payload(), prepared));
+        PhysicsWorldConfig config;
+        config.max_bodies = 128;
+        config.max_body_pairs = 512;
+        config.max_contact_constraints = 256;
+        config.max_contact_pairs = 64;
+        config.max_queued_events = 128;
+        world = take(PhysicsWorld::create(config));
+        auto& scene = loaded->scene();
+        const auto state = take(scene.stats());
+        if (state.instance == source.scene_instance || state.pending_mutations)
+            reject("Play requires a fresh runtime Scene at a mutation boundary");
+        entities.reserve(state.live_entities);
+        take(scene.visit_entities([&](const EntityReference& entity) -> Result<void> {
+            const auto entity_state = scene.entity_state(entity.handle);
+            if (!entity_state)
+                return entity_state.error();
+            const auto entity_id = std::get<AuthoredEntityId>(entity.identity);
+            entities.push_back(entity_id);
+            if (entity_state.value().rigid_body) {
+                auto body = world->create_body(scene, entity.handle);
+                if (!body)
+                    return body.error();
+                bodies.emplace(entity_id, body.value());
+            }
+            return {};
+        }));
+        take(world->begin_simulation(scene));
+        const auto sources = take(capture_scripts(scene));
+        scripts = take(ScriptRuntime::create(scene, sources));
+        take(scripts->start(scene, *world));
+        const auto simulation = take(world->stats());
+        const auto lua = take(scripts->stats());
+        if (!simulation.simulating || simulation.faulted || simulation.completed_ticks ||
+            simulation.bodies != bodies.size() || !lua.started || lua.faulted ||
+            lua.initialized != lua.scripts || lua.initial_revision != revision() ||
+            lua.profile != ScriptProfile::client_presentation)
+            reject("Offline play did not initialize a complete runtime",
+                   ErrorCode::execution_failed);
+    }
+
+    void discard(PlayTeardown& result) noexcept {
+        if (scripts) {
+            result.scripts_closed = result.attempt([&] {
+                auto stopped = scripts->stop(loaded->scene(), *world);
+                if (stopped) {
+                    result.scripts = std::move(stopped).value();
+                } else {
+                    result.scripts.discarded = take(scripts->close());
+                    result.scripts.errors.push_back(std::move(stopped).error());
+                }
+                result.logs = take(scripts->take_logs());
+                const auto state = take(scripts->stats());
+                return state.closed && state.initialized == 0;
+            });
+            scripts.reset();
+        }
+        if (world) {
+            result.physics_closed = result.attempt([&] {
+                take(world->close());
+                const auto state = take(world->stats());
+                return state.closed && !state.simulating && state.bodies == 0 &&
+                       state.pending_events == 0 && state.active_contact_pairs == 0;
+            });
+            world.reset();
+        }
+        if (loaded) {
+            result.scene_closed = result.attempt([&] {
+                auto& scene = loaded->scene();
+                take(scene.close());
+                const auto state = take(scene.stats());
+                return state.closed && state.live_entities == 0 && state.pending_mutations == 0;
+            });
+            loaded.reset();
+        }
+    }
+
+    ~PlaySession() {
+        // Failed admission, project close and EOF have no Stop caller.
+        if (loaded) {
+            PlayTeardown ignored;
+            discard(ignored);
+        }
+    }
+};
 } // namespace
 
 struct AuthoringPhysics::Impl {
-    struct Runtime {
-        StableId session;
-        SceneRevision source;
-        AuthoredEntityId camera;
-        AssetTargetProfile target;
-        std::unique_ptr<LoadedPreparedScene> loaded;
-        std::vector<AuthoredEntityId> entities;
-        std::map<AuthoredEntityId, PhysicsBodyHandle> bodies;
-        std::unique_ptr<PhysicsWorld> world; // Destroy native lease before Core Scene.
-        std::unique_ptr<ScriptRuntime> scripts;
-        Runtime(StableId session_id, SceneRevision source_revision, AuthoredEntityId camera_id,
-                AssetTargetProfile target_profile, std::unique_ptr<LoadedPreparedScene> scene,
-                std::unique_ptr<PhysicsWorld> physics)
-            : session(session_id), source(source_revision), camera(camera_id),
-              target(std::move(target_profile)), loaded(std::move(scene)),
-              world(std::move(physics)) {}
-        ~Runtime() {
-            if (scripts) {
-                auto stopped = scripts->stop(loaded->scene(), *world);
-                if (!stopped)
-                    (void)scripts->close();
-                scripts.reset();
-            }
-            world.reset();
-        }
-        std::uint64_t tick{0};
-        std::uint64_t next_sequence{1};
-        bool faulted{false};
-    };
     struct Operation {
         StableId session;
         std::uint64_t sequence;
@@ -174,11 +315,11 @@ struct AuthoringPhysics::Impl {
         bool faulted{false};
     };
     std::uint64_t generation{0};
-    std::unique_ptr<Runtime> runtime;
+    std::unique_ptr<PlaySession> runtime;
     std::optional<Json> last_start_input;
     std::optional<Json> last_start;
     std::optional<Operation> last_operation;
-    std::optional<Json> last_stop;
+    std::optional<StoppedPlay> last_stop;
 
     Json operation_json() const {
         if (!last_operation)
@@ -206,6 +347,9 @@ struct AuthoringPhysics::Impl {
                 {"session_id", runtime ? Json(runtime->session.to_string()) : Json(nullptr)},
                 {"source_revision",
                  runtime ? authoring_wire::revision_json(runtime->source) : Json(nullptr)},
+                {"runtime_revision",
+                 runtime ? authoring_wire::revision_json(runtime->revision()) : Json(nullptr)},
+                {"scripts", runtime ? take(runtime->scripts->stats()).initialized : 0},
                 {"tick", std::to_string(runtime ? runtime->tick : 0)},
                 {"next_sequence", std::to_string(runtime ? runtime->next_sequence : 1)},
                 {"faulted", runtime && runtime->faulted},
@@ -219,7 +363,7 @@ struct AuthoringPhysics::Impl {
                   {"ticks_per_operation", maximum_ticks},
                   {"query_entities", 128},
                   {"query_hits", 128},
-                  {"script_instances", 16},
+                  {"script_instances", ScriptRuntimeConfig{}.max_scripts},
                   {"script_sources", script_runtime_maximum_sources},
                   {"script_source_bytes", script_runtime_maximum_source_bytes},
                   {"script_total_source_bytes", script_runtime_maximum_total_source_bytes},
@@ -229,7 +373,7 @@ struct AuthoringPhysics::Impl {
                 {"last_start", last_start ? *last_start : Json(nullptr)},
                 {"last_operation", operation_json()}};
     }
-    Runtime& current(const Json& parameters) {
+    PlaySession& current(const Json& parameters) {
         const auto session = id(required(parameters, "session_id"));
         if (!runtime || runtime->session != session)
             reject("Physics preview session is no longer active");
@@ -257,41 +401,8 @@ struct AuthoringPhysics::Impl {
             generation == std::numeric_limits<std::uint64_t>::max())
             reject("Stop the active preview and observe its current generation before starting");
         const auto candidate = assets.prepare_current_export(owner, camera, expected, target);
-        std::vector<PreparedAssetInput> inputs;
-        inputs.reserve(candidate.meshes().size());
-        for (const auto& mesh : candidate.meshes())
-            inputs.push_back({mesh.asset, mesh.payload});
-        const auto prepared = take(PreparedAssets::create(inputs));
-        auto loaded = take(LoadedPreparedScene::load(candidate.scene_payload(), prepared));
-        PhysicsWorldConfig config;
-        config.max_bodies = 128;
-        config.max_body_pairs = 512;
-        config.max_contact_constraints = 256;
-        config.max_contact_pairs = 64;
-        config.max_queued_events = 128;
-        auto next =
-            std::make_unique<Runtime>(take(generate_stable_id()), expected, camera, target,
-                                      std::move(loaded), take(PhysicsWorld::create(config)));
-        auto& scene = next->loaded->scene();
-        next->entities.reserve(take(scene.stats()).live_entities);
-        take(scene.visit_entities([&](const EntityReference& entity) -> Result<void> {
-            const auto state = scene.entity_state(entity.handle);
-            if (!state)
-                return state.error();
-            const auto entity_id = std::get<AuthoredEntityId>(entity.identity);
-            next->entities.push_back(entity_id);
-            if (state.value().rigid_body) {
-                auto body = next->world->create_body(scene, entity.handle);
-                if (!body)
-                    return body.error();
-                next->bodies.emplace(entity_id, body.value());
-            }
-            return {};
-        }));
-        take(next->world->begin_simulation(scene));
-        const auto sources = take(capture_scripts(scene));
-        next->scripts = take(ScriptRuntime::create(scene, sources));
-        take(next->scripts->start(scene, *next->world));
+        auto next = std::make_unique<PlaySession>(candidate.request());
+        next->initialize(candidate, capture_scripts);
         const auto logs = take(next->scripts->take_logs());
         take(assets.validate_export(candidate, owner));
         take(validate_source());
@@ -300,6 +411,7 @@ struct AuthoringPhysics::Impl {
                      {"session_id", next->session.to_string()},
                      {"generation", std::to_string(generation + 1)},
                      {"source_revision", authoring_wire::revision_json(expected)},
+                     {"runtime_revision", authoring_wire::revision_json(next->revision())},
                      {"tick", "0"},
                      {"next_sequence", "1"},
                      {"script_logs", script_logs_json(logs)}};
@@ -309,6 +421,7 @@ struct AuthoringPhysics::Impl {
         last_start_input.emplace(std::move(input));
         last_start.emplace(std::move(receipt));
         last_operation.reset();
+        last_stop.reset();
         ++generation;
         runtime = std::move(next);
         changed = true;
@@ -578,41 +691,15 @@ Result<Json> AuthoringPhysics::dispatch(
         if (op == "stop") {
             fields(parameters, {"op", "session_id"});
             const auto session = id(required(parameters, "session_id"));
-            if (!impl_->runtime && impl_->last_stop &&
-                impl_->last_stop->at("session_id") == session.to_string())
-                return *impl_->last_stop;
+            if (!impl_->runtime && impl_->last_stop && impl_->last_stop->session == session)
+                return impl_->last_stop->receipt();
             auto& current = impl_->current(parameters);
-            Json receipt{{"success", false},
-                         {"active", false},
-                         {"session_id", current.session.to_string()},
-                         {"tick", std::to_string(current.tick)},
-                         {"script_logs", Json::array()},
-                         {"script_errors", Json::array()},
-                         {"script_discarded", 0}};
-            impl_->last_stop.emplace(std::move(receipt));
+            auto& stopped =
+                impl_->last_stop.emplace(StoppedPlay{session, current.revision(), current.tick});
             changed = true;
-            try {
-                auto stopped = current.scripts->stop(current.loaded->scene(), *current.world);
-                if (!stopped) {
-                    auto discarded = take(current.scripts->close());
-                    (*impl_->last_stop)["script_discarded"] = discarded;
-                    (*impl_->last_stop)["script_errors"].push_back(
-                        authoring_asset_wire::error_json(stopped.error()));
-                } else {
-                    (*impl_->last_stop)["script_discarded"] = stopped.value().discarded;
-                    for (const auto& error : stopped.value().errors)
-                        (*impl_->last_stop)["script_errors"].push_back(
-                            authoring_asset_wire::error_json(error));
-                }
-                (*impl_->last_stop)["script_logs"] =
-                    script_logs_json(take(current.scripts->take_logs()));
-                (*impl_->last_stop)["success"] = true;
-                impl_->runtime.reset();
-            } catch (...) {
-                impl_->runtime.reset();
-                throw;
-            }
-            return *impl_->last_stop;
+            current.discard(stopped.teardown);
+            impl_->runtime.reset();
+            return stopped.receipt();
         }
         reject("Unknown scene.physics operation", ErrorCode::invalid_argument);
     } catch (Failure& failure) {
@@ -738,37 +825,46 @@ Json AuthoringPhysics::method_schema() {
     spatial("overlap_box", {{"center", vector3_schema}, {"half_extents", vector3_schema}},
             {"center", "half_extents"});
     variants.push_back(operation("stop", {{"session_id", uuid}}, {"session_id"}));
-    return {{"name", "scene.physics"},
-            {"execution_context", "cpu_owner_thread"},
-            {"requires_open_project", true},
-            {"requires_project_root", false},
-            {"params", {{"oneOf", std::move(variants)}}},
-            {"result",
-             {{"type", "object"},
-              {"properties",
-               {{"script_logs",
-                 {{"type", "array"},
-                  {"maxItems", script_runtime_maximum_logs},
-                  {"items",
-                   object({{"entity_id", uuid},
-                           {"phase",
-                            {{"enum",
-                              {"load", "init", "update", "fixed_update", "contact", "destroy"}}}},
-                           {"tick", decimal},
-                           {"message",
-                            {{"type", "string"},
-                             {"maximum_utf8_bytes", script_runtime_maximum_log_message_bytes}}}},
-                          {"entity_id", "phase", "tick", "message"})}}},
-                {"script_errors", {{"type", "array"}, {"items", {{"type", "object"}}}}},
-                {"script_discarded",
-                 {{"type", "integer"},
-                  {"minimum", 0},
-                  {"maximum", script_runtime_maximum_scripts}}}}}}},
-            {"example",
-             {{"jsonrpc", "2.0"},
-              {"protocol_version", 1},
-              {"id", "example"},
-              {"method", "scene.physics"},
-              {"params", {{"op", "status"}}}}}};
+    return {
+        {"name", "scene.physics"},
+        {"execution_context", "cpu_owner_thread"},
+        {"requires_open_project", true},
+        {"requires_project_root", false},
+        {"params", {{"oneOf", std::move(variants)}}},
+        {"result",
+         {{"type", "object"},
+          {"properties",
+           {{"runtime_revision", {{"oneOf", Json::array({revision, Json{{"type", "null"}}})}}},
+            {"scripts",
+             {{"type", "integer"}, {"minimum", 0}, {"maximum", ScriptRuntimeConfig{}.max_scripts}}},
+            {"teardown", object({{"scripts_closed", {{"type", "boolean"}}},
+                                 {"physics_closed", {{"type", "boolean"}}},
+                                 {"scene_closed", {{"type", "boolean"}}},
+                                 {"error", {{"type", {"object", "null"}}}}},
+                                {"scripts_closed", "physics_closed", "scene_closed", "error"})},
+            {"script_logs",
+             {{"type", "array"},
+              {"maxItems", script_runtime_maximum_logs},
+              {"items",
+               object(
+                   {{"entity_id", uuid},
+                    {"phase",
+                     {{"enum", {"load", "init", "update", "fixed_update", "contact", "destroy"}}}},
+                    {"tick", decimal},
+                    {"message",
+                     {{"type", "string"},
+                      {"maximum_utf8_bytes", script_runtime_maximum_log_message_bytes}}}},
+                   {"entity_id", "phase", "tick", "message"})}}},
+            {"script_errors", {{"type", "array"}, {"items", {{"type", "object"}}}}},
+            {"script_discarded",
+             {{"type", "integer"},
+              {"minimum", 0},
+              {"maximum", script_runtime_maximum_scripts}}}}}}},
+        {"example",
+         {{"jsonrpc", "2.0"},
+          {"protocol_version", 1},
+          {"id", "example"},
+          {"method", "scene.physics"},
+          {"params", {{"op", "status"}}}}}};
 }
 } // namespace shark::tools

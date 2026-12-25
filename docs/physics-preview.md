@@ -1,5 +1,9 @@
 # Shared physics preview
 
+[22a](architecture/0077-offline-play-lifecycle.md) uses this owner for
+[offline play](roadmap/play-mode-plan.md). The terminal and Editor share
+one session per open project.
+
 [20d physics inspection and debug display](physics-debug-inspection.md) extends this same preview with fenced body and spatial observations.
 
 [ADR 0049](architecture/0049-editor-physics-preview.md) connects the native
@@ -15,15 +19,20 @@ an explicit Camera and a client target. It reuses current export preparation: al
 built-ins or fresh client-permitted imported assets and explicit catalog inventory.
 Preparation never imports implicitly. Enabled scripts are read through the same
 project owner with typed-path exclusion, bounded snapshots and exact source revision
-rechecks before start. Shared-owner text publication is blocked during play;
-external changes are not silently loaded into active VMs. Complete prepared
-bytes and immutable mesh
-assets load into a fresh Core Scene; bodies are created before one simulation
-lease is acquired. Failed admission destroys the candidate without changing source.
+rechecks before start. The runtime uses the captured script text until Stop.
+Complete prepared bytes and immutable mesh assets load into a fresh Core
+Scene. Bodies are created before one simulation lease is acquired.
+The owner verifies that simulation is at tick zero, all bodies are present
+and all enabled scripts initialized against this Scene. Failed admission
+discards the candidate without changing source or advancing the generation.
 
-Only one preview may be active. Source mutation, pure authoring preview and
-reload reject until Stop. Source reads and explicit save remain available; runtime
-steps never change authored transforms, revision, dirty state, history or files.
+Only one preview may be active. Scene edits, pure authoring preview, reload,
+script writes, prefab writes and instantiation, asset metadata writes and
+world-cell export reject until Stop. Rejection preserves write tokens.
+Source reads and explicit Save remain available. Save takes the authored
+revision and writes the authored state, including edits present before Play.
+Runtime steps leave authored transforms, revision, dirty state, history and
+files unchanged.
 Runtime body removal detaches RigidBody but preserves the visual entity. Stop
 discards runtime state; starting again reconstructs the authored bodies and poses.
 There is no merge or apply-play-changes operation. Closing the project destroys
@@ -56,7 +65,14 @@ stable identity values. No Jolt type or native body handle is exposed.
 | `step` | `session_id`, `sequence`, `expected_tick`, integer `ticks` 1..8 | Exact active scope and next operation; returns original success/error, completed tick, next sequence and owned events |
 | `remove` | `session_id`, `sequence`, `expected_tick`, `entity_id` | Same operation fence; removes only that runtime body and returns owned removal exits without advancing tick |
 | `query` | `session_id`, `expected_tick`, optional integer `offset`/`limit` | Exact tick; bounded current entity values including body settings, with `next_offset` and `complete`; limit 1..128, default 64 |
-| `stop` | `session_id` | Exact active scope; destroys runtime, returns original final tick and inactive receipt |
+| `stop` | `session_id` | Exact active scope. Returns the final tick, runtime revision and checked teardown result. |
+
+Start reports both the captured `source_revision` and the initial
+`runtime_revision`. Status reports the current pair and the initialized
+script count in `scripts`. When inactive the revisions are null and the
+script, body and entity counts are zero. Each new run uses a fresh
+`scene_instance` for its runtime. Only the authored revision can authorize
+edits and Save. Keep using the session, tick and sequence for runtime work.
 
 Start retains its original exact input and receipt. Repeating that start returns
 the original receipt even after Stop; it cannot revive a stopped runtime. A new
@@ -79,11 +95,19 @@ step captures update/fixed callbacks for the whole operation; stop captures
 destroy. The queue is bounded to 256 entries and 64 KiB of message bytes per
 operation, with 256 bytes per message. Overflow faults the preview and the
 receipt preserves prior completed ticks and queued logs. Script errors carry the
-source path and entity; a failed start publishes no session. Stop retains
-`script_errors` and `script_discarded`; a successful stop means the owner was
-released, not that every destroy callback succeeded. Exact replay returns the
-original observations without rerunning callbacks. Closing the project also
-tears down scripts before physics; it does not publish a separate stop receipt.
+source path and entity. A failed start publishes no session.
+
+Stop captures the final runtime revision before discard. Its `teardown`
+object reports `scripts_closed`, `physics_closed`, `scene_closed` and the
+first available cleanup `error` or null. All three checks must pass for
+`success:true`. Scripts release their initialized VMs, physics releases
+its simulation lease, bodies, pairs and events, then the runtime Scene
+releases its entities and queued mutations. If a check fails, cleanup
+continues and the session still becomes inactive. Inspect `script_errors`
+and `script_discarded` separately for destroy callback failures even when
+all owners closed. Exact Stop replay returns the original observations
+without rerunning callbacks. Project close and EOF use the same cleanup
+order without publishing a separate Stop receipt.
 
 Events have sequence, tick, enter/exit phase, simulation/body_removed cause and
 two owned `{entity_id,is_trigger}` participants scoped by the enclosing preview

@@ -24,7 +24,12 @@ source/command/history/retry and terminal paths. 18e adds the shared CPU
 [`scene.physics` preview](physics-preview.md): explicit start, bounded fixed
 steps, runtime queries/removal, exact operation reconciliation and stop. It uses
 a frozen prepared runtime copy, preserving source/history and saved bytes.
-Discovery advertises `physics_preview`; native Jolt handles stay private.
+Discovery advertises `physics_preview`. Native Jolt handles stay private.
+[22a](architecture/0077-offline-play-lifecycle.md) adds `runtime_revision`
+to start, status and stop, `scripts` to status and `teardown` to stop.
+During play, `scene.save` still takes the authored revision. Stop before
+`asset.metadata.write` or `scene.cell.export`. An active-session rejection
+leaves metadata revision tokens intact.
 
 21d adds [prefab authoring](prefab-authoring.md): typed source read/write, subtree
 capture, immutable preparation and shared retained instantiation. Discovery

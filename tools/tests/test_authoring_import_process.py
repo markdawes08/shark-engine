@@ -427,8 +427,15 @@ class AuthoringImportProcessTests(unittest.TestCase):
                 "path": path, "metadata": metadata, "expected_revision": first["revision"]}), "conflict")
             current = client.result("asset.metadata.read", {"path": path})
             changed = {**metadata, "extras": {"note": "exact native revision"}}
-            written = client.result("asset.metadata.write", {
-                "path": path, "metadata": changed, "expected_revision": current["revision"]})
+            write = {"path": path, "metadata": changed, "expected_revision": current["revision"]}
+            observed = client.result("scene.physics", {"op": "status"})
+            play = client.result("scene.physics", {"op": "start", "owner_scope": observed["owner_scope"],
+                "expected_generation": observed["generation"], "camera": pipes.ENTITIES[0],
+                "expected_revision": client.result("project.status")["revision"], "target": TARGET})
+            self.rpc_error(client.call("asset.metadata.write", write), "conflict")
+            client.result("scene.physics", {"op": "stop", "session_id": play["session_id"]})
+            # The play guard left the exact metadata token usable.
+            written = client.result("asset.metadata.write", write)
             self.publication(written["publication"])
             client.result("asset.metadata.release", {"revision": written["revision"]})
             self.rpc_error(client.call("asset.metadata.write", {

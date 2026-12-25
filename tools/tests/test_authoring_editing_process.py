@@ -246,7 +246,10 @@ class AuthoringEditingProcessTests(unittest.TestCase):
                   "collision_layer": 2, "collision_mask": 1 << 3, "is_trigger": True}
         pose = {**TRANSFORM, "translation": [0, 2, 0]}
         with self.client() as client:
-            self.assertTrue(client.result("protocol.discover")["capabilities"]["physics_preview"])
+            discovery = client.result("protocol.discover")
+            self.assertTrue(discovery["capabilities"]["physics_preview"])
+            method = next(item for item in discovery["methods"] if item["name"] == "scene.physics")
+            self.assertTrue({"scripts", "runtime_revision", "teardown"} <= method["result"]["properties"].keys())
             script_path = "scripts/contact-preview.lua"
             client.result("text.write", {"path": script_path, "expected_revision": None,
                 "text": """function on_contact_enter(other, self_trigger, other_trigger, tick)
@@ -278,7 +281,13 @@ end
             self.assertEqual(started["tick"], "0")
             self.assertEqual(client.result("scene.physics", start), started)
             session = started["session_id"]
-            self.assertEqual(client.result("scene.physics", {"op": "status"})["bodies"], 2)
+            live = client.result("scene.physics", {"op": "status"})
+            self.assertEqual((live["bodies"], live["scripts"]), (2, 1))
+            self.assertEqual(live["runtime_revision"], started["runtime_revision"])
+            self.assertNotEqual(live["runtime_revision"]["scene_instance"],
+                                source["revision"]["scene_instance"])
+            self.rpc_error(client.call("project.close", {"unsaved": "reject"}), "conflict")
+            self.rpc_error(client.call("scene.cell.export", {}), "conflict")
             bodies_request = {"op": "query", "session_id": session, "expected_tick": "0",
                               "expected_sequence": "1", "bodies_only": True, "limit": 128}
             body_page = client.result("scene.physics", bodies_request)
@@ -384,19 +393,37 @@ end
             self.assertEqual(self.scene_path.read_bytes(), saved_bytes)
 
             stop = {"op": "stop", "session_id": session}
+            final = client.result("scene.physics", {"op": "status"})
+            self.assertEqual(final["bodies"], 1)
+            self.assertNotEqual(final["runtime_revision"], live["runtime_revision"])
+            self.assertEqual(final["source_revision"], source["revision"])
+            self.rpc_error(client.call("scene.physics", {**stop, "apply_back": True}), "invalid_argument")
             stopped = client.result("scene.physics", stop)
             self.assertTrue(stopped["success"])
+            self.assertEqual(stopped["runtime_revision"], final["runtime_revision"])
+            self.assertEqual(stopped["teardown"], {"scripts_closed": True, "physics_closed": True,
+                                                   "scene_closed": True, "error": None})
             self.assertEqual(client.result("scene.physics", stop), stopped)
             self.assertEqual(client.result("scene.physics", start), started)
-            self.assertFalse(client.result("scene.physics", {"op": "status"})["active"])
             observed = client.result("scene.physics", {"op": "status"})
+            self.assertFalse(observed["active"])
+            self.assertIsNone(observed["runtime_revision"])
+            self.assertEqual((observed["bodies"], observed["scripts"], observed["entity_count"]), (0, 0, 0))
             restarted = client.result("scene.physics", {**start, "expected_generation": observed["generation"]})
+            self.assertNotEqual(restarted["runtime_revision"]["scene_instance"],
+                                started["runtime_revision"]["scene_instance"])
+            fresh = client.result("scene.physics", {**bodies_request, "session_id": restarted["session_id"]})
+            self.assertEqual([row["physics_body"] for row in fresh["entities"]],
+                             [row["physics_body"] for row in body_page["entities"]])
             self.assertNotEqual(restarted["session_id"], session)
             self.assertEqual(restarted["tick"], "0")
             # An old stop cannot close a newer session.
             self.rpc_error(client.call("scene.physics", stop), "conflict")
             self.assertEqual(client.result("scene.physics", {"op": "status"})["session_id"], restarted["session_id"])
             self.rpc_error(client.call("scene.physics", remove), "conflict")
+            repeated = client.result("scene.physics", {**step, "session_id": restarted["session_id"]})
+            self.assertEqual(repeated["events"], stepped["events"])
+            self.assertEqual(repeated["script_logs"], stepped["script_logs"])
             # Dirty close destroys the live preview before releasing the project writer.
             client.result("project.close", {"unsaved": "discard", "expected_revision": source["revision"]})
             client.result("project.open", {"path": "FeatureWorld.sharkproject"})
@@ -411,6 +438,26 @@ end
                 "fields": ["rigid_body", "transform"]})["entities"][0]
             self.assertEqual(restored["rigid_body"], body)
             self.assertEqual(restored["transform"]["local"], pose)
+
+            # A manual Save during play publishes only the current authored edit.
+            self.edit(client, {"type": "set_name", "entity_id": ENTITY, "name": "Edited at rest"})
+            replay = client.result("scene.physics", {**start, "owner_scope": reopened["owner_scope"],
+                "expected_generation": reopened["generation"],
+                "expected_revision": client.result("project.status")["revision"]})
+            play_id = replay["session_id"]
+            self.assertTrue(client.result("scene.physics", {**step, "session_id": play_id})["success"])
+            self.assertTrue(client.result("scene.physics", {**remove, "session_id": play_id})["success"])
+            live = client.result("scene.physics", {"op": "status"})
+            self.rpc_error(client.call("scene.save", {"expected_revision": live["runtime_revision"]}), "conflict")
+            self.assertEqual(self.scene_path.read_bytes(), saved_bytes)
+            self.save(client)
+            self.assertEqual(client.result("scene.physics", {"op": "status"}), live)
+            client.result("scene.physics", {"op": "stop", "session_id": play_id})
+            saved = json.loads(self.scene_path.read_bytes())
+            actor = next(row["components"] for row in saved["entities"] if row["entity_id"] == ENTITY)
+            self.assertEqual(actor["shark.name"]["value"], "Edited at rest")
+            self.assertEqual(actor["shark.transform"]["translation"], pose["translation"])
+            self.assertEqual(actor["shark.rigid_body"]["mass"], body["mass"])
             client.finish()
 
     def test_physics_query_overflow_has_no_partial_result(self):
@@ -538,6 +585,7 @@ function on_destroy() shark.log.info('destroy') end
                         "expected_revision": source["revision"], "camera": pipes.ENTITIES[0],
                         "target": {"id": "script-failure", "side": "client"}}
 
+            before = client.result("scene.physics", {"op": "status"})
             failed = client.call("scene.physics", start_request())
             self.rpc_error(failed)
             context = failed["error"]["data"]["context"]
@@ -552,7 +600,7 @@ function on_destroy() shark.log.info('destroy') end
             self.rpc_error(failed)
             context = failed["error"]["data"]["context"]
             self.assertEqual((context["path"], context["entity_id"]), (path, CHILD))
-            self.assertFalse(client.result("scene.physics", {"op": "status"})["active"])
+            self.assertEqual(client.result("scene.physics", {"op": "status"}), before)
             # The next start must acquire ownership even after earlier init succeeded.
             for program in ("function on_fixed_update() error('script failure') end\n",
                             "function on_fixed_update() while true do end end\n"):
@@ -587,7 +635,12 @@ function on_destroy() shark.log.info('destroy') end
             client.result("scene.physics", {"op": "stop", "session_id": started["session_id"]})
 
             token = client.result("text.write", {"path": path,
-                "text": "function on_fixed_update() shark.log.info('recovered') end\n",
+                "text": """function on_fixed_update() shark.log.info('recovered') end
+function on_destroy()
+    shark.log.info(shark.entity.name())
+    if shark.entity.name() == 'Fault child' then error('destroy failure') end
+end
+""",
                 "expected_revision": token})["revision"]
             recovered = client.result("scene.physics", start_request())
             step = {"op": "step", "session_id": recovered["session_id"],
@@ -595,7 +648,15 @@ function on_destroy() shark.log.info('destroy') end
             result = client.result("scene.physics", step)
             self.assertTrue(result["success"], result)
             self.assertEqual([row["message"] for row in result["script_logs"]], ["recovered", "recovered"])
-            client.result("scene.physics", {"op": "stop", "session_id": recovered["session_id"]})
+            stop = {"op": "stop", "session_id": recovered["session_id"]}
+            released = client.result("scene.physics", stop)
+            self.assertTrue(released["success"])
+            self.assertEqual([row["message"] for row in released["script_logs"]],
+                             ["Fault child", "Fault actor"])
+            self.assertEqual([row["context"]["entity_id"] for row in released["script_errors"]], [CHILD])
+            self.assertEqual(released["script_discarded"], 0)
+            self.assertEqual(client.result("scene.physics", stop), released)
+            self.assertEqual(client.result("scene.physics", {"op": "status"})["scripts"], 0)
             self.assertEqual(client.result("project.status"), source)
             self.assertEqual(client.result("scene.history"), history)
             self.assertEqual(self.scene_path.read_bytes(), saved_bytes)

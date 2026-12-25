@@ -54,7 +54,15 @@ native interactive checks to [BL-20D-UI-01](docs/backlog.md#deferred-items) and
 authorized 20e; unperformed checks remain NOT_RUN and full REQ-20 stays NOT_RUN.
 Preserve prior evidence and failures.
 
-**Current handoff: [M06g, character acceptance](docs/handoffs/M06g-character-acceptance.md).**
+**Current handoff: [22a, offline play lifecycle](docs/handoffs/22a-play-lifecycle.md).**
+Follow the [play mode plan](docs/roadmap/play-mode-plan.md),
+[preview contract](docs/physics-preview.md) and [ADR 0077](docs/architecture/0077-offline-play-lifecycle.md).
+Use one retained PlaySession. Save takes the authored revision. Discard scripts,
+physics and runtime Scene in order. Keep original start, operation and Stop
+receipts and the project write guards. 22b owns offline timing and controls.
+Full REQ-22 stays NOT_RUN. Manual UI testing remains paused.
+
+The [M06g handoff](docs/handoffs/M06g-character-acceptance.md) remains applicable.
 Use the [shared profile](docs/character-authoring.md) and [ADR 0076](docs/architecture/0076-character-authoring-and-crowds.md).
 Keep character settings on the existing sidecar. Resolve clips, sockets and LOD
 from a fresh client import. Preview and capture never change gameplay or Scene
