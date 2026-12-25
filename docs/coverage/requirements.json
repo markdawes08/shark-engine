@@ -560,7 +560,7 @@
       "planned_fixture": "FeatureWorld/InputActions, FeatureWorld/RuntimeHud, RecordedInputParity, InputFocusIsolation, HudResize and ExportedHud fixtures.",
       "verification": {
         "status": "NOT_RUN",
-        "reason": "23a and 23b connect named actions, bindings, replay, focused Editor play, terminal injection and client Lua. 23c packages enabled client scripts and validates their source closure during CPU inspection. 23d runs validated scripts through the shared offline simulation and checks recorded input parity with Editor play. 23e adds shared HUD values, terminal discovery, resize-aware text and licensed font packaging. Full REQ-23 stays NOT_RUN pending native controls and connected acceptance. See docs/roadmap/input-hud-plan.md."
+        "reason": "23a and 23b connect named actions, bindings, replay, focused Editor play, terminal injection and client Lua. 23c packages enabled client scripts and validates their source closure during CPU inspection. 23d runs validated scripts through the shared offline simulation and checks recorded input parity with Editor play. 23e adds shared HUD values, terminal discovery, resize-aware text and licensed font packaging. 23f passed automated replay, focus, live resize and isolated HUD checks. Full REQ-23 stays NOT_RUN for deferred native interaction under BL-23B-UI-01, BL-23D-UI-01 and BL-23E-UI-01. See docs/handoffs/23f-input-hud-acceptance.md."
       }
     },
     {
@@ -1018,9 +1018,9 @@
         "requirement_ids": ["REQ-23"],
         "test_ids": ["shark.client.scene-viewport", "shark.client.gui-draw", "shark.editor.physics", "shark.editor.gui-adapter", "shark.tooling.runtime-package"],
         "test_sources": ["tests/client_scene_viewport_tests.cpp", "tests/gui_draw_tests.cpp", "tests/runtime_play_parity_tests.cpp", "tests/editor_gizmo_gui_tests.cpp", "tools/tests/test_runtime_package.py"],
-        "fixtures": ["engine/client/src/play_hud.cpp", "engine/client/src/graphics_scene.cpp", "assets/fonts/SharkFive/glyphs.inc", "assets/fonts/SharkFive/LICENSE.txt", "assets/fonts/SharkFive/provenance.json", "docs/play-hud.md"],
+        "fixtures": ["engine/client/src/play_hud.cpp", "engine/client/src/graphics_scene.cpp", "assets/fonts/SharkFive/glyphs.inc", "assets/fonts/SharkFive/LICENSE.txt", "assets/fonts/SharkFive/provenance.json", "tests/runtime_scene_lifecycle.cpp", "docs/play-hud.md"],
         "fixture_reason": "Check simultaneous labels, narrow signed scores, resize bounds, depth policy, GUI reuse, recorded playback and exact packaged font provenance.",
-        "external_fixture_reason": "FeatureWorld covers HUD values through Lua and terminal play. Physical layout, GPU color and depth readback and isolated Runtime notices need a client viewport and real package. See docs/handoffs/23e-play-hud.md.",
+        "external_fixture_reason": "FeatureWorld covers HUD values through Lua and terminal play. The native package lifecycle fixture compares color and depth before and after live resize. Isolated Release launches verify the same HUD and font notices. See docs/handoffs/23f-input-hud-acceptance.md.",
         "featureworld_cases": []
       },
       {
@@ -3364,7 +3364,7 @@
           "tools/runtime_scene_smoke.py",
           "docs/runtime-scenes.md"
         ],
-        "fixture_reason": "23d checks packaged simulation, frame replay, fault cleanup and Editor parity. See docs/handoffs/23d-packaged-runtime-play.md for separate Release deployment and GPU readback. Runtime reads bounded explicit prepared files with complete-candidate publication and no source importer dependency. Actual Runtime processes display prepared FeatureWorld, fresh built-in cube/plane and a licensed imported scene; independent images check geometry/depth. Connected native lifetime checks cover rejected candidate replacement, visible deletion, fresh-incarnation reload, resize and retained snapshots. CPU checks alone establish no GPU behavior."
+        "fixture_reason": "23f adds live HUD resizing and DPI-aware checks of all seven scene lifecycle phases. 23d checks packaged simulation, frame replay, fault cleanup and Editor parity. See docs/handoffs/23d-packaged-runtime-play.md for separate Release deployment and GPU readback. Runtime reads bounded explicit prepared files with complete-candidate publication and no source importer dependency. Actual Runtime processes display prepared FeatureWorld, fresh built-in cube/plane and a licensed imported scene; independent images check geometry/depth. Connected native lifetime checks cover rejected candidate replacement, visible deletion, fresh-incarnation reload, resize and retained snapshots. CPU checks alone establish no GPU behavior."
       },
       {
         "id": "tools.client-export-content",
@@ -4045,7 +4045,7 @@
           "docs/physics-acceptance.md",
           "docs/architecture/0049-editor-physics-preview.md"
         ],
-        "fixture_reason": "23d compares the shared Core simulation across Editor play and a staged package using the same recorded input. Play input shares the retained operation identity and advances at fixed ticks. The retained project owner captures a fresh prepared runtime Scene with frozen client assets and bounded native physics. Portable editor adapters and real terminal pipes independently check gravity, trigger enter/removal exit, bounded queries, original operation replay, stale/expired scopes, source/history/file preservation, stop/restart and close/reopen cleanup. 22a checks VM, pose and contact reset across fresh runtime Scenes and verifies cleanup after a failed destroy callback. 22b checks blocked time, bounded catch-up, paused single step, pose continuity on resume and session-owned timing. 22c checks the shared trace, headless ImGui controls, prepublication errors and lost Start, step and Stop replies. Inspector fixtures check all body fields, atomic pose/settings edits, validation, undo/redo and saved-state restoration. 22d runs FeatureWorld play with a dirty body and script, failed initialization, exact retries and restart. A separate two-client loopback fixture drives the Editor adapter during live prediction, snapshot delivery and recovery.",
+        "fixture_reason": "23f replays nine ticks twice in Editor play and a staged package, then checks named input through the terminal protocol. Play input shares the retained operation identity and advances at fixed ticks. The retained project owner captures a fresh prepared runtime Scene with frozen client assets and bounded native physics. Portable editor adapters and real terminal pipes independently check gravity, trigger enter/removal exit, bounded queries, original operation replay, stale/expired scopes, source/history/file preservation, stop/restart and close/reopen cleanup. 22a checks VM, pose and contact reset across fresh runtime Scenes and verifies cleanup after a failed destroy callback. 22b checks blocked time, bounded catch-up, paused single step, pose continuity on resume and session-owned timing. 22c checks the shared trace, headless ImGui controls, prepublication errors and lost Start, step and Stop replies. Inspector fixtures check all body fields, atomic pose/settings edits, validation, undo/redo and saved-state restoration. 22d runs FeatureWorld play with a dirty body and script, failed initialization, exact retries and restart. A separate two-client loopback fixture drives the Editor adapter during live prediction, snapshot delivery and recovery.",
         "featureworld_cases": ["featureworld.play-lifecycle"]
       }
     ],
@@ -7626,7 +7626,7 @@
         "test_ids": ["shark.core.script-runtime", "shark.tools.featureworld", "shark.tools.featureworld-process", "shark.tools.authoring-editing-process", "shark.editor.physics"],
         "test_sources": ["tests/script_runtime_tests.cpp", "tests/feature_world_tests.cpp", "tools/tests/test_feature_world_process.py", "tools/tests/test_authoring_editing_process.py", "tests/editor_physics_tests.cpp", "tests/runtime_play_parity_tests.cpp"],
         "fixtures": ["engine/core/src/lua_vm.cpp", "engine_tools/src/feature_world.cpp", "docs/input-actions.md", "docs/script-runtime.md"],
-        "fixture_reason": "Client fixed callbacks inspect copied action levels and edges from recorded ticks. 23d compares score and contact logs from the same input in Editor and Runtime. Direct and retained host checks cover invalid context, pause, cancellation and exact retries.",
+        "fixture_reason": "Client fixed callbacks inspect copied action levels and edges from recorded ticks. 23f checks scores, contact delivery and poses through restart, focus loss and fresh sessions in Editor, Runtime and the terminal protocol. Direct and retained host checks cover invalid context, pause, cancellation and exact retries.",
         "featureworld_cases": ["featureworld.input-actions"]
       },
       {

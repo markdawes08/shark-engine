@@ -61,6 +61,23 @@ class RuntimeSceneSmokeTests(unittest.TestCase):
                     (root / "depth.f64").write_bytes(struct.pack(f"<{len(depths)}d", *depths))
                     self.assertEqual(smoke.inspect_capture(case, root, UUID, result)[1]["bad_depth_pixels"], 1)
 
+    def test_scaled_capture_requires_independently_expected_dpi(self):
+        self.assertEqual(smoke.extent(144, 200, 144), (300, 216))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            scaled = report("featureworld")
+            scaled.update(width=240, height=180)
+            result = capture(root, "featureworld", scaled)
+            with self.assertRaises(ValueError):
+                smoke.inspect_capture("featureworld", root, UUID, result)
+            with self.assertRaises(ValueError):
+                smoke.inspect_capture("featureworld", root, UUID, result, dpi=144)
+            reference = smoke.reference("featureworld", 240, 180)
+            (root / "color.rgba").write_bytes(reference.color)
+            (root / "depth.f64").write_bytes(struct.pack("<43200d", *reference.depth))
+            _, comparison = smoke.inspect_capture("featureworld", root, UUID, result, dpi=144)
+            self.assertEqual(comparison["status"], "PASS")
+
     def test_device_validation_completion_and_format_fail_closed(self):
         baseline = report("featureworld")
         changes = (("validation", "off"), ("adapter_uuid", "d" * 32), ("warnings", 1),

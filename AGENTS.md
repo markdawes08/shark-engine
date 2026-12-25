@@ -54,14 +54,20 @@ native interactive checks to [BL-20D-UI-01](docs/backlog.md#deferred-items) and
 authorized 20e; unperformed checks remain NOT_RUN and full REQ-20 stays NOT_RUN.
 Preserve prior evidence and failures.
 
-**Current handoff: [23e, play HUD](docs/handoffs/23e-play-hud.md).**
+**Current handoff: [23f, input and HUD acceptance](docs/handoffs/23f-input-hud-acceptance.md).**
+Automated acceptance passed across Editor play, Runtime and the terminal
+protocol. Keep named input and HUD state local to each play session.
+The native scene smoke takes an independent expected display DPI. At 150%
+use `--dpi 144`. Manual interaction stays deferred under BL-23B-UI-01,
+BL-23D-UI-01 and BL-23E-UI-01. Full REQ-23 stays NOT_RUN.
+Assignment 24, audio components and script control, is next in manifest order.
+
+The [23e handoff](docs/handoffs/23e-play-hud.md) remains applicable.
 Follow [ADR 0083](docs/architecture/0083-play-hud.md) and the
 [HUD contract](docs/play-hud.md). Keep the last complete client display
 through faults, combine manual pause at the host and preserve original
 terminal receipts. Use the same final depth-preserving overlay in both
 viewports. Keep Shark Five source, pinned provenance and notices together.
-Next is [23f](docs/roadmap/input-hud-plan.md), connected acceptance.
-Manual UI stays paused and REQ-23 stays NOT_RUN.
 
 The [23d handoff](docs/handoffs/23d-packaged-runtime-play.md) remains applicable.
 Follow [ADR 0082](docs/architecture/0082-packaged-runtime-play.md) and the

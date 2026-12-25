@@ -1,4 +1,6 @@
+#include <shark/client/runtime_play.hpp>
 #include <shark/client/scene_launch.hpp>
+#include <shark/content_digest.hpp>
 #include <shark/time.hpp>
 
 #include "probes/graphics/report.hpp"
@@ -73,6 +75,7 @@ OffscreenReadback present(GraphicsDevice& graphics, const SceneViewportRequest& 
                           bool install = true) {
     bool installed = !install;
     SteadyMonotonicClock clock;
+    WindowExtent observed{};
     for (std::uint32_t attempt = 0; attempt < 120; ++attempt) {
         const auto frame = take(graphics.poll_window());
         require(!frame.state.close_requested && !frame.diagnostics.window_error &&
@@ -80,7 +83,8 @@ OffscreenReadback present(GraphicsDevice& graphics, const SceneViewportRequest& 
                     frame.diagnostics.invalid_window_events == 0 &&
                     frame.diagnostics.rejected_input_events == 0,
                 "Unexpected window event or close during scene lifecycle");
-        if (frame.state.framebuffer == request.extent && !frame.state.iconified) {
+        observed = frame.state.framebuffer;
+        if (observed == request.extent && !frame.state.iconified) {
             if (!installed) {
                 take(graphics.set_presentation_scene(request, true));
                 installed = true;
@@ -105,9 +109,12 @@ OffscreenReadback present(GraphicsDevice& graphics, const SceneViewportRequest& 
         // the existing monotonic wait rather than a separate fixture scheduler.
         take(clock.wait_for(std::chrono::milliseconds{10}));
     }
-    throw Failure{{ErrorCode::execution_failed,
-                   "Scene lifecycle presentation did not complete within 120 event passes",
-                   {"runtime.scene.lifecycle.present"}}};
+    throw Failure{
+        {ErrorCode::execution_failed,
+         "Scene lifecycle presentation did not complete within 120 event passes. Expected " +
+             std::to_string(request.extent.width) + "x" + std::to_string(request.extent.height) +
+             ", observed " + std::to_string(observed.width) + "x" + std::to_string(observed.height),
+         {"runtime.scene.lifecycle.present"}}};
 }
 
 std::uint64_t foreground(const OffscreenReadback& pixels) {
@@ -124,19 +131,129 @@ void same_image(const OffscreenReadback& first, const OffscreenReadback& next) {
             "Same-device reload or restoration changed the completed scene image");
 }
 
+void finish(GraphicsDevice& graphics, const GraphicsAdapter& adapter, Array phases,
+            std::uint64_t presentations, Object report) {
+    take(graphics.close());
+    const auto stats = take(graphics.presentation_stats());
+    const auto diagnostics = take(graphics.diagnostics());
+    const auto viewport = take(graphics.scene_viewport_stats());
+    require(stats.closed && !stats.active && !stats.faulted && stats.in_flight == 0 &&
+                stats.completed == stats.submitted && stats.presented == presentations &&
+                stats.generation == stats.retired_generations && stats.generation >= 3,
+            "Scene lifecycle did not retire every presentation owner");
+    require(diagnostics.warnings == 0 && diagnostics.errors == 0 && diagnostics.dropped == 0,
+            "Scene lifecycle reported native validation diagnostics");
+    require(!viewport.pending && viewport.live_target_resources == 0,
+            "Scene lifecycle retained an unexpected offscreen target");
+    report.insert({{"status", "PASS"},
+                   {"adapter_uuid", adapter.uuid},
+                   {"adapter_name", adapter.name},
+                   {"driver_name", adapter.driver_name},
+                   {"driver_info", adapter.driver_info},
+                   {"driver_version", adapter.driver_version},
+                   {"validation", "required"},
+                   {"checks", checks},
+                   {"phases", std::move(phases)},
+                   {"submitted", stats.submitted},
+                   {"completed", stats.completed},
+                   {"presented", stats.presented},
+                   {"generations", stats.generation},
+                   {"retired_generations", stats.retired_generations},
+                   {"in_flight", stats.in_flight},
+                   {"closed", stats.closed},
+                   {"warnings", diagnostics.warnings},
+                   {"errors", diagnostics.errors},
+                   {"dropped", diagnostics.dropped}});
+    emit(std::move(report));
+}
+
+// The scripted fixture switches from an initial score to all four labels on
+// tick zero. Keep this same simulation alive while replacing the swapchain.
+void run_hud(const SceneLaunchOptions& options) {
+    auto play = take(RuntimePlay::open(options.package));
+    require(play->hud() == PlayHud{-10}, "Expected the initial scripted HUD");
+    auto input = take(InputActions::create(default_play_actions));
+    take(play->step(take(input.inject(0))));
+    constexpr PlayHud expected{120, true, true, true};
+    require(play->hud() == expected, "The packaged script did not enable all HUD labels");
+
+    constexpr WindowExtent small{240, 180}, large{960, 720};
+    GraphicsConfig config;
+    config.adapter_uuid = options.adapter_uuid;
+    config.validation = GraphicsValidation::required;
+    config.window = {"Shark Runtime HUD resize", small, true, true};
+    auto graphics = take(GraphicsDevice::create(config));
+    const auto adapter = take(graphics->adapter());
+    require(adapter.uuid == options.adapter_uuid, "Lifecycle selected a different graphics device");
+    Array phases;
+    const auto render = [&](const char* phase, WindowExtent extent) {
+        take(graphics->resize(extent));
+        const auto scene = extract(play->content(), play->startup().camera, extent);
+        const auto& vertex = play->vertex_shader();
+        const auto& pixel = play->pixel_shader();
+        const auto base =
+            present(*graphics, take(make_scene_viewport_request(scene, vertex, pixel)));
+        auto pixels =
+            present(*graphics, take(make_play_viewport_request(scene, vertex, pixel, play->hud())));
+        const auto occupied = foreground(pixels);
+        require(occupied > 32 && base.depth == pixels.depth && base.rgba8 != pixels.rgba8,
+                "HUD must change color while retaining the visible scene depth");
+        // Compare the entire image to the independent same-device Runtime
+        // capture without retaining a second set of raw framebuffers.
+        phases.emplace_back(Object{
+            {"phase", phase},
+            {"width", extent.width},
+            {"height", extent.height},
+            {"foreground_pixels", occupied},
+            {"color_sha256", take(sha256(std::as_bytes(std::span{pixels.rgba8}))).to_hex()},
+            {"depth_f32_sha256", take(sha256(std::as_bytes(std::span{pixels.depth}))).to_hex()}});
+        return pixels;
+    };
+    const auto baseline = render("baseline", small);
+    render("resized", large);
+    same_image(baseline, render("restored", small));
+    require(play->completed_ticks() == 1 && play->hud() == expected,
+            "Rendering changed the simulation or HUD");
+    take(play->stop());
+    finish(*graphics, adapter, std::move(phases), 6, {{"event", "runtime-hud-lifecycle-complete"}});
+}
+
 void run(const SceneLaunchOptions& options) {
-    require(options.camera.has_value() && !options.adapter_uuid.empty() &&
-                options.validation == GraphicsValidation::required,
-            "Scene lifecycle requires an explicit camera, device and required validation");
+    require(!options.adapter_uuid.empty() && options.validation == GraphicsValidation::required,
+            "Scene lifecycle requires an explicit device and required validation");
     require(!options.frames && !options.duration && options.capture_directory.empty(),
             "Scene lifecycle owns its bounded phases; launch capture/time options do not apply");
+    if (!options.package.empty())
+        return run_hud(options);
+    require(options.camera.has_value(), "Scene lifecycle requires an explicit camera");
     auto loaded = take(load_scene_content(options.content));
     const auto vertex = take(load_shader_artifact(options.vertex_shader, ShaderStage::vertex,
                                                   ShaderInterface::scene_unlit));
     const auto pixel = take(load_shader_artifact(options.pixel_shader, ShaderStage::pixel,
                                                  ShaderInterface::scene_unlit));
-    constexpr WindowExtent original_extent{160, 120};
-    constexpr WindowExtent resized_extent{200, 144};
+    GraphicsConfig config;
+    config.adapter_uuid = options.adapter_uuid;
+    config.validation = GraphicsValidation::required;
+    config.window = {"Shark Runtime scene lifetime", {160, 120}, true, true};
+#if defined(SHARK_RUNTIME_SCENE_NATIVE)
+    client::detail::NativeGraphicsTestControl control;
+    auto graphics = take(client::detail::create_graphics(
+        config, client::detail::make_fault_graphics_backend(control)));
+#else
+    auto graphics = take(GraphicsDevice::create(config));
+#endif
+    const auto adapter = take(graphics->adapter());
+    require(adapter.uuid == options.adapter_uuid, "Lifecycle selected a different graphics device");
+    // GLFW scales the initial client area. Subsequent resize commands
+    // take physical pixels, so apply the same scale to both logical sizes.
+    const auto scale = take(graphics->window_state()).scale;
+    const auto scaled = [&](WindowExtent logical) {
+        return WindowExtent{
+            static_cast<std::uint32_t>(static_cast<float>(logical.width) * scale.x),
+            static_cast<std::uint32_t>(static_cast<float>(logical.height) * scale.y)};
+    };
+    const auto original_extent = scaled(config.window.content);
+    const auto resized_extent = scaled({200, 144});
     auto retained = extract(*loaded, *options.camera, original_extent);
     require(retained.records().size() == 1,
             "Lifecycle input must have exactly one visible mesh entity and a separate camera");
@@ -145,19 +262,6 @@ void run(const SceneLaunchOptions& options) {
     require(entity != camera, "Lifecycle fixture camera must survive the visible mesh deletion");
     const auto incarnation = take(loaded->scene().stats()).instance;
 
-    GraphicsConfig config;
-    config.adapter_uuid = options.adapter_uuid;
-    config.validation = GraphicsValidation::required;
-    config.window = {"Shark Runtime scene lifetime", original_extent, true, true};
-#if defined(SHARK_RUNTIME_SCENE_NATIVE)
-    detail::NativeGraphicsTestControl control;
-    auto graphics =
-        take(detail::create_graphics(config, detail::make_fault_graphics_backend(control)));
-#else
-    auto graphics = take(GraphicsDevice::create(config));
-#endif
-    const auto adapter = take(graphics->adapter());
-    require(adapter.uuid == options.adapter_uuid, "Lifecycle selected a different graphics device");
     Array phases;
     const auto render = [&](const char* phase, const RenderScene& scene) {
         const auto request = take(make_scene_viewport_request(scene, vertex, pixel));
@@ -182,7 +286,7 @@ void run(const SceneLaunchOptions& options) {
     candidate.draws.clear();
     candidate.indices.clear();
     candidate.vertices.clear();
-    control.fault = detail::NativeGraphicsFault::window_draw_partial_creation;
+    control.fault = client::detail::NativeGraphicsFault::window_draw_partial_creation;
     control.armed = true;
     const auto rejected = graphics->set_presentation_scene(candidate, true);
     require(!rejected && rejected.error().code == ErrorCode::execution_failed && control.fired,
@@ -241,41 +345,11 @@ void run(const SceneLaunchOptions& options) {
     loaded.reset();
     const auto historical = render("retained-snapshot", retained);
     same_image(baseline, historical);
-    take(graphics->close());
-    const auto stats = take(graphics->presentation_stats());
-    const auto diagnostics = take(graphics->diagnostics());
-    const auto viewport = take(graphics->scene_viewport_stats());
-    require(stats.closed && !stats.active && !stats.faulted && stats.in_flight == 0 &&
-                stats.completed == stats.submitted && stats.presented == 7 &&
-                stats.generation == stats.retired_generations && stats.generation >= 3,
-            "Scene lifecycle did not retire every presentation owner");
-    require(diagnostics.warnings == 0 && diagnostics.errors == 0 && diagnostics.dropped == 0,
-            "Scene lifecycle reported native validation diagnostics");
-    require(!viewport.pending && viewport.live_target_resources == 0,
-            "Scene lifecycle retained an unexpected offscreen target");
-    emit({{"event", "runtime-scene-lifecycle-complete"},
-          {"status", "PASS"},
-          {"adapter_uuid", adapter.uuid},
-          {"adapter_name", adapter.name},
-          {"driver_name", adapter.driver_name},
-          {"driver_info", adapter.driver_info},
-          {"driver_version", adapter.driver_version},
-          {"validation", "required"},
-          {"replacement_rejection", Object{{"fault", "window_draw_partial_creation"},
-                                           {"fired", true},
-                                           {"old_frame_preserved", true}}},
-          {"checks", checks},
-          {"phases", std::move(phases)},
-          {"submitted", stats.submitted},
-          {"completed", stats.completed},
-          {"presented", stats.presented},
-          {"generations", stats.generation},
-          {"retired_generations", stats.retired_generations},
-          {"in_flight", stats.in_flight},
-          {"closed", stats.closed},
-          {"warnings", diagnostics.warnings},
-          {"errors", diagnostics.errors},
-          {"dropped", diagnostics.dropped}});
+    finish(*graphics, adapter, std::move(phases), 7,
+           {{"event", "runtime-scene-lifecycle-complete"},
+            {"replacement_rejection", Object{{"fault", "window_draw_partial_creation"},
+                                             {"fired", true},
+                                             {"old_frame_preserved", true}}}});
 }
 } // namespace
 

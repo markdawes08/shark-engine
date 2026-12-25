@@ -14,9 +14,10 @@ focused play and terminal input to client Lua. [23c](../handoffs/23c-client-scri
 packages client scripts for CPU inspection. [23d](../handoffs/23d-packaged-runtime-play.md)
 runs them in Runtime and checks recorded input against Editor play.
 [23e](../handoffs/23e-play-hud.md) adds shared [HUD values and text](../play-hud.md)
-with packaged font notices. Full REQ-23 stays NOT_RUN pending
-[native controls](../backlog.md#deferred-items) and
-[connected acceptance](../roadmap/input-hud-plan.md).
+with packaged font notices. [23f](../handoffs/23f-input-hud-acceptance.md)
+checks repeated play, terminal parity, live resizing and an isolated export
+on both GPUs. Full REQ-23 stays NOT_RUN pending
+[native controls and HUD interaction](../backlog.md#deferred-items).
 
 [22a](../handoffs/22a-play-lifecycle.md) extends the existing physics preview
 and terminal method with separate runtime revisions and verified cleanup.

@@ -22,7 +22,7 @@ from process_runner import ProcessResult, run_process
 from toolchain_report import ROOT, collect
 
 CASES = ("featureworld", "fresh", "imported")
-# Keep the requested client area above the Windows decorated-window minimum.
+# Logical window size. The native check uses a separately specified display DPI.
 WIDTH, HEIGHT = 160, 120
 TIMEOUT_SECONDS = 30
 require = raster.require
@@ -34,38 +34,43 @@ def camera(case: str) -> str:
     return ("20000000" if case == "featureworld" else "13e00000") + "-0000-4000-8000-000000000004"
 
 
+def extent(dpi: int, width: int = WIDTH, height: int = HEIGHT) -> tuple[int, int]:
+    require(integer(dpi, 480) and dpi >= 96, "Expected Windows display DPI from 96 through 480")
+    return width * dpi // 96, height * dpi // 96
+
+
 @lru_cache(maxsize=3)
-def reference(case: str) -> raster.Reference:
+def reference(case: str, width: int = WIDTH, height: int = HEIGHT) -> raster.Reference:
     """Fixed source geometry and camera, independent of engine matrices/reports."""
     require(case in CASES, "Unknown Runtime scene case")
     # Orthographic camera, near=1/far=9. Cube front faces are half a unit
     # nearer than their centers; the plane rotates +90 degrees about X.
     if case == "featureworld":
-        height = 3.
+        ortho_height = 3.
         shapes = ((((-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5)), .1875),)
     elif case == "fresh":
-        height = 4.
+        ortho_height = 4.
         shapes = ((((-1.5, -.5), (-.5, -.5), (-.5, .5), (-1.5, .5)), .3125),
                   (((.25, -.75), (1.75, -.75), (1.75, .75), (.25, .75)), .375))
     else:
-        height = 3.
+        ortho_height = 3.
         shapes = ((((-1., -1.), (1., -1.), (-1., 1.)), .25),)
-    count = WIDTH * HEIGHT
+    count = width * height
     color = bytearray((0, 0, 0, 255) * count)
     depth = [1.] * count
     checked = [True] * count
     for shape, z in shapes:
-        vertices = [raster.snap_vertex(((x / (height * WIDTH / HEIGHT) + .5) * WIDTH,
-                                        (.5 - y / height) * HEIGHT, z, 1.)) for x, y in shape]
+        vertices = [raster.snap_vertex(((x / (ortho_height * width / height) + .5) * width,
+                                        (.5 - y / ortho_height) * height, z, 1.)) for x, y in shape]
         triangles = ((0, 1, 2), (0, 2, 3)) if len(shape) == 4 else ((0, 1, 2),)
         for triangle in triangles:
             a, b, c = (vertices[index] for index in triangle)
             area = raster.edge(a, b, c)
             lengths = [math.hypot(q[0] - p[0], q[1] - p[1])
                        for p, q in ((b, c), (c, a), (a, b))]
-            for y in range(HEIGHT):
-                for x in range(WIDTH):
-                    pixel = y * WIDTH + x
+            for y in range(height):
+                for x in range(width):
+                    pixel = y * width + x
                     weights = [raster.edge(p, q, (x + .5, y + .5)) / area
                                for p, q in ((b, c), (c, a), (a, b))]
                     distances = [weight * abs(area) / length
@@ -79,7 +84,7 @@ def reference(case: str) -> raster.Reference:
     background = sum(ok and value == 1 for ok, value in zip(checked, depth, strict=True))
     require(foreground + background >= count * .8 and foreground >= count * .03,
             "Reference lacks checked foreground/background")
-    return raster.Reference(WIDTH, HEIGHT, bytes(color), tuple(depth), tuple(checked),
+    return raster.Reference(width, height, bytes(color), tuple(depth), tuple(checked),
                             foreground, background, 0)
 
 
@@ -118,9 +123,11 @@ def prepare(executable: Path, output: Path) -> ProcessResult:
     return result
 
 
-def inspect_capture(case: str, output: Path, device: str, result: ProcessResult) -> tuple[dict, dict]:
+def inspect_capture(case: str, output: Path, device: str, result: ProcessResult,
+                    dpi: int = 96) -> tuple[dict, dict]:
     require(result.returncode == 0 and not result.stderr and not result.timed_out and
             not result.cleanup_errors, "Runtime failed, timed out or emitted diagnostics")
+    width, height = extent(dpi)
     report = read_json(output / "report.json")
     require(json.loads(result.stdout, object_pairs_hook=unique_object,
                        parse_constant=reject_constant, parse_float=finite_float) == report,
@@ -128,7 +135,7 @@ def inspect_capture(case: str, output: Path, device: str, result: ProcessResult)
     require(report.get("event") == "runtime-scene-complete" and
             report.get("adapter_uuid") == device and report.get("validation") == "required",
             "Runtime did not use selected validated GPU")
-    require(report.get("width") == WIDTH and report.get("height") == HEIGHT and
+    require(report.get("width") == width and report.get("height") == height and
             report.get("rendered_frames") == 2, "Runtime did not present requested frames/extent")
     require(report.get("draw_count") == (2 if case == "fresh" else 1) and
             report.get("mesh_instances") == (2 if case == "fresh" else 1) and
@@ -151,12 +158,12 @@ def inspect_capture(case: str, output: Path, device: str, result: ProcessResult)
             "Capture format changed")
     require({path.name for path in output.iterdir()} == {"report.json", "color.rgba", "depth.f64"},
             "Capture has unexpected files")
-    require((output / "color.rgba").stat().st_size == WIDTH * HEIGHT * 4 and
-            (output / "depth.f64").stat().st_size == WIDTH * HEIGHT * 8, "Wrong capture extent/format")
+    require((output / "color.rgba").stat().st_size == width * height * 4 and
+            (output / "depth.f64").stat().st_size == width * height * 8, "Wrong capture extent/format")
     raw = (output / "color.rgba").read_bytes()
-    depths = struct.unpack(f"<{WIDTH * HEIGHT}d", (output / "depth.f64").read_bytes())
+    depths = struct.unpack(f"<{width * height}d", (output / "depth.f64").read_bytes())
     require(all(math.isfinite(value) and 0 <= value <= 1 for value in depths), "Invalid capture depth")
-    comparison = raster.compare_readback(raw, struct.pack(f"<{len(depths)}f", *depths), reference(case))
+    comparison = raster.compare_readback(raw, struct.pack(f"<{len(depths)}f", *depths), reference(case, width, height))
     # All scene factors are white; sRGB encoding preserves these independent
     # endpoints exactly. General sRGB conversion is covered by the cube fixture.
     comparison.update(case=case, color_sha256=sha256(output / "color.rgba"),
@@ -165,7 +172,9 @@ def inspect_capture(case: str, output: Path, device: str, result: ProcessResult)
 
 
 def inspect_lifecycle(result: ProcessResult, device: str, baseline: dict,
-                      baseline_depth: bytes) -> dict:
+                      baseline_depth: bytes, dpi: int = 96) -> dict:
+    width, height = extent(dpi)
+    resized_extent = extent(dpi, 200, 144)
     require(result.returncode == 0 and not result.stderr and not result.timed_out and
             not result.cleanup_errors, "Runtime lifecycle failed, timed out or emitted diagnostics")
     require(len(result.stdout.encode("utf-8")) <= 1024 * 1024, "Lifecycle JSON exceeds limit")
@@ -188,7 +197,7 @@ def inspect_lifecycle(result: ProcessResult, device: str, baseline: dict,
             row.get("retired_generations") == row["generations"] and
             all(integer(row.get(key)) and row[key] == 0 for key in ("warnings", "errors", "dropped")),
             "Lifecycle checks/completion/retirement/diagnostics differ")
-    occupied = sum(value < 1 for value in struct.unpack(f"<{WIDTH * HEIGHT}d", baseline_depth))
+    occupied = sum(value < 1 for value in struct.unpack(f"<{width * height}d", baseline_depth))
     phases = row.get("phases")
     names = ("baseline", "replacement-rejected", "destroyed", "reloaded", "resized",
              "restored", "retained-snapshot")
@@ -198,8 +207,8 @@ def inspect_lifecycle(result: ProcessResult, device: str, baseline: dict,
         empty = name == "destroyed"
         require(isinstance(phase, dict) and set(phase) ==
                 {"phase", "width", "height", "draws", "foreground_pixels"} and
-                phase["phase"] == name and phase["width"] == (200 if resized else WIDTH) and
-                phase["height"] == (144 if resized else HEIGHT) and phase["draws"] == (0 if empty else 1),
+                phase["phase"] == name and (phase["width"], phase["height"]) == (resized_extent if resized else (width, height)) and
+                phase["draws"] == (0 if empty else 1),
                 "Lifecycle phase order, extent or draw count changed")
         foreground = phase["foreground_pixels"]
         require(integer(foreground) and
@@ -216,6 +225,7 @@ def main() -> int:
     parser.add_argument("--lifecycle", type=Path)
     parser.add_argument("--prepared", type=Path)
     parser.add_argument("--device")
+    parser.add_argument("--dpi", type=int, default=96, help="Expected Windows monitor DPI, e.g. 144 at 150%%")
     parser.add_argument("--shaders", type=Path)
     parser.add_argument("--validation-manifest", type=Path)
     parser.add_argument("--build-dir", type=Path)
@@ -241,6 +251,8 @@ def main() -> int:
     started = time.monotonic()
     exit_code = 1
     try:
+        width, height = extent(args.dpi)
+        summary["dpi"] = args.dpi
         executable, lifecycle, prepared = args.runtime.resolve(), args.lifecycle.resolve(), args.prepared.resolve()
         inputs = content_inputs(prepared)
         manifest, vertex, pixel = scene_render_smoke.shader_inputs(args.shaders.resolve())
@@ -271,10 +283,11 @@ def main() -> int:
                    "timed_out": result.timed_out, "cleanup_errors": list(result.cleanup_errors), "errors": []}
             summary["runs"].append(run)
             try:
-                report, comparison = inspect_capture(case, capture, args.device, result)
+                report, comparison = inspect_capture(case, capture, args.device, result, args.dpi)
                 run.update(report=report, comparison=comparison)
-                raster.write_png(output / f"{case}.png", WIDTH, HEIGHT, (capture / "color.rgba").read_bytes())
-                raster.write_png(output / f"{case}-reference.png", WIDTH, HEIGHT, reference(case).color)
+                raster.write_png(output / f"{case}.png", width, height, (capture / "color.rgba").read_bytes())
+                raster.write_png(output / f"{case}-reference.png", width, height,
+                                 reference(case, width, height).color)
                 require(comparison["status"] == "PASS", case + " failed fixed color/depth tolerances")
             except (OSError, ValueError, KeyError, TypeError) as error:
                 run["errors"].append(str(error))
@@ -291,7 +304,7 @@ def main() -> int:
         try:
             run["report"] = inspect_lifecycle(result, args.device,
                                                read_json(output / "featureworld/report.json"),
-                                               (output / "featureworld/depth.f64").read_bytes())
+                                               (output / "featureworld/depth.f64").read_bytes(), args.dpi)
         except (OSError, ValueError, KeyError, TypeError) as error:
             run["errors"].append(str(error))
             summary["errors"].append("lifecycle: " + str(error))

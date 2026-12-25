@@ -7,11 +7,14 @@
 #include <shark/prepared_startup.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
 
 #include <array>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <optional>
+#include <vector>
 
 namespace {
 using namespace shark;
@@ -20,6 +23,7 @@ using namespace shark::editor;
 using namespace shark::tools;
 using namespace std::chrono_literals;
 namespace fs = std::filesystem;
+using Json = nlohmann::json;
 
 template <typename T> T take(Result<T> result) {
     if (!result)
@@ -42,6 +46,7 @@ constexpr std::string_view game = R"lua(
         if jump.repeated then score = score + 2 end
         if jump.released then score = score + 3 end
         if ready and tap.pressed and tap.released then score = score + 100 end
+        if shark.input.action("restart").pressed then score = 0 end
         shark.hud.show(score, false, score >= 100, score >= 100)
         shark.log.info("score=" .. score)
     end
@@ -123,32 +128,13 @@ void stage_game(const fs::path& root, AuthoredEntityId eye, AuthoredEntityId act
     take(validate_export_content_stage(stage, *files));
 }
 
-TEST_CASE("Recorded input drives the same Lua score, contacts and body poses in Editor and Runtime",
-          "[editor-physics]") {
-    Scratch scratch;
-    const AuthoredEntityId eye{take(generate_stable_id())}, actor{take(generate_stable_id())};
-    stage_game(scratch.root, eye, actor);
-    auto project = take(ProjectSession::create(scratch.root / "project", "game.sharkproject"));
-    const auto original = project->state();
-    PhysicsPanel play{*project};
-    take(play.start(eye, original.revision, "development", 0ns));
-    take(play.pause(true, 0ns));
-    auto runtime =
-        take(RuntimePlay::open(scratch.root / "package/bin" / prepared_startup_filename));
-    const auto& scene = runtime->content().scene();
-    const auto body = take(scene.find(actor));
-    const auto compare = [&](ScriptPhase phase, const std::string& expected) {
-        const auto logs = take(runtime->take_logs());
-        REQUIRE(logs.size() == 1);
-        CHECK(logs.front().phase == phase);
-        CHECK(logs.front().message == expected);
-        REQUIRE_FALSE(play.script_details().empty());
-        CHECK(play.script_details().back().ends_with(": " + expected));
-    };
-    compare(ScriptPhase::init, "start");
-    CHECK(runtime->hud() == PlayHud{0});
-    CHECK(play.state().hud == runtime->hud(true));
+struct Frame {
+    InputSnapshot raw;
+    int score;
+    std::vector<Json> input{};
+};
 
+auto record_game() {
     InputState device;
     REQUIRE(device.on_focus(true) == InputEventResult::accepted);
     REQUIRE(device.on_key(Key::space, ButtonAction::press) == InputEventResult::accepted);
@@ -161,35 +147,170 @@ TEST_CASE("Recorded input drives the same Lua score, contacts and body poses in 
             InputEventResult::accepted);
     REQUIRE(device.on_mouse_button(MouseButton::left, ButtonAction::release) ==
             InputEventResult::accepted);
-    const std::array recording{press, held, repeat, device.capture(), device.capture()};
-    constexpr std::array scores{11, 12, 15, 118, 118};
-    auto editor_map = take(ActionBindings::for_play());
-    auto runtime_map = take(ActionBindings::for_play());
-    double previous_y = 0;
+
+    const auto tap = device.capture();
+    const auto idle = device.capture();
+    REQUIRE(device.on_key(Key::r, ButtonAction::press) == InputEventResult::accepted);
+    REQUIRE(device.on_key(Key::r, ButtonAction::release) == InputEventResult::accepted);
+    const auto restart = device.capture();
+    REQUIRE(device.on_key(Key::space, ButtonAction::press) == InputEventResult::accepted);
+    const auto again = device.capture();
+    REQUIRE(device.on_focus(false) == InputEventResult::accepted);
+    const auto lost = device.capture();
+    REQUIRE(device.on_focus(true) == InputEventResult::accepted);
+
+    // Supply the terminal's named changes independently of both physical maps.
+    const auto edge = [](std::string_view action, std::string_view change) {
+        return Json{{"action", action}, {"edge", change}};
+    };
+    return std::array{
+        Frame{press, 11, {edge("jump", "press")}},
+        Frame{held, 12},
+        Frame{repeat, 15, {edge("jump", "repeat")}},
+        Frame{tap,
+              118,
+              {edge("jump", "release"), edge("primary", "press"), edge("primary", "release")}},
+        Frame{idle, 118},
+        Frame{restart, 0, {edge("restart", "press"), edge("restart", "release")}},
+        Frame{again, 11, {edge("jump", "press")}},
+        Frame{lost, 14, {edge("jump", "release")}},
+        Frame{device.capture(), 14}};
+}
+
+TEST_CASE("Recorded gameplay survives replay across Editor, packaged Runtime and terminal",
+          "[editor-physics]") {
+    Scratch scratch;
+    const AuthoredEntityId eye{take(generate_stable_id())}, actor{take(generate_stable_id())};
+    stage_game(scratch.root, eye, actor);
+    auto project = take(ProjectSession::create(scratch.root / "project", "game.sharkproject"));
+    const auto original = project->state();
+    PhysicsPanel play{*project};
+
+    const auto recording = record_game();
+    std::vector<double> heights(recording.size());
+    std::optional<StableId> previous_session;
+    std::uint64_t previous_instance{};
+    for (int run = 0; run < 2; ++run) {
+        CAPTURE(run);
+        take(play.start(eye, original.revision, "development", 0ns));
+        take(play.pause(true, 0ns));
+        auto runtime =
+            take(RuntimePlay::open(scratch.root / "package/bin" / prepared_startup_filename));
+        const auto& scene = runtime->content().scene();
+        REQUIRE(play.state().session_id);
+        CHECK(play.state().session_id != previous_session);
+        previous_session = play.state().session_id;
+        const auto instance = take(scene.stats()).instance;
+        CHECK(instance != previous_instance);
+        previous_instance = instance;
+        const auto body = take(scene.find(actor));
+        const auto compare = [&](ScriptPhase phase, const std::string& expected) {
+            const auto logs = take(runtime->take_logs());
+            REQUIRE(logs.size() == 1);
+            CHECK(logs.front().phase == phase);
+            CHECK(logs.front().message == expected);
+            REQUIRE_FALSE(play.script_details().empty());
+            CHECK(play.script_details().back().ends_with(": " + expected));
+        };
+        compare(ScriptPhase::init, "start");
+        CHECK(runtime->hud() == PlayHud{0});
+        CHECK(play.state().hud == runtime->hud(true));
+
+        auto editor_map = take(ActionBindings::for_play());
+        auto runtime_map = take(ActionBindings::for_play());
+        double previous_y = 0;
+        for (std::size_t tick = 0; tick < recording.size(); ++tick) {
+            CAPTURE(tick);
+            const auto events = take(editor_map.sample(recording[tick].raw));
+            take(play.step(0ns, events));
+            take(runtime->step(take(runtime_map.resolve(tick, recording[tick].raw))));
+            REQUIRE(play.state().tick == tick + 1);
+            const bool ended = recording[tick].score >= 100;
+            CHECK(runtime->hud() == PlayHud{recording[tick].score, false, ended, ended});
+            CHECK(play.state().hud == runtime->hud(true));
+            compare(ScriptPhase::fixed_update, "score=" + std::to_string(recording[tick].score));
+            const auto bodies = take(play.debug_bodies());
+            REQUIRE(bodies.size() == 2);
+            const auto& player = bodies[bodies.front().settings.is_trigger ? 1 : 0];
+            const auto pose = take(scene.entity_state(body)).local_transform;
+            CHECK(pose.translation.y < previous_y);
+            CHECK(pose.translation == player.pose.translation);
+            if (run == 0)
+                heights[tick] = pose.translation.y;
+            else
+                CHECK(pose.translation.y == heights[tick]);
+            previous_y = pose.translation.y;
+        }
+        take(play.stop());
+        take(runtime->stop());
+        compare(ScriptPhase::destroy, "final=14");
+        CHECK(runtime->hud() == PlayHud{});
+        CHECK(play.state().hud == PlayHud{});
+        CHECK(play.script_details().size() == recording.size() + 2);
+        REQUIRE(project->state_current());
+        CHECK(project->state() == original);
+    }
+
+    const auto call = [&](const Json& params) -> Json {
+        auto reply = take(project->request("scene.physics", params.dump()));
+        INFO(reply.json);
+        REQUIRE_FALSE(reply.failed);
+        return Json::parse(reply.json).at("result");
+    };
+    const auto idle = call({{"op", "status"}});
+    const Json start{{"op", "start"},
+                     {"owner_scope", idle.at("owner_scope")},
+                     {"expected_generation", idle.at("generation")},
+                     {"expected_revision", idle.at("last_start").at("source_revision")},
+                     {"camera", eye.value().to_string()},
+                     {"target", {{"id", "development"}, {"side", "client"}}}};
+    const auto opened = call(start);
+    const auto& session = opened.at("session_id");
+    CHECK(session != previous_session->to_string());
+    CHECK(opened.at("hud").at("score") == 0);
     for (std::size_t tick = 0; tick < recording.size(); ++tick) {
         CAPTURE(tick);
-        const auto events = take(editor_map.sample(recording[tick]));
-        take(play.step(0ns, events));
-        take(runtime->step(take(runtime_map.resolve(tick, recording[tick]))));
-        REQUIRE(play.state().tick == tick + 1);
-        const bool ended = scores[tick] >= 100;
-        CHECK(runtime->hud() == PlayHud{scores[tick], false, ended, ended});
-        CHECK(play.state().hud == runtime->hud(true));
-        compare(ScriptPhase::fixed_update, "score=" + std::to_string(scores[tick]));
-        const auto bodies = take(play.debug_bodies());
+        const auto& frame = recording[tick];
+        const Json step{{"op", "step"},
+                        {"ticks", 1},
+                        {"session_id", session},
+                        {"sequence", std::to_string(tick + 1)},
+                        {"expected_tick", std::to_string(tick)},
+                        {"input", frame.input}};
+        const auto result = call(step);
+        REQUIRE(result.at("success") == true);
+        CHECK(result.at("tick") == std::to_string(tick + 1));
+        CHECK(result.at("events").size() == (tick == 0 ? 1U : 0U));
+        CHECK(result.at("script_logs").at(0).at("message") ==
+              "score=" + std::to_string(frame.score));
+        const bool ended = frame.score >= 100;
+        CHECK(result.at("hud") == Json{{"score", frame.score},
+                                       {"paused", true},
+                                       {"game_over", ended},
+                                       {"restart", ended}});
+        if (tick == 3) {
+            CHECK(call(step) == result);
+            CHECK(call(start) == opened);
+        }
+        const auto query = call({{"op", "query"},
+                                 {"session_id", session},
+                                 {"expected_tick", result.at("tick")},
+                                 {"expected_sequence", result.at("next_sequence")},
+                                 {"bodies_only", true}});
+        const auto& bodies = query.at("entities");
         REQUIRE(bodies.size() == 2);
-        const auto& player = bodies[bodies.front().settings.is_trigger ? 1 : 0];
-        const auto pose = take(scene.entity_state(body)).local_transform;
-        CHECK(pose.translation.y < previous_y);
-        CHECK(pose.translation == player.pose.translation);
-        previous_y = pose.translation.y;
+        const auto& player =
+            bodies[bodies.front().at("entity_id") == actor.value().to_string() ? 0 : 1];
+        CHECK(player.at("physics_body").at("pose").at("translation") ==
+              Json::array({0, heights[tick], 0}));
     }
-    take(play.stop());
-    take(runtime->stop());
-    compare(ScriptPhase::destroy, "final=118");
-    CHECK(runtime->hud() == PlayHud{});
-    CHECK(play.state().hud == PlayHud{});
-    CHECK(play.script_details().size() == recording.size() + 2);
+    const Json stop{{"op", "stop"}, {"session_id", session}};
+    const auto stopped = call(stop);
+    CHECK(stopped.at("script_error_count") == 0);
+    CHECK(stopped.at("script_logs").at(0).at("message") == "final=14");
+    CHECK(call(stop) == stopped);
+    CHECK(call({{"op", "status"}}).at("hud").is_null());
+    REQUIRE(project->state_current());
     CHECK(project->state() == original);
 }
 } // namespace

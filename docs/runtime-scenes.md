@@ -87,6 +87,13 @@ has no textures, PBR, lighting, cutout or blended transparency.
 
 The requested extent is a native window content size. Platform minimums or DPI
 can change the actual framebuffer; rendering/capture report the actual extent.
+The Windows test supervisor `tools/runtime_scene_smoke.py` takes the expected
+display DPI separately. Use `--dpi 144` at 150% scaling or the default 96 at
+100%. The supervisor checks the exact physical extent and generates its
+reference from the fixed camera and geometry at that size. The option belongs
+to the test supervisor only. See [23f](handoffs/23f-input-hud-acceptance.md)
+for the separate scripted HUD fixture.
+
 A frame-bounded run has a 60-second maximum wait unless a shorter duration is
 specified, and fails if it closes or times out before the requested frames.
 

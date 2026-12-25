@@ -825,6 +825,24 @@ TEST_CASE("Physics workspace controls submit bounded preview overlays and querie
         accepted(input.on_key(Key::w, ButtonAction::release));
         accepted(input.on_key(Key::w, ButtonAction::press));
         observe("press");
+        accepted(input.on_focus(false));
+        draw();
+        CHECK(status().at("timing").at("blocked") == true);
+        accepted(input.on_focus(true));
+        accepted(input.on_cursor(viewport->Pos.x + viewport->Size.x * .5F,
+                                 viewport->Pos.y + viewport->Size.y * .75F));
+        draw();
+        observe("release");
+        accepted(input.on_key(Key::space, ButtonAction::press));
+        observe("idle");
+        accepted(input.on_key(Key::space, ButtonAction::release));
+        observe("idle");
+        accepted(input.on_mouse_button(MouseButton::left, ButtonAction::press));
+        observe("idle");
+        accepted(input.on_mouse_button(MouseButton::left, ButtonAction::release));
+        observe("idle");
+        accepted(input.on_key(Key::w, ButtonAction::press));
+        observe("press");
         draw(true);
         CHECK(status().at("timing").at("blocked") == true);
         draw();
