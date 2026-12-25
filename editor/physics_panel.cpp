@@ -124,7 +124,6 @@ PhysicsDebugBody body_value(const Json& row) {
 struct PhysicsPanel::Impl {
     ProjectSession& session;
     PhysicsPreviewState state;
-    std::unique_ptr<OfflineScheduler> scheduler;
     // Retain exact typed-wire input before the operation can reach the owner.
     // A failed display/transport read cannot authorize a replacement identity.
     std::optional<std::string> pending;
@@ -201,7 +200,6 @@ struct PhysicsPanel::Impl {
         if (operation == "stop") {
             const bool succeeded = value.at("success").get<bool>();
             state = {};
-            scheduler.reset();
             pending.reset();
             debug_query.reset();
             query_details.clear();
@@ -225,7 +223,7 @@ struct PhysicsPanel::Impl {
         std::vector<std::string> observed;
         if (operation != "start") {
             const auto& events = value.at("events");
-            if (!events.is_array() || events.size() > 128)
+            if (!events.is_array() || events.size() > 1024)
                 fail("Physics operation returned too many contact observations");
             observed.reserve(events.size());
             for (const auto& event : events) {
@@ -253,6 +251,9 @@ struct PhysicsPanel::Impl {
             query_details.clear();
             body_details.clear();
         }
+        const auto& timing = value.at("timing");
+        state.running = timing.at("running").get<bool>();
+        state.alpha = timing.at("alpha").get<double>();
         state.session_id = id;
         state.active = true;
         state.tick = tick;
@@ -267,7 +268,6 @@ struct PhysicsPanel::Impl {
             if (!observed.empty())
                 contacts = std::move(observed);
             if (!value.at("success").get<bool>()) {
-                state.running = false;
                 if (value.contains("faulted"))
                     state.faulted = value.at("faulted").get<bool>();
                 // The owned receipt itself is a certain outcome, including any
@@ -302,19 +302,17 @@ struct PhysicsPanel::Impl {
         pending.reset();
         state.uncertain = false;
     }
-    void step_once() {
-        if (!state.active || !state.session_id || state.faulted)
-            fail("Start a healthy physics preview before stepping");
-        send({{"op", "step"},
-              {"session_id", state.session_id->to_string()},
-              {"sequence", std::to_string(state.next_sequence)},
-              {"expected_tick", std::to_string(state.tick)},
-              {"ticks", 1}},
-             "step");
-    }
-    void reset_schedule(MonotonicTime now) {
-        scheduler = take(OfflineScheduler::create(now, state.tick));
-        state.alpha = 1;
+    void control(std::string op, MonotonicTime now, bool blocked = false) {
+        if (!state.active || !state.session_id || state.faulted || state.uncertain)
+            fail("Reconcile or start a healthy preview before changing play");
+        Json parameters{{"op", op},
+                        {"session_id", state.session_id->to_string()},
+                        {"sequence", std::to_string(state.next_sequence)},
+                        {"expected_tick", std::to_string(state.tick)},
+                        {"now_ns", std::to_string(now.count())}};
+        if (op == "poll")
+            parameters["blocked"] = blocked;
+        send(std::move(parameters), std::move(op));
     }
 };
 
@@ -480,32 +478,28 @@ Result<void> PhysicsPanel::start(AuthoredEntityId camera, SceneRevision expected
         const auto status = value.call({{"op", "status"}});
         if (status.at("active").get<bool>())
             fail("A preview is already active in this project");
-        // Allocate the schedule before publishing the runtime owner.
-        value.scheduler = take(OfflineScheduler::create(now));
         value.send({{"op", "start"},
+                    {"now_ns", std::to_string(now.count())},
                     {"owner_scope", status.at("owner_scope")},
                     {"expected_generation", status.at("generation")},
                     {"expected_revision", revision_json(expected)},
                     {"camera", camera.value().to_string()},
                     {"target", {{"id", target}, {"side", "client"}}}},
                    "start");
-        value.state.running = true;
     });
 }
-void PhysicsPanel::pause(bool paused) noexcept {
-    impl_->state.running =
-        !paused && impl_->state.active && !impl_->state.uncertain && !impl_->state.faulted;
+Result<void> PhysicsPanel::pause(bool paused, MonotonicTime now) {
+    return boundary([&] { impl_->control(paused ? "pause" : "resume", now); });
 }
 Result<void> PhysicsPanel::poll(MonotonicTime now, bool blocked) {
     auto& value = *impl_;
-    auto result = boundary([&] {
+    return boundary([&] {
         if (value.session.state_current() &&
             (!value.session.state().open ||
              (value.state.active && value.state.source_revision.scene_instance !=
                                         value.session.state().revision.scene_instance))) {
             value.state = {};
             value.pending.reset();
-            value.scheduler.reset();
             value.debug_query.reset();
             value.query_details.clear();
             value.body_details.clear();
@@ -517,43 +511,15 @@ Result<void> PhysicsPanel::poll(MonotonicTime now, bool blocked) {
         // every subsequent display frame.
         if (value.state.faulted)
             return;
-        if (!value.scheduler || value.state.uncertain)
+        if (value.state.uncertain)
             fail("Reconcile or stop the physics preview before continuing");
-        TickCallback callback = [&](std::uint64_t tick) {
-            return boundary([&] {
-                if (tick != value.state.tick)
-                    fail("Physics schedule and preview tick differ");
-                value.step_once();
-            });
-        };
-        const auto report = take(value.scheduler->poll(
-            now, callback, OfflineControl{blocked || !value.state.running, false}));
-        value.state.alpha = blocked || !value.state.running ? 1 : report.interpolation_alpha();
+        // Idle paused frames must preserve the last receipt and inspection fence.
+        if (value.state.running)
+            value.control("poll", now, blocked);
     });
-    if (!result) {
-        value.state.running = false;
-        if (value.scheduler && value.scheduler->faulted() && !value.state.uncertain)
-            value.state.faulted = true;
-    }
-    return result;
 }
 Result<void> PhysicsPanel::step(MonotonicTime now) {
-    auto& value = *impl_;
-    return boundary([&] {
-        if (value.state.running)
-            fail("Pause before single stepping");
-        if (!value.scheduler || value.state.uncertain || value.state.faulted)
-            fail("Reconcile or start a healthy preview before stepping");
-        TickCallback callback = [&](std::uint64_t tick) {
-            return boundary([&] {
-                if (tick != value.state.tick)
-                    fail("Physics schedule and preview tick differ");
-                value.step_once();
-            });
-        };
-        take(value.scheduler->poll(now, callback, OfflineControl{true, true}));
-        value.state.alpha = 1;
-    });
+    return boundary([&] { impl_->control("single_step", now); });
 }
 Result<void> PhysicsPanel::remove(AuthoredEntityId entity) {
     auto& value = *impl_;
@@ -566,7 +532,6 @@ Result<void> PhysicsPanel::remove(AuthoredEntityId entity) {
                     {"expected_tick", std::to_string(value.state.tick)},
                     {"entity_id", entity.value().to_string()}},
                    "remove");
-        value.state.alpha = 1;
     });
 }
 Result<void> PhysicsPanel::reconcile(MonotonicTime now) {
@@ -578,9 +543,10 @@ Result<void> PhysicsPanel::reconcile(MonotonicTime now) {
         value.observe(result, value.pending_op);
         value.pending.reset();
         value.state.uncertain = false;
-        value.state.running = false;
-        if (value.state.active)
-            value.reset_schedule(now);
+        // Reconcile the original input before consuming another sequence. Pause
+        // at the new sample so time spent waiting cannot become simulation debt.
+        if (value.state.active && value.state.running)
+            value.control("pause", now);
     });
 }
 Result<void> PhysicsPanel::stop() {
@@ -591,7 +557,6 @@ Result<void> PhysicsPanel::stop() {
              (value.state.active && value.state.source_revision.scene_instance !=
                                         value.session.state().revision.scene_instance))) {
             value.state = {};
-            value.scheduler.reset();
             value.pending.reset();
             value.debug_query.reset();
             value.query_details.clear();

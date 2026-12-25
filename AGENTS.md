@@ -54,13 +54,20 @@ native interactive checks to [BL-20D-UI-01](docs/backlog.md#deferred-items) and
 authorized 20e; unperformed checks remain NOT_RUN and full REQ-20 stays NOT_RUN.
 Preserve prior evidence and failures.
 
-**Current handoff: [22a, offline play lifecycle](docs/handoffs/22a-play-lifecycle.md).**
+**Current handoff: [22b, shared offline timing](docs/handoffs/22b-play-timing.md).**
+Follow [ADR 0078](docs/architecture/0078-offline-play-timing.md). The retained
+PlaySession owns the only offline scheduler. Keep clock samples and blocked
+polls in exact operation retries. Hold the committed pose across resume until
+the first fresh tick. Legacy starts without a sample remain paused for batches.
+22c completes control discovery, feedback, recovery and adapter parity.
+Manual UI testing remains paused and full REQ-22 stays NOT_RUN.
+
+The [22a handoff](docs/handoffs/22a-play-lifecycle.md) remains applicable.
 Follow the [play mode plan](docs/roadmap/play-mode-plan.md),
 [preview contract](docs/physics-preview.md) and [ADR 0077](docs/architecture/0077-offline-play-lifecycle.md).
 Use one retained PlaySession. Save takes the authored revision. Discard scripts,
 physics and runtime Scene in order. Keep original start, operation and Stop
-receipts and the project write guards. 22b owns offline timing and controls.
-Full REQ-22 stays NOT_RUN. Manual UI testing remains paused.
+receipts and the project write guards.
 
 The [M06g handoff](docs/handoffs/M06g-character-acceptance.md) remains applicable.
 Use the [shared profile](docs/character-authoring.md) and [ADR 0076](docs/architecture/0076-character-authoring-and-crowds.md).

@@ -21,7 +21,7 @@ struct PhysicsPreviewState {
 };
 
 // Editor-private adapter over the retained shared scene.physics service. It owns
-// scheduling/display observations only; the protocol owns the runtime Scene.
+// display observations and pending input. The retained session owns the clock.
 class PhysicsPanel final {
   public:
     explicit PhysicsPanel(ProjectSession&);
@@ -46,7 +46,7 @@ class PhysicsPanel final {
     void clear_query() noexcept;
     [[nodiscard]] Result<void> start(AuthoredEntityId camera, SceneRevision expected,
                                      std::string_view target, MonotonicTime now);
-    void pause(bool paused) noexcept;
+    [[nodiscard]] Result<void> pause(bool paused, MonotonicTime now);
     [[nodiscard]] Result<void> poll(MonotonicTime now, bool blocked);
     [[nodiscard]] Result<void> step(MonotonicTime now);
     [[nodiscard]] Result<void> remove(AuthoredEntityId entity);

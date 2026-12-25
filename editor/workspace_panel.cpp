@@ -1369,7 +1369,7 @@ struct WorkspacePanel::Impl {
         ImGui::BeginDisabled(!physics.state().active || physics.state().uncertain ||
                              physics.state().faulted);
         if (ImGui::Button(physics.state().running ? "Pause physics" : "Resume physics"))
-            physics.pause(physics.state().running);
+            operation(physics.pause(physics.state().running, now), false);
         ImGui::SameLine();
         ImGui::BeginDisabled(physics.state().running);
         if (ImGui::Button("Step physics"))

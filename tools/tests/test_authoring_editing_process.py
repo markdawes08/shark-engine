@@ -460,6 +460,70 @@ end
             self.assertEqual(actor["shark.rigid_body"]["mass"], body["mass"])
             client.finish()
 
+    def test_play_clock_fences_retries_and_paused_time(self):
+        with self.client() as client:
+            path = "scripts/clock.lua"
+            client.result("text.write", {"path": path, "expected_revision": None,
+                                         "text": "function on_fixed_update() shark.log.info('tick:' .. shark.time.tick()) end"})
+            self.edit(client, {"type": "create_entity", "entity_id": ENTITY, "name": "Clock",
+                               "script": {"source": path, "enabled": True}})
+            status = client.result("scene.physics", {"op": "status"})
+            start = {"op": "start", "owner_scope": status["owner_scope"],
+                     "expected_generation": status["generation"], "camera": pipes.ENTITIES[0],
+                     "expected_revision": client.result("project.status")["revision"],
+                     "target": {"id": "play-clock", "side": "client"}}
+            self.rpc_error(client.call("scene.physics", {**start, "now_ns": str(2**63)}), "invalid_argument")
+            started = client.result("scene.physics", start)
+            self.assertFalse(started["timing"]["running"])
+            session = started["session_id"]
+
+            def command(op, previous, ms, **fields):
+                return {"op": op, "session_id": session, "sequence": previous["next_sequence"],
+                        "expected_tick": previous["tick"], "now_ns": str(ms * 1_000_000), **fields}
+
+            resume = command("resume", started, 1000)
+            running = client.result("scene.physics", resume)
+            self.assertEqual(running["tick"], "0")
+            self.assertTrue(running["timing"]["running"])
+            self.assertEqual(client.result("scene.physics", resume), running)
+            self.rpc_error(client.call("scene.physics", command("single_step", running, 9000)), "conflict")
+            poll = command("poll", running, 1020, blocked=False)
+            self.rpc_error(client.call("scene.physics", {**poll, "blocked": 1}), "invalid_argument")
+            self.rpc_error(client.call("scene.physics", {**poll, "now_ns": "01"}), "invalid_argument")
+            client.send(pipes.encoded(pipes.request("scene.physics", poll, "ignored-poll")) + b"\n")
+            original = client.row()["result"]
+            advanced = client.result("scene.physics", poll)
+            self.assertEqual(advanced, original)
+            self.assertEqual([row["message"] for row in advanced["script_logs"]], ["tick:0"])
+            self.assertEqual(advanced["timing"]["alpha"], 0.2)
+            self.rpc_error(client.call("scene.physics", {**poll, "now_ns": "9000000000"}), "conflict")
+            self.assertEqual(client.result("scene.physics", {"op": "status"})["last_operation"], advanced)
+
+            paused = client.result("scene.physics", command("pause", advanced, 2000))
+            frozen = client.result("scene.physics", command("poll", paused, 5000, blocked=False))
+            self.assertEqual((frozen["tick"], frozen["script_logs"], frozen["timing"]["alpha"]), ("1", [], 1))
+            single = command("single_step", frozen, 6000)
+            stepped = client.result("scene.physics", single)
+            self.assertEqual(client.result("scene.physics", single), stepped)
+            self.assertEqual([row["message"] for row in stepped["script_logs"]], ["tick:1"])
+            self.assertFalse(stepped["timing"]["running"])
+            resumed = client.result("scene.physics", command("resume", stepped, 8000))
+            regressed = client.result("scene.physics", command("poll", resumed, 7000, blocked=False))
+            self.assertTrue(regressed["clamped_delta"])
+            self.assertEqual(regressed["timing"]["now_ns"], "8000000000")
+            fresh = client.result("scene.physics", command("poll", regressed, 8015, blocked=False))
+            self.assertEqual(fresh["tick"], "2")
+            self.assertEqual(fresh["timing"]["alpha"], 1)  # Hold the stepped pose until the next tick.
+            final = client.result("scene.physics", command("poll", fresh, 8020, blocked=False))
+            self.assertEqual(final["tick"], "3")
+            self.assertEqual(final["timing"]["alpha"], 0.2)
+            self.assertEqual([row["message"] for row in final["script_logs"]], ["tick:2"])
+            client.result("scene.physics", {"op": "stop", "session_id": session})
+            stopped = client.result("scene.physics", {"op": "status"})
+            self.assertIsNone(stopped["timing"])
+            self.assertEqual(stopped["last_operation"], final)
+            client.finish()
+
     def test_physics_query_overflow_has_no_partial_result(self):
         body = {"motion": "static", "shape": "sphere", "half_extents": [0.5, 0.5, 0.5],
                 "radius": 0.5, "half_height": 0.5, "mass": 1.0, "friction": 0.5,
@@ -629,6 +693,9 @@ function on_destroy() shark.log.info('destroy') end
             self.assertFalse(overflow["success"], overflow)
             self.assertTrue(overflow["faulted"], overflow)
             self.assertEqual(overflow["tick"], "1")
+            self.assertEqual(overflow["executed"], 1)
+            self.assertIsNone(overflow["discarded"])
+            self.assertIsNone(overflow["clamped_delta"])
             self.assertEqual(len(overflow["script_logs"]), 256)
             self.assertEqual(overflow["error"]["context"]["path"], path)
             self.assertEqual(client.result("scene.physics", step), overflow)

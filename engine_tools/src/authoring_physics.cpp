@@ -5,6 +5,7 @@
 #include "shark/physics.hpp"
 #include "shark/prepared_scene.hpp"
 #include "shark/script_runtime.hpp"
+#include "shark/time.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -57,6 +58,12 @@ std::uint64_t decimal(const Json& value) {
         result.ptr != text.data() + text.size() || text.front() == '-')
         reject("Invalid physics decimal counter", ErrorCode::invalid_argument);
     return number;
+}
+MonotonicTime sample_time(const Json& parameters) {
+    const auto ns = decimal(required(parameters, "now_ns"));
+    if (ns > static_cast<std::uint64_t>(MonotonicTime::max().count()))
+        reject("Offline time exceeds signed nanoseconds", ErrorCode::invalid_argument);
+    return MonotonicTime{static_cast<MonotonicTime::rep>(ns)};
 }
 std::size_t index(const Json& value, std::size_t maximum) {
     return take(authoring_asset_wire::parse_index(value, maximum, "/params"));
@@ -183,6 +190,28 @@ struct StoppedPlay {
     }
 };
 
+// Retain the display state by value in each receipt. Window suspension never
+// changes the user's choice of Play or Pause.
+struct PlayTiming {
+    MonotonicTime now{};
+    bool running{};
+    bool blocked{};
+    double alpha{1};
+
+    Json json() const {
+        return {{"now_ns", std::to_string(now.count())},
+                {"running", running},
+                {"blocked", blocked},
+                {"alpha", alpha}};
+    }
+};
+struct PlayPass {
+    MonotonicTime now;
+    bool running;
+    bool blocked{};
+    std::size_t steps{};
+};
+
 // Own the complete offline island from first load through discard. The
 // authored Scene, history and project writer are never simulation inputs.
 struct PlaySession {
@@ -199,9 +228,63 @@ struct PlaySession {
     std::uint64_t next_sequence{1};
     bool faulted{false};
 
-    explicit PlaySession(const ClientExportRequest& request)
+    std::unique_ptr<OfflineScheduler> scheduler;
+    PlayTiming timing;
+
+    PlaySession(const ClientExportRequest& request, std::optional<MonotonicTime> origin)
         : session(take(generate_stable_id())), source(request.scene_revision),
-          camera(request.camera), target(request.target) {}
+          camera(request.camera), target(request.target),
+          scheduler(take(OfflineScheduler::create(origin.value_or(MonotonicTime{})))),
+          timing{origin.value_or(MonotonicTime{}), origin.has_value()} {
+        // A legacy start is paused even if Resume is its first operation.
+        if (!origin)
+            take(scheduler->poll(
+                {}, [](std::uint64_t) { return Result<void>{}; }, OfflineControl{true, false}));
+    }
+
+    PlayPass plan(std::string_view op, const Json& parameters, std::size_t ticks) const {
+        if (op == "step") {
+            if (timing.running)
+                reject("Pause before stepping");
+            return {timing.now, false, false, ticks};
+        }
+        if (op == "poll") {
+            fields(parameters,
+                   {"op", "session_id", "sequence", "expected_tick", "now_ns", "blocked"});
+            const auto& blocked = required(parameters, "blocked");
+            if (!blocked.is_boolean())
+                reject("Offline poll requires a boolean blocked flag", ErrorCode::invalid_argument);
+            return {sample_time(parameters), timing.running, blocked.get<bool>()};
+        }
+        fields(parameters, {"op", "session_id", "sequence", "expected_tick", "now_ns"});
+        const auto now = sample_time(parameters);
+        if (op == "pause") {
+            if (!timing.running)
+                reject("Play is already paused");
+            return {now, false};
+        }
+        if (timing.running)
+            reject("Pause before resuming or single stepping");
+        return {now, op == "resume", false, op == "single_step" ? 1u : 0u};
+    }
+
+    StepReport advance(PlayPass pass, const TickCallback& callback) {
+        const OfflineControl control{!pass.running || pass.blocked, pass.steps != 0};
+        timing.now = std::max(timing.now, pass.now);
+        timing.running = pass.running;
+        timing.blocked = pass.blocked;
+        // Explicit batches are one operation, with a paused scheduler pass per tick.
+        auto report = take(scheduler->poll(pass.now, callback, control));
+        for (std::size_t i = 1; i < pass.steps; ++i)
+            report.executed += take(scheduler->poll(pass.now, callback, control)).executed;
+        // Alpha 1 displays the committed pose. Hold it through the first
+        // resumed frames or interpolation would rewind to the previous tick.
+        if (control.paused)
+            timing.alpha = 1;
+        else if (report.executed || timing.alpha < 1)
+            timing.alpha = report.interpolation_alpha();
+        return report;
+    }
 
     SceneRevision revision() const {
         const auto state = take(loaded->scene().stats());
@@ -313,6 +396,9 @@ struct AuthoringPhysics::Impl {
         std::vector<ScriptLogEntry> script_logs;
         std::optional<Error> error;
         bool faulted{false};
+        PlayTiming timing{};
+        std::uint32_t executed{};
+        std::optional<StepReport> report{};
     };
     std::uint64_t generation{0};
     std::unique_ptr<PlaySession> runtime;
@@ -332,6 +418,11 @@ struct AuthoringPhysics::Impl {
                 {"faulted", value.faulted},
                 {"session_id", value.session.to_string()},
                 {"sequence", std::to_string(value.sequence)},
+                {"op", value.input.at("op")},
+                {"timing", value.timing.json()},
+                {"executed", value.executed},
+                {"discarded", value.report ? Json(value.report->discarded) : Json(nullptr)},
+                {"clamped_delta", value.report ? Json(value.report->clamped_delta) : Json(nullptr)},
                 {"tick", std::to_string(value.tick)},
                 {"next_sequence", std::to_string(value.sequence + 1)},
                 {"events", std::move(events)},
@@ -344,6 +435,7 @@ struct AuthoringPhysics::Impl {
         return {{"owner_scope", mutations.scope.value().to_string()},
                 {"generation", std::to_string(generation)},
                 {"active", runtime != nullptr},
+                {"timing", runtime ? runtime->timing.json() : Json(nullptr)},
                 {"session_id", runtime ? Json(runtime->session.to_string()) : Json(nullptr)},
                 {"source_revision",
                  runtime ? authoring_wire::revision_json(runtime->source) : Json(nullptr)},
@@ -385,7 +477,9 @@ struct AuthoringPhysics::Impl {
           const std::function<Result<std::vector<ScriptSourceSnapshot>>(Scene&)>& capture_scripts,
           const std::function<Result<void>()>& validate_scripts) {
         fields(parameters, {"op", "owner_scope", "expected_generation", "expected_revision",
-                            "camera", "target"});
+                            "camera", "target", "now_ns"});
+        const auto origin =
+            parameters.contains("now_ns") ? std::optional{sample_time(parameters)} : std::nullopt;
         const auto scope = id(required(parameters, "owner_scope"));
         const auto expected_generation = decimal(required(parameters, "expected_generation"));
         const auto expected =
@@ -401,7 +495,7 @@ struct AuthoringPhysics::Impl {
             generation == std::numeric_limits<std::uint64_t>::max())
             reject("Stop the active preview and observe its current generation before starting");
         const auto candidate = assets.prepare_current_export(owner, camera, expected, target);
-        auto next = std::make_unique<PlaySession>(candidate.request());
+        auto next = std::make_unique<PlaySession>(candidate.request(), origin);
         next->initialize(candidate, capture_scripts);
         const auto logs = take(next->scripts->take_logs());
         take(assets.validate_export(candidate, owner));
@@ -413,6 +507,7 @@ struct AuthoringPhysics::Impl {
                      {"source_revision", authoring_wire::revision_json(expected)},
                      {"runtime_revision", authoring_wire::revision_json(next->revision())},
                      {"tick", "0"},
+                     {"timing", next->timing.json()},
                      {"next_sequence", "1"},
                      {"script_logs", script_logs_json(logs)}};
         auto input = parameters;
@@ -427,21 +522,19 @@ struct AuthoringPhysics::Impl {
         changed = true;
         return *last_start;
     }
-    Json execute(const Json& parameters, bool removing, bool& changed) {
-        if (removing)
-            fields(parameters, {"op", "session_id", "sequence", "expected_tick", "entity_id"});
-        else
-            fields(parameters, {"op", "session_id", "sequence", "expected_tick", "ticks"});
+    Json execute(const Json& parameters, std::string_view op, bool& changed) {
         auto& value = current(parameters);
         const auto sequence = decimal(required(parameters, "sequence"));
         const auto expected = decimal(required(parameters, "expected_tick"));
-        const auto ticks =
-            removing ? std::size_t{0} : index(required(parameters, "ticks"), maximum_ticks);
-        if (!removing && ticks == 0)
-            reject("Physics step batch must contain 1..8 ticks", ErrorCode::invalid_argument);
-        const auto entity =
-            removing ? std::optional{AuthoredEntityId{id(required(parameters, "entity_id"))}}
-                     : std::nullopt;
+        // JSON numeric equality permits 1.0 == 1. Check the typed batch count
+        // even on replay, before comparing the rest of the exact request.
+        std::size_t ticks = 0;
+        if (op == "step") {
+            fields(parameters, {"op", "session_id", "sequence", "expected_tick", "ticks"});
+            ticks = index(required(parameters, "ticks"), maximum_ticks);
+            if (ticks == 0)
+                reject("Physics step batch must contain 1..8 ticks", ErrorCode::invalid_argument);
+        }
         if (last_operation && last_operation->session == value.session &&
             last_operation->sequence == sequence) {
             if (last_operation->input != parameters)
@@ -452,6 +545,16 @@ struct AuthoringPhysics::Impl {
             sequence == std::numeric_limits<std::uint64_t>::max() || expected != value.tick)
             reject("Physics operation is stale, expired, out of sequence or faulted; reconcile "
                    "status");
+        std::optional<AuthoredEntityId> entity;
+        std::optional<PlayPass> pass;
+        if (op == "remove") {
+            fields(parameters, {"op", "session_id", "sequence", "expected_tick", "entity_id"});
+            entity.emplace(id(required(parameters, "entity_id")));
+            if (value.timing.running)
+                reject("Pause before removing a runtime body");
+        } else {
+            pass = value.plan(op, parameters, ticks);
+        }
         Operation operation{
             value.session,
             sequence,
@@ -462,12 +565,22 @@ struct AuthoringPhysics::Impl {
             Error{ErrorCode::execution_failed,
                   "Physics operation completion was interrupted; stop and reconcile",
                   {.operation = "authoring.physics"}}};
-        operation.events.reserve((removing ? 1 : ticks) * maximum_events_per_tick);
+        std::size_t capacity = entity ? 1 : pass->steps;
+        if (op == "poll" && pass->running && !pass->blocked)
+            capacity = maximum_ticks;
+        // Reserve before admission and reuse the expired receipt's storage
+        // across display frames, including polls that execute no ticks.
+        const auto event_limit = capacity * maximum_events_per_tick;
+        if (last_operation && last_operation->events.capacity() >= event_limit) {
+            operation.events.swap(last_operation->events);
+            operation.events.clear();
+        } else {
+            operation.events.reserve(event_limit);
+        }
         last_operation.emplace(std::move(operation));
         ++value.next_sequence;
         changed = true;
         bool native_changed = false;
-        bool scripts_changed = false;
         try {
             // Preserve consumed native observations even if an already-invoked
             // callback faults. Exact operation replay must not dispatch twice.
@@ -479,7 +592,7 @@ struct AuthoringPhysics::Impl {
                 if (report.error)
                     throw Failure{std::move(*report.error)};
             };
-            if (removing) {
+            if (entity) {
                 const auto found = value.bodies.find(*entity);
                 if (found == value.bodies.end())
                     reject("Entity has no active runtime RigidBody", ErrorCode::invalid_id);
@@ -488,25 +601,32 @@ struct AuthoringPhysics::Impl {
                 value.bodies.erase(found);
                 deliver_contacts();
             } else {
-                for (std::size_t tick = 0; tick < ticks; ++tick) {
-                    scripts_changed = true;
-                    take(value.scripts->update(value.loaded->scene(), *value.world, script_delta));
-                    take(value.scripts->fixed_update(value.loaded->scene(), *value.world,
-                                                     value.tick, script_delta));
-                    take(value.world->step(value.loaded->scene()));
-                    native_changed = true;
-                    ++value.tick;
-                    last_operation->tick = value.tick;
-                    deliver_contacts();
-                }
+                last_operation->report =
+                    value.advance(*pass, [&](std::uint64_t tick) -> Result<void> {
+                        try {
+                            if (tick != value.tick)
+                                reject("Offline schedule and runtime tick differ",
+                                       ErrorCode::execution_failed);
+                            auto& scene = value.loaded->scene();
+                            take(value.scripts->update(scene, *value.world, script_delta));
+                            take(value.scripts->fixed_update(scene, *value.world, tick,
+                                                             script_delta));
+                            take(value.world->step(scene));
+                            // Contact delivery can fail after the native tick committed.
+                            last_operation->tick = ++value.tick;
+                            ++last_operation->executed;
+                            deliver_contacts();
+                            return {};
+                        } catch (Failure& failure) {
+                            return std::move(failure.error);
+                        }
+                    });
             }
             last_operation->error.reset();
         } catch (Failure& failure) {
             last_operation->error = std::move(failure.error);
             const auto state = value.world->stats();
-            value.faulted =
-                native_changed || scripts_changed || !state || state.value().faulted ||
-                (!removing && last_operation->error->code == ErrorCode::execution_failed);
+            value.faulted = pass.has_value() || native_changed || !state || state.value().faulted;
         } catch (...) {
             value.faulted = true;
         }
@@ -517,6 +637,11 @@ struct AuthoringPhysics::Impl {
         } else {
             last_operation->script_logs = std::move(logs).value();
         }
+        if (value.faulted) {
+            value.timing.running = false;
+            value.timing.alpha = 1;
+        }
+        last_operation->timing = value.timing;
         last_operation->faulted = value.faulted;
         return operation_json();
     }
@@ -682,8 +807,9 @@ Result<Json> AuthoringPhysics::dispatch(
         if (op == "start")
             return impl_->start(parameters, owner, assets, changed, validate_source,
                                 capture_scripts, validate_scripts);
-        if (op == "step" || op == "remove")
-            return impl_->execute(parameters, op == "remove", changed);
+        if (op == "step" || op == "remove" || op == "poll" || op == "pause" || op == "resume" ||
+            op == "single_step")
+            return impl_->execute(parameters, op, changed);
         if (op == "query")
             return impl_->query(parameters);
         if (op == "raycast" || op == "overlap_sphere" || op == "overlap_box")
@@ -768,11 +894,14 @@ Json AuthoringPhysics::method_schema() {
                                  {"scene_instance", "revision"});
     const Json vector3_schema{
         {"type", "array"}, {"minItems", 3}, {"maxItems", 3}, {"items", {{"type", "number"}}}};
+    Json time_ns = decimal;
+    time_ns["maximum_decimal"] = std::to_string(MonotonicTime::max().count());
     Json variants = Json::array();
     variants.push_back(operation("status", Json::object(), Json::array()));
     variants.push_back(operation(
         "start",
-        {{"owner_scope", uuid},
+        {{"now_ns", time_ns},
+         {"owner_scope", uuid},
          {"expected_generation", decimal},
          {"expected_revision", revision},
          {"camera", uuid},
@@ -786,6 +915,18 @@ Json AuthoringPhysics::method_schema() {
                    {"expected_tick", decimal},
                    {"ticks", {{"type", "integer"}, {"minimum", 1}, {"maximum", maximum_ticks}}}},
                   {"session_id", "sequence", "expected_tick", "ticks"}));
+    for (const auto* op : {"pause", "resume", "single_step", "poll"}) {
+        Json properties{{"session_id", uuid},
+                        {"sequence", decimal},
+                        {"expected_tick", decimal},
+                        {"now_ns", time_ns}};
+        Json required{"session_id", "sequence", "expected_tick", "now_ns"};
+        if (std::string_view{op} == "poll") {
+            properties["blocked"] = {{"type", "boolean"}};
+            required.push_back("blocked");
+        }
+        variants.push_back(operation(op, std::move(properties), std::move(required)));
+    }
     variants.push_back(operation("remove",
                                  {{"session_id", uuid},
                                   {"sequence", decimal},
@@ -825,6 +966,11 @@ Json AuthoringPhysics::method_schema() {
     spatial("overlap_box", {{"center", vector3_schema}, {"half_extents", vector3_schema}},
             {"center", "half_extents"});
     variants.push_back(operation("stop", {{"session_id", uuid}}, {"session_id"}));
+    const auto timing = object({{"now_ns", time_ns},
+                                {"running", {{"type", "boolean"}}},
+                                {"blocked", {{"type", "boolean"}}},
+                                {"alpha", {{"type", "number"}, {"minimum", 0}, {"maximum", 1}}}},
+                               {"now_ns", "running", "blocked", "alpha"});
     return {
         {"name", "scene.physics"},
         {"execution_context", "cpu_owner_thread"},
@@ -834,7 +980,12 @@ Json AuthoringPhysics::method_schema() {
         {"result",
          {{"type", "object"},
           {"properties",
-           {{"runtime_revision", {{"oneOf", Json::array({revision, Json{{"type", "null"}}})}}},
+           {{"timing", {{"oneOf", Json::array({timing, Json{{"type", "null"}}})}}},
+            {"op", {{"type", "string"}}},
+            {"executed", {{"type", "integer"}, {"minimum", 0}, {"maximum", maximum_ticks}}},
+            {"discarded", {{"type", {"integer", "null"}}, {"minimum", 0}}},
+            {"clamped_delta", {{"type", {"boolean", "null"}}}},
+            {"runtime_revision", {{"oneOf", Json::array({revision, Json{{"type", "null"}}})}}},
             {"scripts",
              {{"type", "integer"}, {"minimum", 0}, {"maximum", ScriptRuntimeConfig{}.max_scripts}}},
             {"teardown", object({{"scripts_closed", {{"type", "boolean"}}},

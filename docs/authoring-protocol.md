@@ -30,6 +30,9 @@ to start, status and stop, `scripts` to status and `teardown` to stop.
 During play, `scene.save` still takes the authored revision. Stop before
 `asset.metadata.write` or `scene.cell.export`. An active-session rejection
 leaves metadata revision tokens intact.
+[22b](physics-preview.md#offline-clock) adds an optional `now_ns` start
+sample and sequenced `poll`, `pause`, `resume` and `single_step`. Omit the
+sample to start paused for existing `step` batches.
 
 21d adds [prefab authoring](prefab-authoring.md): typed source read/write, subtree
 capture, immutable preparation and shared retained instantiation. Discovery

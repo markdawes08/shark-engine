@@ -46,8 +46,8 @@ events. Script callbacks run on the owner thread before each physics step:
 fixed tick (initially zero); the fixed phase observes the tick being stepped.
 These are deterministic preview ticks, not render-frame callbacks.
 Existing conservative arena admission still applies; these individual
-limits do not promise every worst-case combination is admitted. Operations step
-1..8 ticks and retain at most 1024 owned contact observations. Each successful
+limits do not promise every worst-case combination is admitted. An operation advances
+up to eight ticks and retains at most 1024 owned contact observations. Each successful
 tick drains events on the owner thread and delivers checked Lua contact callbacks. Callback failures retain consumed observations in the same receipt. A fault is not native rollback; the
 receipt preserves completed ticks, earlier events and the original error.
 
@@ -61,9 +61,12 @@ stable identity values. No Jolt type or native body handle is exposed.
 | `op` | Other parameters | Result / fence |
 | --- | --- | --- |
 | `status` | None | Owner scope, preview generation, active session/source revision/tick, next sequence, fault/body/entity counts, limits and retained last start/operation |
-| `start` | `owner_scope`, `expected_generation`, `expected_revision`, `camera`, `target: {id, side:"client"}` | Current observed owner/generation and source revision required; returns fresh `session_id`, generation, source revision, tick `"0"` and next sequence `"1"` |
-| `step` | `session_id`, `sequence`, `expected_tick`, integer `ticks` 1..8 | Exact active scope and next operation; returns original success/error, completed tick, next sequence and owned events |
-| `remove` | `session_id`, `sequence`, `expected_tick`, `entity_id` | Same operation fence; removes only that runtime body and returns owned removal exits without advancing tick |
+| `start` | `owner_scope`, `expected_generation`, `expected_revision`, `camera`, `target: {id, side:"client"}`, optional `now_ns` | Checks the owner, generation and source revision. Returns a fresh `session_id`, generation, source revision, tick `"0"` and next sequence `"1"`. |
+| `pause` / `resume` | `session_id`, `sequence`, `expected_tick`, `now_ns` | Change between running and paused without advancing a tick. |
+| `poll` | Same four fields plus boolean `blocked` | Sample the offline clock. Executes zero to eight ticks. |
+| `single_step` | `session_id`, `sequence`, `expected_tick`, `now_ns` | Execute one paused tick and stay paused. |
+| `step` | `session_id`, `sequence`, `expected_tick`, integer `ticks` 1..8 | Execute the requested paused batch in one operation with one receipt. |
+| `remove` | `session_id`, `sequence`, `expected_tick`, `entity_id` | While paused, remove the runtime body and report exits without advancing a tick. |
 | `query` | `session_id`, `expected_tick`, optional integer `offset`/`limit` | Exact tick; bounded current entity values including body settings, with `next_offset` and `complete`; limit 1..128, default 64 |
 | `stop` | `session_id` | Exact active scope. Returns the final tick, runtime revision and checked teardown result. |
 
@@ -79,19 +82,21 @@ the original receipt even after Stop; it cannot revive a stopped runtime. A new
 start needs the latest observed generation and receives a fresh session UUID.
 An old authored owner scope rejects across project close/reopen.
 
-Step/removal share a separate consecutive sequence because removal does not
-advance time. One last immutable operation is retained. An exact repeat returns
-its original receipt/events without repeating native work; changed input under
-the same sequence, expired sequences, gaps and stale expected ticks reject.
+All clock controls, batches and removals share one consecutive sequence.
+Every accepted operation consumes a sequence, even a zero-tick poll. A
+rejected transition leaves both clock and sequence unchanged. One last
+immutable operation is retained. Exact replay returns the original receipt
+and events without repeating native work. Changed input under the same
+sequence, expired sequences, gaps and stale expected ticks reject.
 Observe `status.last_operation` after a lost reply and reconcile the original
 identity. A serialized `success:false` is a known retained operation outcome,
 including any partial tick progress and script observations. Do not replace it with a fresh operation
 under an assumed rollback. A faulted preview permits status/query/stop, not more
 steps. Stop replay is safe while inactive; an old stop cannot stop a newer session.
 
-Start, step and stop receipts include bounded `script_logs` entries with owned
-`entity_id`, `phase`, decimal `tick` and `message`. Start captures load/init;
-step captures update/fixed callbacks for the whole operation; stop captures
+Start, operation and stop receipts include bounded `script_logs` entries with owned
+`entity_id`, `phase`, decimal `tick` and `message`. Start captures load/init.
+An operation captures logs across all its fixed ticks and contacts. Stop captures
 destroy. The queue is bounded to 256 entries and 64 KiB of message bytes per
 operation, with 256 bytes per message. Overflow faults the preview and the
 receipt preserves prior completed ticks and queued logs. Script errors carry the
@@ -114,6 +119,35 @@ two owned `{entity_id,is_trigger}` participants scoped by the enclosing preview
 session. They are observations at the existing native contact stage, before final
 integration, not gameplay callbacks or geometric queries of final poses.
 
+## Offline clock
+
+A start with `now_ns` runs from that sample. Without a sample, play starts
+paused at zero so existing callers can issue `step` or `remove` immediately.
+Supply nanoseconds from one monotonic clock as canonical decimal strings
+from `"0"` through `"9223372036854775807"`. A terminal can choose a
+synthetic clock. No background thread advances the session.
+
+[One OfflineScheduler](architecture/0078-offline-play-timing.md) drives
+both adapters at 60 Hz. A running poll admits up to 250 ms, executes up to
+eight ticks and discards additional whole ticks. Regressing samples admit
+zero time and preserve the highest observed sample. Pause clears the
+fraction immediately. Resume takes a fresh anchor, even without a poll
+between the two controls. A blocked poll suspends time without changing
+the requested run mode. The first unblocked poll also resets the anchor.
+Explicit paused steps run the same fixed callbacks, regardless of elapsed
+time. These controls have no path to a connected Server.
+
+Start, active status and operation receipts include `timing` with
+`running`, `blocked`, the highest `now_ns` and viewport `alpha`. Inactive
+status returns null for `timing`. Alpha stays at 1 during pause, a block
+and until the first new tick. This holds the current pose across resume.
+Each sequenced receipt names its `op` and reports native ticks committed
+in `executed`, including a tick whose subsequent contact callback failed.
+A completed scheduler pass reports `discarded` whole ticks and
+`clamped_delta` for a regressing or oversized sample. Both fields are
+null for removals and incomplete passes. Replay the exact original sample
+and block flag along with the operation identity.
+
 ## Human controls and rendering
 
 The Editor Scripts tab opens or creates a bounded source draft through the
@@ -130,11 +164,12 @@ final body is validated in that same atomic history group. Invalid edits retain
 the draft and leave source/history unchanged.
 
 Play/Pause/Step/Stop, script preview and runtime body removal use the same `scene.physics`
-operations. The portable controller owns only observations, exact unresolved
-input and the existing OfflineScheduler. Blocked focus/modal/minimize intervals
-admit no time; resumption resets the offline anchor. Single step while paused
-executes one fixed tick and shows its current pose. Ambiguous completion pauses
-play until original-input reconciliation or scoped Stop. A known script fault
+operations. The portable controller supplies samples and focus, modal or
+minimize blocks. It retains display observations and exact unresolved
+input. Idle paused frames preserve the last receipt and any inspection
+results. Ambiguous completion stops new polls until original-input
+reconciliation or scoped Stop. After recovering a running receipt the
+Editor sends Pause at the current sample. A known script fault
 retains its original path, entity and traceback until Stop or a new operation;
 subsequent display frames do not replace it with a generic error.
 
