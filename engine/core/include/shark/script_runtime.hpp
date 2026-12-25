@@ -16,6 +16,7 @@
 
 namespace shark {
 
+class ActionFrame;
 class Scene;
 
 enum class ScriptProfile { server_gameplay, client_presentation };
@@ -169,6 +170,12 @@ class ScriptRuntime final {
     [[nodiscard]] Result<void> fixed_update(Scene& scene, std::uint64_t tick, double delta_seconds);
     [[nodiscard]] Result<void> fixed_update(Scene& scene, PhysicsWorld& physics, std::uint64_t tick,
                                             double delta_seconds);
+    // Client presentation only. Borrow the frame for these fixed callbacks.
+    // Its tick is the scheduler tick. The overloads above expose no actions.
+    [[nodiscard]] Result<void> fixed_update(Scene& scene, const ActionFrame& actions,
+                                            double delta_seconds);
+    [[nodiscard]] Result<void> fixed_update(Scene& scene, PhysicsWorld& physics,
+                                            const ActionFrame& actions, double delta_seconds);
     // Drain a bounded native FIFO prefix after a completed update. Any exits
     // produced by deferred removals stay queued for a later dispatch.
     [[nodiscard]] Result<ScriptContactReport> dispatch_contacts(Scene& scene, PhysicsWorld& physics,
@@ -202,7 +209,8 @@ class ScriptRuntime final {
     [[nodiscard]] Result<void> update_impl(Scene& scene, PhysicsWorld* physics,
                                            double delta_seconds);
     [[nodiscard]] Result<void> fixed_update_impl(Scene& scene, PhysicsWorld* physics,
-                                                 std::uint64_t tick, double delta_seconds);
+                                                 std::uint64_t tick, double delta_seconds,
+                                                 const ActionFrame* actions = nullptr);
     [[nodiscard]] Result<ScriptStopReport> stop_impl(Scene& scene, PhysicsWorld* physics);
     [[nodiscard]] Result<ScriptContactReport>
     dispatch_contact_events_impl(Scene& scene, PhysicsWorld& physics,

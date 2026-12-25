@@ -19,10 +19,15 @@ inline constexpr std::size_t maximum_input_actions = 64;
 inline constexpr std::size_t maximum_action_name_bytes = 64;
 inline constexpr std::size_t maximum_action_events = 4 * maximum_input_actions;
 
+// Shared starter catalog for offline play. A host may supply its own catalog.
+inline constexpr std::array<std::string_view, 8> default_play_actions{
+    "move.forward", "move.backward", "move.left", "move.right",
+    "jump",         "interact",      "primary",   "restart"};
+
 // hold synchronizes a level without inventing a press, e.g. after a paused interval.
 enum class ActionEdge { press, release, repeat, hold };
 
-// Borrowed only for inject(). Retain the returned frame for recording.
+// Names are borrowed only for the call. Retain a frame for recording.
 struct ActionEvent {
     std::string_view name;
     ActionEdge edge;
@@ -72,6 +77,11 @@ class InputActions final {
     }
     [[nodiscard]] std::optional<bool> held(std::string_view name) const noexcept;
 
+    // Fold successive captures into the next fixed tick without advancing it.
+    // Cancellation discards pending changes and releases committed holds once.
+    [[nodiscard]] Result<void> stage(std::span<const ActionEvent> events);
+    void cancel_pending() noexcept;
+
     // Only a complete, ordered batch advances the stream. Empty ticks retain
     // held levels alone. Replay consumes an existing frame at the same boundary.
     [[nodiscard]] Result<ActionFrame> inject(std::uint64_t tick,
@@ -81,10 +91,12 @@ class InputActions final {
   private:
     InputActions(ActionFrame::Catalog names, std::uint64_t first_tick) noexcept;
     [[nodiscard]] Result<void> check_tick(std::uint64_t tick) const;
+    [[nodiscard]] Result<ActionFrame> prepare(std::span<const ActionEvent> events) const;
     void commit(const ActionFrame& frame) noexcept;
     ActionFrame::Catalog names_;
     std::uint64_t next_tick_;
     ActionFrame::Held held_{};
+    std::optional<ActionFrame> pending_;
 };
 
 } // namespace shark

@@ -63,6 +63,7 @@ LUA_CASES = {
     ), 'featureworld.rigid-bodies'),
     'lua.prefab.spawn': 'featureworld.script-spawning',
     'lua.entity.destroy': 'featureworld.script-spawning',
+    'lua.input.action': 'featureworld.input-actions',
 }
 GAMEPLAY_SURFACES = {
     'server.combat.reconnect': 'shark.server.gameplay-lifecycle',

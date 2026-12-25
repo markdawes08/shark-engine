@@ -8,6 +8,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 
+#include <array>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -282,7 +283,11 @@ TEST_CASE("Editor follows the shared offline play controls", "[editor-physics]")
 
 TEST_CASE("Lost play replies recover once and stay quiescent until resolved", "[editor-physics]") {
     Fixture fixture{R"lua(
-        function on_fixed_update() shark.log.info("stepped") end
+        function on_fixed_update()
+            local jump = shark.input.action("jump")
+            assert(jump.pressed and jump.held and not jump.released)
+            shark.log.info("jumped")
+        end
         function on_destroy() error("shutdown diagnostic") end
     )lua"};
     auto& session = *fixture.session;
@@ -303,13 +308,16 @@ TEST_CASE("Lost play replies recover once and stay quiescent until resolved", "[
     CHECK(play.state().mode() == "paused");
     CHECK(play.state().tick == 0);
     drop = "single_step";
-    REQUIRE_FALSE(play.step(11s));
+    std::string key = "jump";
+    REQUIRE_FALSE(play.step(11s, std::array{ActionEvent{key, ActionEdge::press}}));
+    key.assign("unused");
     CHECK(play.state().mode() == "uncertain");
     accepted(play.poll(12s, false));
     CHECK_FALSE(play.step(13s));
     accepted(play.reconcile(14s));
     CHECK(play.state().tick == 1);
-    CHECK(play.script_details().size() == 1);
+    REQUIRE(play.script_details().size() == 1);
+    CHECK(play.script_details().front().ends_with("jumped"));
     drop = "stop";
     REQUIRE_FALSE(play.stop());
     CHECK(play.state().uncertain);

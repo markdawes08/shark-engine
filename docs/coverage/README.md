@@ -9,9 +9,10 @@ evidence effort; historical full-profile counts are not recurring run lists.
 ## Current state
 
 [23a](../handoffs/23a-input-actions.md) adds [named actions](../input-actions.md)
-and a FeatureWorld replay case. Editor routing, Lua access, scripted Runtime
-and HUD work follow the [23 checkpoints](../roadmap/input-hud-plan.md).
-Full REQ-23 stays NOT_RUN.
+and a FeatureWorld replay case. [23b](../handoffs/23b-play-input.md) connects
+focused play and terminal input to client Lua. Full REQ-23 stays NOT_RUN
+pending [native focus checks](../backlog.md#deferred-items) and the remaining
+[Runtime, export and HUD work](../roadmap/input-hud-plan.md).
 
 [22a](../handoffs/22a-play-lifecycle.md) extends the existing physics preview
 and terminal method with separate runtime revisions and verified cleanup.

@@ -263,6 +263,31 @@ struct LuaVm::Impl {
         lua_pushnumber(state, value.x);
         return 1;
     }
+    static int input_action(lua_State* state) {
+        const auto* self = current(state);
+        const auto* context = self ? self->active : nullptr;
+        if (!context || context->profile != LuaProfile::client_presentation ||
+            context->phase != LuaPhase::fixed_update || !context->actions)
+            return luaL_error(state, "shark.input.action requires client fixed-update input");
+        if (lua_gettop(state) != 1 || lua_type(state, 1) != LUA_TSTRING)
+            return luaL_error(state, "shark.input.action expects one action name");
+        std::size_t length = 0;
+        const char* key = lua_tolstring(state, 1, &length);
+        const auto action = context->actions->find({key, length});
+        static_assert(std::is_trivially_destructible_v<decltype(action)>);
+        if (!action)
+            return luaL_error(state, "Unknown input action");
+        lua_createtable(state, 0, 4);
+        lua_pushboolean(state, action->held);
+        lua_setfield(state, -2, "held");
+        lua_pushboolean(state, action->pressed);
+        lua_setfield(state, -2, "pressed");
+        lua_pushboolean(state, action->released);
+        lua_setfield(state, -2, "released");
+        lua_pushboolean(state, action->repeated);
+        lua_setfield(state, -2, "repeated");
+        return 1;
+    }
     static int clamp(lua_State* state) {
         BindingResult value;
         if (!valid_context(current(state), value))
@@ -620,6 +645,10 @@ struct LuaVm::Impl {
         lua_setfield(state, -2, "delta");
         lua_setfield(state, -2, "time");
         lua_newtable(state);
+        lua_pushcfunction(state, &Impl::input_action);
+        lua_setfield(state, -2, "action");
+        lua_setfield(state, -2, "input");
+        lua_newtable(state);
         lua_pushcfunction(state, &Impl::clamp);
         lua_setfield(state, -2, "clamp");
         lua_setfield(state, -2, "math");
@@ -965,6 +994,10 @@ Result<void> LuaVm::execute(std::string_view source, std::string_view chunk_name
 namespace {
 bool valid_call_context(const LuaCallContext& context) noexcept {
     return context.scene != nullptr &&
+           (!context.actions ||
+            (context.profile == LuaProfile::client_presentation &&
+             context.phase == LuaPhase::fixed_update && context.actions->tick() == context.tick &&
+             !context.actions->names().empty())) &&
            (context.profile == LuaProfile::server_gameplay ||
             context.profile == LuaProfile::client_presentation) &&
            (context.phase == LuaPhase::load || context.phase == LuaPhase::init ||

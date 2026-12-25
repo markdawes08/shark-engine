@@ -84,6 +84,38 @@ TEST_CASE("Ordered action edges coalesce once and replay against the original st
     CHECK(neutral.held("move_up") == false);
 }
 
+TEST_CASE("Capture staging preserves pending taps and cancellation only releases committed holds",
+          "[input-actions]") {
+    constexpr std::array names{"jump"sv, "use"sv};
+    auto stream = take(InputActions::create(names));
+    const auto first = take(stream.inject(0, std::array{ActionEvent{"use", ActionEdge::press}}));
+    auto recorder = stream;
+    const auto empty = take(recorder.inject(1));
+    REQUIRE(stream.stage(std::array{ActionEvent{"jump", ActionEdge::press}}));
+    CHECK(stream.next_tick() == 1);
+    CHECK(stream.held("jump") == false);
+    CHECK_FALSE(stream.replay(empty));
+    CHECK_FALSE(stream.stage(std::array{ActionEvent{"jump", ActionEdge::release},
+                                        ActionEvent{"jump", ActionEdge::repeat}}));
+    REQUIRE(stream.stage(std::array{ActionEvent{"jump", ActionEdge::release}}));
+    const auto tap = take(stream.inject(1));
+    CHECK(tap.find("jump") == ActionState{false, true, true});
+    CHECK(tap.find("use") == ActionState{true});
+
+    REQUIRE(stream.stage(std::array{ActionEvent{"jump", ActionEdge::press},
+                                    ActionEvent{"use", ActionEdge::repeat}}));
+    stream.cancel_pending();
+    stream.cancel_pending();
+    const auto neutral = take(stream.inject(2));
+    CHECK(neutral.find("use") == ActionState{false, false, true});
+    CHECK(neutral.find("jump") == ActionState{});
+    auto replay = take(InputActions::create(names));
+    REQUIRE(replay.replay(first));
+    REQUIRE(replay.replay(tap));
+    REQUIRE(replay.replay(neutral));
+    CHECK(take(replay.inject(3)).find("use") == ActionState{});
+}
+
 TEST_CASE("Invalid input batches leave the entire tick available for correction",
           "[input-actions]") {
     constexpr std::array names{"run"sv};

@@ -2843,10 +2843,27 @@ void input_actions(SceneRunContext& context) {
         take(prepare_scene(context.owner(), before.revision)), take(PreparedAssets::create())));
     auto& scene = loaded->scene();
     const auto cube = take(scene.find(EntityIdentity{other()}));
+    take(scene.set_script(cube, Script{"scripts/input.lua", true}));
+    const std::array sources{ScriptSourceSnapshot{"scripts/input.lua", R"lua(
+function on_fixed_update()
+    local right = shark.input.action("right")
+    shark.log.info((right.held and "held" or "up") .. (right.pressed and " press" or "")
+        .. (right.repeated and " repeat" or "") .. (right.released and " release" or ""))
+end
+)lua"}};
+    auto scripts = take(ScriptRuntime::create(scene, sources));
+    take(scripts->start(scene));
     constexpr std::array expected_x{-3.0, -2.0, -1.0, -1.0};
+    constexpr std::array expected_logs{"held press", "held", "held repeat", "up release"};
     for (std::size_t tick = 0; tick < recording.size(); ++tick) {
         const auto& frame = recording[tick];
         take(playback.replay(frame));
+        take(scripts->fixed_update(scene, frame, 1.0 / 60.0));
+        const auto logs = take(scripts->take_logs());
+        require(context,
+                logs.size() == 1 && logs[0].phase == ScriptPhase::fixed_update &&
+                    logs[0].tick == tick && logs[0].message == expected_logs[tick],
+                "Client Lua observed the wrong recorded action", other());
         const auto right = frame.find("right");
         require(context,
                 frame.tick() == tick && right && right->held == (tick < 3) &&
@@ -2862,6 +2879,9 @@ void input_actions(SceneRunContext& context) {
                 take(scene.entity_state(cube)).local_transform.translation.x == expected_x[tick],
                 "Replayed action moved the runtime cube incorrectly", other());
     }
+    const auto stopped = take(scripts->stop(scene));
+    require(context, stopped.attempted == 1 && stopped.discarded == 0 && stopped.errors.empty(),
+            "Client input script teardown failed", other());
     const auto next = take(playback.inject(recording.size()));
     const auto idle = next.find("right");
     require(context, idle && !idle->held && !idle->released, "Release leaked into the next tick");

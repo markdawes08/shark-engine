@@ -1,7 +1,8 @@
 # Saved FeatureWorld
 
 23a adds [named input](input-actions.md). The case records and replays four
-fixed ticks against a prepared copy of the saved scene.
+fixed ticks against a prepared copy of the saved scene. In 23b a client script
+also reads those frames with `shark.input.action`.
 
 22d adds `featureworld.play-lifecycle`. A scratch copy gets a scripted dynamic
 cube and an unsaved rename. See [play acceptance](play-acceptance.md) for
@@ -128,7 +129,7 @@ caller-selected parent. Generated results belong under ignored `out/` or `build/
 | `featureworld.script-spawning` | Explicit trusted grant, queued Lua spawn/replay, complete transform/body initialization, deferred self destruction and owned native/script lifecycle receipts |
 | `featureworld.prefab-workflows` | Shared source capture/publication, frozen ID preparation, retained instantiation/replay, one history group and independent source/Scene persistence |
 | `featureworld.play-lifecycle` | Failed script initialization, dirty edit, two fresh runtimes, frozen pause, single step, exact retries, script and body teardown, preserved source and history |
-| `featureworld.input-actions` | Press, hold, repeat and release move the prepared cube to X values -3, -2, -1 and -1. The next tick has no edges and authored state stays unchanged. |
+| `featureworld.input-actions` | Press, hold, repeat and release move the prepared cube to X values -3, -2, -1 and -1. Lua checks the four action states. The next tick has no edges and authored state stays unchanged. |
 
 Every case receives a fresh owner from the same saved baseline. Functional work
 occurs at tick zero; subsequent fixed ticks check stable identity/entity counts.

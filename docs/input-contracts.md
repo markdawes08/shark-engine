@@ -80,7 +80,12 @@ catch-up tick. Later ticks receive latest held/cursor state, while presentation
 keeps its independent current-frame snapshot. Cross-frame text keeps its accepted
 64-scalar prefix; overflowing scroll sums reject both new components atomically.
 Both overflows retain sticky diagnostics until tick consumption.
-Modifier-aware action routing, UI capture and action bindings remain later work.
+[Action bindings](input-actions.md) map these snapshots to named actions.
+
+[Editor play](input-actions.md#editor-play) samples controls before its
+retained clock advances. Giving up gameplay focus or pausing play cancels
+the capture and requires a fresh press. This is separate from the raw
+offline frame loop's pause behavior below.
 
 ## Focus cancellation
 

@@ -2,9 +2,10 @@
 
 04c connects the [raw input contract](input-contracts.md) and
 [owned window](window-lifecycle.md) to the existing [Core timing policy](time-and-work.md).
-`OfflineFrameLoop` is an EngineClient coordinator around `OfflineScheduler`, not
-a second scheduler. Its 60 Hz callbacks are for a future local/offline play world.
-They are not authoritative MMO simulation, client prediction or network messages.
+EngineClient's `OfflineFrameLoop` coordinates raw input and `OfflineScheduler`
+for a local 60 Hz simulation. [Editor play](physics-preview.md#play-input)
+already owns its scheduler. It samples the same bindings and sends named
+changes with each poll. Neither path controls the authoritative server clock.
 
 ## Frame and fixed-tick observations
 

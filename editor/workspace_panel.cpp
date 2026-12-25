@@ -10,6 +10,7 @@
 #include "scene_panel.hpp"
 #include "script_panel.hpp"
 #include "world_cell_panel.hpp"
+#include <shark/client/action_bindings.hpp>
 #include <shark/client/shader_bundle.hpp>
 
 #include <algorithm>
@@ -24,6 +25,38 @@
 namespace shark::editor {
 namespace {
 using namespace client;
+constexpr std::array play_keys{
+    ActionBinding{"move.forward", Key::w},       ActionBinding{"move.backward", Key::s},
+    ActionBinding{"move.left", Key::a},          ActionBinding{"move.right", Key::d},
+    ActionBinding{"jump", Key::space},           ActionBinding{"interact", Key::e},
+    ActionBinding{"primary", MouseButton::left}, ActionBinding{"restart", Key::r}};
+
+bool inside(const ViewportRectangle& image, CursorPosition point) noexcept {
+    return point.valid && std::isfinite(point.x) && std::isfinite(point.y) && point.x >= image.x &&
+           point.y >= image.y && point.x - image.x < image.width &&
+           point.y - image.y < image.height;
+}
+
+bool play_pointer(const InputSnapshot& input, const ViewportRectangle& image) noexcept {
+    // Raw edges can precede a modifier release or a move into the image.
+    for (const auto key : {Key::escape, Key::tab, Key::left_control, Key::right_control,
+                           Key::left_alt, Key::right_alt, Key::left_super, Key::right_super}) {
+        const auto button = input.key(key);
+        if (button.held || button.pressed || button.released)
+            return false;
+    }
+    for (const auto mouse : {MouseButton::right, MouseButton::middle}) {
+        const auto button = input.mouse_button(mouse);
+        if (button.held || button.pressed || button.released)
+            return false;
+    }
+    const auto left = input.mouse_button(MouseButton::left);
+    const auto edges = input.mouse_edges(MouseButton::left);
+    return inside(image, input.cursor) && !edges.ambiguous &&
+           (!left.pressed || (edges.press_seen && inside(image, edges.press))) &&
+           (!left.released || (edges.release_seen && inside(image, edges.release)));
+}
+
 template <std::size_t N> void text_buffer(std::array<char, N>& buffer, std::string_view text) {
     const auto count = std::min(text.size(), N - 1);
     std::copy_n(text.data(), count, buffer.data());
@@ -163,6 +196,10 @@ struct WorkspacePanel::Impl {
     AssetWidget asset_widget;
     ConsoleWidget console;
     PhysicsPanel physics;
+    std::optional<ActionBindings> gameplay;
+    std::optional<StableId> play_session;
+    bool play_focused{false};
+    bool play_control{false};
     bool show_physics_debug{false};
     int physics_query_kind{0};
     std::array<double, 3> physics_query_first{0, 0, 0};
@@ -394,6 +431,7 @@ struct WorkspacePanel::Impl {
             invalidate_view(true);
     }
     void invalidate_view(bool reset_navigation = false) {
+        gameplay.reset();
         gizmo.cancel();
         committed_view.reset();
         shown_preview.reset();
@@ -730,7 +768,10 @@ struct WorkspacePanel::Impl {
             ImGui::TextWrapped("Recover the play result to restore the viewport.");
             return;
         }
-        if (physics.state().active)
+        if (physics.state().active && physics.state().running)
+            ImGui::TextUnformatted(gameplay ? "Game input active. Esc to release."
+                                            : "Click the image to control the game.");
+        else if (physics.state().active)
             ImGui::TextWrapped(
                 "Runtime view. Right drag to orbit, middle drag to pan, or scroll to zoom.");
         else if (character)
@@ -805,9 +846,18 @@ struct WorkspacePanel::Impl {
         }
         if (view) {
             // Fixed engine-owned texture choice, never a native resource pointer.
-            ImGui::Image(static_cast<ImTextureID>(2),
-                         {static_cast<float>(view->extent.width) / scale.x,
-                          static_cast<float>(view->extent.height) / scale.y});
+            const ImVec2 size{static_cast<float>(view->extent.width) / scale.x,
+                              static_cast<float>(view->extent.height) / scale.y};
+            const auto& play = physics.state();
+            const bool interactive =
+                play.active && play.running && !play.faulted && !play.uncertain;
+            if (interactive) {
+                // Give the image its own ImGui focus and active ID while the mouse is held.
+                ImGui::InvisibleButton("##game-input", size, ImGuiButtonFlags_EnableNav);
+                ImGui::GetWindowDrawList()->AddImage(
+                    static_cast<ImTextureID>(2), ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+            } else
+                ImGui::Image(static_cast<ImTextureID>(2), size);
             image_drawn = true;
             const auto minimum = ImGui::GetItemRectMin();
             const auto maximum = ImGui::GetItemRectMax();
@@ -875,14 +925,18 @@ struct WorkspacePanel::Impl {
                     }
                 }
             }
+            const bool image_active = interactive && ImGui::IsItemActive();
             const bool input_blocked = blocked || deleting || !session.state_current() ||
                                        !hierarchy.current() || hierarchy.needs_reconciliation() ||
-                                       ImGui::GetIO().WantTextInput || ImGui::IsAnyItemActive() ||
+                                       ImGui::GetIO().WantTextInput ||
+                                       (ImGui::IsAnyItemActive() && !image_active) ||
                                        ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
             GizmoFrameResult manipulated;
             const bool gesture_before = gizmo.has_changes();
             const auto selection_before = hierarchy.selection();
-            const bool image_hovered = ImGui::IsItemHovered();
+            const bool image_hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_NoNavOverride);
+            play_focused = interactive && !input_blocked && !play_control && image_hovered &&
+                           ImGui::IsItemFocused() && play_pointer(frame.input, rectangle);
             if (snapshot && !character && !physics.state().active) {
                 manipulated = gizmo.overlay(frame.input, rectangle, *snapshot,
                                             ImGui::IsItemHovered(), input_blocked,
@@ -912,7 +966,8 @@ struct WorkspacePanel::Impl {
                     restore_committed_view();
             }
             const auto actions = pointer.route(frame.input, rectangle, ImGui::IsItemHovered(),
-                                               input_blocked || manipulated.consumed);
+                                               input_blocked || manipulated.consumed ||
+                                                   gameplay.has_value() || play_focused);
             if (actions.pick && snapshot && !character && !physics.state().active) {
                 const auto hit =
                     pick_viewport(*snapshot, hierarchy.revision(), rectangle, actions.x, actions.y);
@@ -1337,21 +1392,63 @@ struct WorkspacePanel::Impl {
         if (prefab_error)
             error_text(*prefab_error);
     }
-    void draw_physics(const GraphicsWindowFrame& frame, bool blocked) {
-        const auto now = clock.now();
+    Result<std::vector<ActionEvent>> sample_gameplay(const InputSnapshot& input) {
+        if (gameplay)
+            return gameplay->sample(input);
+        if (!input.mouse_button(MouseButton::left).pressed)
+            return std::vector<ActionEvent>{};
+        // Consume the focus click and any keys already down without generating actions.
+        // Rebinding the seeded map suppresses each of them until a fresh press.
+        auto bindings = ActionBindings::create(default_play_actions, {});
+        if (!bindings)
+            return bindings.error();
+        if (auto seeded = bindings.value().sample(input); !seeded)
+            return seeded.error();
+        if (auto mapped = bindings.value().rebind(play_keys); !mapped)
+            return mapped.error();
+        gameplay = std::move(bindings).value();
+        return std::vector<ActionEvent>{};
+    }
+
+    void poll_play(const GraphicsWindowFrame& frame, bool blocked, MonotonicTime now) {
         const bool paused_by_window = blocked || deleting || !frame.state.focused ||
                                       !frame.input.focused || frame.input.focus_lost ||
                                       frame.state.iconified || !session.state_current() ||
                                       ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
         const bool was_active = physics.state().active;
-        const auto polled = physics.poll(now, paused_by_window);
-        if (!polled)
+        std::vector<ActionEvent> events;
+        if (!play_focused || paused_by_window || play_session != physics.state().session_id)
+            gameplay.reset();
+        else {
+            auto sampled = sample_gameplay(frame.input);
+            if (sampled)
+                events = std::move(sampled).value();
+            else {
+                physics_error = sampled.error();
+                gameplay.reset();
+            }
+        }
+        play_session = physics.state().session_id;
+        // A control already used this clock sample. Preserve its completion receipt.
+        if (play_control && physics.state().running)
+            return;
+        const auto polled = physics.poll(now, paused_by_window, events, !gameplay);
+        if (!polled) {
             physics_error = polled.error();
+            gameplay.reset();
+        }
+        if (physics.state().uncertain || physics.state().faulted)
+            gameplay.reset();
         if (was_active != physics.state().active) {
             invalidate_view();
             refresh_view = true;
         }
+    }
+
+    void draw_physics(MonotonicTime now, bool blocked) {
         const auto operation = [&](Result<void> result, bool changed_view) {
+            play_control = true;
+            gameplay.reset();
             if (!result)
                 physics_error = result.error();
             else
@@ -1551,11 +1648,16 @@ WorkspacePanel::WorkspacePanel(ProjectSession& session, const ShaderArtifact& ve
 WorkspacePanel::~WorkspacePanel() = default;
 
 void WorkspacePanel::draw(const GraphicsWindowFrame& frame, bool blocked) {
+    draw(frame, blocked, impl_->clock.now());
+}
+void WorkspacePanel::draw(const GraphicsWindowFrame& frame, bool blocked, MonotonicTime now) {
     auto& value = *impl_;
     value.image_drawn = false;
+    value.play_focused = false;
+    value.play_control = false;
     value.synchronize();
     value.begin_input_trace(frame, blocked);
-    value.draw_physics(frame, blocked);
+    value.draw_physics(now, blocked);
     // Resolve last frame's confirmation before emitting this frame's scene image.
     if (!blocked && value.session.state_current())
         value.confirmation();
@@ -1614,6 +1716,7 @@ void WorkspacePanel::draw(const GraphicsWindowFrame& frame, bool blocked) {
         value.pointer.cancel();
         value.cancel_gizmo();
     }
+    value.poll_play(frame, blocked, now);
     value.finish_input_trace();
 }
 void WorkspacePanel::cancel_confirmation() noexcept {

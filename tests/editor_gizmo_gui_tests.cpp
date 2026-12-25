@@ -12,6 +12,7 @@
 #include <imgui_internal.h>
 #include <nlohmann/json.hpp>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -669,6 +670,19 @@ TEST_CASE("Physics workspace controls submit bounded preview overlays and querie
         body.rigid_body = RigidBody{};
         body.rigid_body->motion = BodyMotion::dynamic_body;
         body.mesh_renderer = MeshRenderer{builtin_cube_asset_id()};
+        body.script = Script{"scripts/main.lua", true};
+        REQUIRE(std::filesystem::create_directory(root / "scripts"));
+        static_cast<void>(
+            take(files->write_text(take(ProjectPath::parse("scripts/main.lua")), R"lua(
+            function on_fixed_update()
+                local forward = shark.input.action("move.forward")
+                local primary = shark.input.action("primary")
+                local jump = shark.input.action("jump")
+                shark.log.info(jump.pressed and "jump" or primary.held and "primary" or forward.pressed and "press"
+                    or forward.held and "held" or forward.released and "release" or "idle")
+            end
+        )lua",
+                                   {})));
         scene.entities.push_back(body);
         static_cast<void>(take(files->write_scene(project, scene, {})));
         static_cast<void>(take(
@@ -705,18 +719,22 @@ TEST_CASE("Physics workspace controls submit bounded preview overlays and querie
     InputState input;
     accepted(input.on_focus(true));
     WorkspacePanel workspace{*session, vertex, pixel};
-    auto draw = [&] {
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    MonotonicTime now{};
+    auto draw = [&](bool blocked = false) {
         GraphicsWindowFrame frame;
         frame.state.content = {1800, 1200};
         frame.state.framebuffer = {1800, 1200};
         frame.input = input.capture();
+        frame.state.focused = frame.input.focused;
         feed_gui_input(frame, 1.0F / 60.0F);
         ImGui::NewFrame();
         ImGui::SetNextWindowPos({0, 0});
         ImGui::SetNextWindowSize({1800, 1200});
         ImGui::Begin("Physics workspace fixture", nullptr,
                      ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
-        workspace.draw(frame, false);
+        now += std::chrono::milliseconds{17};
+        workspace.draw(frame, blocked, now);
         ImGui::End();
         ImGui::Render();
         if (workspace.viewport()) {
@@ -767,27 +785,92 @@ TEST_CASE("Physics workspace controls submit bounded preview overlays and querie
     };
     activate(root_window->GetID("Play"));
     CHECK(status().at("play_state") == "running");
-    activate(root_window->GetID("Pause"));
-    CHECK(status().at("play_state") == "paused");
-    activate(root_window->GetID("Physics inspection"));
-    const auto cyan = IM_COL32(80, 230, 230, 255);
-    const auto yellow = IM_COL32(255, 240, 100, 255);
-    const auto pink = IM_COL32(255, 100, 220, 255);
-    CHECK(color_count(cyan) == 0);
-    activate(root_window->GetID("Show physics debug overlay"));
-    CHECK(color_count(cyan) > 0);
-    activate(root_window->GetID("Inspect physics query"));
-    CHECK(color_count(yellow) > 0);
-    CHECK(color_count(pink) > 0);
-    activate(root_window->GetID("Show physics debug overlay"));
-    CHECK(color_count(cyan) == 0);
-    CHECK(color_count(yellow) == 0);
-    CHECK(color_count(pink) == 0);
-    const auto paused_tick = std::stoull(status().at("tick").get<std::string>());
-    activate(root_window->GetID("Step one tick"));
-    CHECK(status().at("tick").get<std::string>() == std::to_string(paused_tick + 1));
-    activate(root_window->GetID("Resume"));
-    CHECK(status().at("play_state") == "running");
+    SECTION("Only fresh actions after explicit viewport focus reach the running script") {
+        const auto* viewport = find_window("/Viewport_");
+        REQUIRE(viewport);
+        accepted(input.on_cursor(viewport->Pos.x + viewport->Size.x * .5F,
+                                 viewport->Pos.y + viewport->Size.y * .75F));
+        const auto observe = [&](std::string_view expected) {
+            draw();
+            const auto logs = status().at("last_operation").at("script_logs");
+            REQUIRE_FALSE(logs.empty());
+            CHECK(logs.front().at("message").get<std::string>() == expected);
+        };
+        accepted(input.on_key(Key::w, ButtonAction::press));
+        observe("idle");
+        accepted(input.on_mouse_button(MouseButton::left, ButtonAction::press));
+        observe("idle");
+        accepted(input.on_mouse_button(MouseButton::left, ButtonAction::release));
+        observe("idle");
+        accepted(input.on_key(Key::w, ButtonAction::release));
+        observe("idle");
+        accepted(input.on_key(Key::w, ButtonAction::press));
+        observe("press");
+        observe("held");
+        accepted(input.on_key(Key::space, ButtonAction::press));
+        observe("jump");
+        accepted(input.on_key(Key::space, ButtonAction::release));
+        observe("held");
+        accepted(input.on_mouse_button(MouseButton::left, ButtonAction::press));
+        observe("primary");
+        accepted(input.on_mouse_button(MouseButton::left, ButtonAction::release));
+        accepted(input.on_key(Key::left_control, ButtonAction::press));
+        observe("release");
+        accepted(input.on_key(Key::left_control, ButtonAction::release));
+        observe("idle");
+        accepted(input.on_mouse_button(MouseButton::left, ButtonAction::press));
+        observe("idle");
+        accepted(input.on_mouse_button(MouseButton::left, ButtonAction::release));
+        observe("idle");
+        accepted(input.on_key(Key::w, ButtonAction::release));
+        accepted(input.on_key(Key::w, ButtonAction::press));
+        observe("press");
+        draw(true);
+        CHECK(status().at("timing").at("blocked") == true);
+        draw();
+        observe("release");
+        observe("idle");
+        accepted(input.on_mouse_button(MouseButton::left, ButtonAction::press));
+        observe("idle");
+        accepted(input.on_mouse_button(MouseButton::left, ButtonAction::release));
+        observe("idle");
+        accepted(input.on_key(Key::space, ButtonAction::press));
+        observe("jump");
+        accepted(input.on_key(Key::space, ButtonAction::release));
+        observe("idle");
+        GImGui->WantTextInputNextFrame = 1;
+        accepted(input.on_key(Key::space, ButtonAction::press));
+        observe("idle");
+        REQUIRE(io.WantTextInput);
+        accepted(input.on_key(Key::space, ButtonAction::release));
+        observe("idle");
+        accepted(input.on_key(Key::space, ButtonAction::press));
+        observe("idle");
+        accepted(input.on_key(Key::space, ButtonAction::release));
+    }
+    SECTION("Paused single steps and inspection preserve the overlay") {
+        activate(root_window->GetID("Pause"));
+        CHECK(status().at("play_state") == "paused");
+        activate(root_window->GetID("Physics inspection"));
+        const auto cyan = IM_COL32(80, 230, 230, 255);
+        const auto yellow = IM_COL32(255, 240, 100, 255);
+        const auto pink = IM_COL32(255, 100, 220, 255);
+        CHECK(color_count(cyan) == 0);
+        activate(root_window->GetID("Show physics debug overlay"));
+        CHECK(color_count(cyan) > 0);
+        activate(root_window->GetID("Inspect physics query"));
+        CHECK(color_count(yellow) > 0);
+        CHECK(color_count(pink) > 0);
+        activate(root_window->GetID("Show physics debug overlay"));
+        CHECK(color_count(cyan) == 0);
+        CHECK(color_count(yellow) == 0);
+        CHECK(color_count(pink) == 0);
+        const auto paused_tick = std::stoull(status().at("tick").get<std::string>());
+        activate(root_window->GetID("Step one tick"));
+        CHECK(status().at("tick").get<std::string>() == std::to_string(paused_tick + 1));
+        activate(root_window->GetID("Resume"));
+        CHECK(status().at("play_state") == "running");
+    }
     activate(root_window->GetID("Stop"));
     CHECK(status().at("play_state") == "edit");
     CHECK(session->state().revision == revision);

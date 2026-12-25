@@ -516,6 +516,8 @@ end
             self.rpc_error(client.call("scene.physics", {**start, "now_ns": str(2**63)}), "invalid_argument")
             started = client.result("scene.physics", start)
             self.assertFalse(started["timing"]["running"])
+            self.assertEqual(started["action_names"], ["interact", "jump", "move.backward", "move.forward",
+                                                       "move.left", "move.right", "primary", "restart"])
             session = started["session_id"]
 
             def command(op, previous, ms, **fields):
@@ -565,6 +567,88 @@ end
             stopped = client.result("scene.physics", {"op": "status"})
             self.assertIsNone(stopped["timing"])
             self.assertEqual(stopped["last_operation"], final)
+            client.finish()
+
+    def test_play_input_replay_cancellation_and_fixed_tick_edges(self):
+        with self.client() as client:
+            path = "scripts/input.lua"
+            client.result("text.write", {"path": path, "expected_revision": None, "text": """
+function on_fixed_update()
+    local a = shark.input.action('right')
+    shark.log.info((a.held and 'held' or 'up') .. (a.pressed and ' press' or '')
+        .. (a.repeated and ' repeat' or '') .. (a.released and ' release' or ''))
+end
+"""})
+            self.edit(client, {"type": "set_script", "entity_id": pipes.ENTITIES[0],
+                               "script": {"source": path, "enabled": True}})
+            status = client.result("scene.physics", {"op": "status"})
+            start = {"op": "start", "owner_scope": status["owner_scope"],
+                     "expected_generation": status["generation"], "camera": pipes.ENTITIES[0],
+                     "expected_revision": client.result("project.status")["revision"], "now_ns": "0",
+                     "target": {"id": "play-input", "side": "client"}, "action_names": ["right", "left"]}
+            for names in ([], ["right", "right"]):
+                self.rpc_error(client.call("scene.physics", {**start, "action_names": names}))
+            state = client.result("scene.physics", start)
+            self.assertEqual(state["action_names"], ["left", "right"])
+            self.assertEqual(client.result("scene.physics", {"op": "status"})["action_names"], ["left", "right"])
+            session = state["session_id"]
+            press = {"action": "right", "edge": "press"}
+            release = {"action": "right", "edge": "release"}
+            repeat = {"action": "right", "edge": "repeat"}
+
+            def command(ms, op="poll", **fields):
+                params = {"op": op, "session_id": session, "sequence": state["next_sequence"],
+                          "expected_tick": state["tick"]}
+                if ms is not None:
+                    params["now_ns"] = str(ms * 1_000_000)
+                if op == "poll":
+                    params["blocked"] = False
+                return {**params, **fields}
+
+            def advance(params, *messages):
+                nonlocal state
+                first = int(state["tick"])
+                state = client.result("scene.physics", params)
+                self.assertTrue(state["success"], state)
+                self.assertEqual((state["executed"], int(state["tick"])), (len(messages), first + len(messages)))
+                self.assertEqual([(row["tick"], row["message"]) for row in state["script_logs"]],
+                                 [(str(first + index), text) for index, text in enumerate(messages)])
+
+            before = client.result("scene.physics", {"op": "status"})
+            for fields, code in (({"input": [press, {"action": "unknown", "edge": "press"}]}, "invalid_id"),
+                                 ({"input": [repeat]}, "invalid_argument"),
+                                 ({"input": [press], "blocked": True}, None),
+                                 ({"input": [press], "cancel_input": True}, None)):
+                self.rpc_error(client.call("scene.physics", command(50, **fields)), code)
+                self.assertEqual(client.result("scene.physics", {"op": "status"}), before)
+
+            queued = command(5, input=[press])
+            advance(queued)
+            self.assertEqual(client.result("scene.physics", queued), state)
+            self.rpc_error(client.call("scene.physics", {**queued, "input": [release]}), "conflict")
+            advance(command(10, input=[release]))
+            advance(command(50), "up press release", "up", "up")
+            advance(command(70, input=[press]), "held press")
+            advance(command(75, input=[repeat]))
+            advance(command(80, cancel_input=True))
+            advance(command(85), "up release")
+            advance(command(90, input=[press]))
+            advance(command(95, cancel_input=True))
+            advance(command(100), "up")
+            advance(command(120, input=[{"action": "right", "edge": "hold"}]), "held")
+            advance(command(125, blocked=True))
+            advance(command(130))
+            advance(command(150), "up release")
+            advance(command(170, input=[press]), "held press")
+            advance(command(175, "pause"))
+            self.rpc_error(client.call("scene.physics", command(200, input=[press])))
+            advance(command(225, "single_step"), "up release")
+            advance(command(250, "single_step", input=[press]), "held press")
+            batch = command(None, "step", ticks=2, input=[repeat])
+            advance(batch, "held repeat", "held")
+            self.assertEqual(client.result("scene.physics", batch), state)
+            advance(command(None, "step", ticks=1, input=[release]), "up release")
+            client.result("scene.physics", {"op": "stop", "session_id": session})
             client.finish()
 
     def test_physics_query_overflow_has_no_partial_result(self):

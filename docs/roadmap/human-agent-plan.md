@@ -69,8 +69,8 @@ valid controls through status. Both adapters can recover lost receipts.
 and runs offline controls alongside two connected clients.
 
 [Assignment 23](input-hud-plan.md) uses the same [action frames](../input-actions.md)
-for physical input and headless replay. The retained play owner will route
-those actions into Lua in 23b.
+for physical input and headless replay. The [retained play owner](../physics-preview.md#play-input)
+delivers focused Editor input and terminal changes to the same Lua fixed callback.
 
 11a adds [shared CPU asset metadata/catalog services](../asset-identity.md),
 qualified in the [identity handoff](../handoffs/11a-asset-identity.md). Both

@@ -334,7 +334,8 @@ struct PhysicsPanel::Impl {
         state.uncertain = true;
         submit(false, std::move(previous));
     }
-    void control(std::string op, MonotonicTime now, bool blocked = false) {
+    void control(std::string op, MonotonicTime now, bool blocked = false,
+                 std::span<const ActionEvent> input = {}, bool cancel_input = false) {
         if (!state.active || !state.session_id || state.faulted || state.uncertain)
             fail("Reconcile or start a healthy preview before changing play");
         Json parameters{{"op", op},
@@ -344,6 +345,35 @@ struct PhysicsPanel::Impl {
                         {"now_ns", std::to_string(now.count())}};
         if (op == "poll")
             parameters["blocked"] = blocked;
+        if (cancel_input)
+            parameters["cancel_input"] = true;
+        if (!input.empty()) {
+            if (input.size() > maximum_action_events)
+                fail("Too many changes for one input capture");
+            auto& changes = parameters["input"] = Json::array();
+            for (const auto& change : input) {
+                const char* edge = nullptr;
+                switch (change.edge) {
+                case ActionEdge::press:
+                    edge = "press";
+                    break;
+                case ActionEdge::release:
+                    edge = "release";
+                    break;
+                case ActionEdge::repeat:
+                    edge = "repeat";
+                    break;
+                case ActionEdge::hold:
+                    edge = "hold";
+                    break;
+                default:
+                    fail("Invalid input change");
+                }
+                if (change.name.size() > maximum_action_name_bytes)
+                    fail("Input name is too long");
+                changes.push_back({{"action", change.name}, {"edge", edge}});
+            }
+        }
         send(std::move(parameters));
     }
 };
@@ -523,7 +553,8 @@ Result<void> PhysicsPanel::start(AuthoredEntityId camera, SceneRevision expected
 Result<void> PhysicsPanel::pause(bool paused, MonotonicTime now) {
     return boundary([&] { impl_->control(paused ? "pause" : "resume", now); });
 }
-Result<void> PhysicsPanel::poll(MonotonicTime now, bool blocked) {
+Result<void> PhysicsPanel::poll(MonotonicTime now, bool blocked, std::span<const ActionEvent> input,
+                                bool cancel_input) {
     auto& value = *impl_;
     return boundary([&] {
         if (value.session.state_current() &&
@@ -545,11 +576,11 @@ Result<void> PhysicsPanel::poll(MonotonicTime now, bool blocked) {
             return;
         // Idle paused frames must preserve the last receipt and inspection fence.
         if (value.state.running)
-            value.control("poll", now, blocked);
+            value.control("poll", now, blocked, input, cancel_input);
     });
 }
-Result<void> PhysicsPanel::step(MonotonicTime now) {
-    return boundary([&] { impl_->control("single_step", now); });
+Result<void> PhysicsPanel::step(MonotonicTime now, std::span<const ActionEvent> input) {
+    return boundary([&] { impl_->control("single_step", now, false, input); });
 }
 Result<void> PhysicsPanel::remove(AuthoredEntityId entity) {
     auto& value = *impl_;

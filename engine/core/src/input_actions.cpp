@@ -92,16 +92,17 @@ Result<void> InputActions::check_tick(std::uint64_t tick) const {
 void InputActions::commit(const ActionFrame& frame) noexcept {
     for (std::size_t i = 0; i < names_->size(); ++i)
         held_[i] = frame.states_[i].held;
+    pending_.reset();
     ++next_tick_;
 }
 
-Result<ActionFrame> InputActions::inject(std::uint64_t tick, std::span<const ActionEvent> events) {
-    if (auto valid = check_tick(tick); !valid)
+Result<ActionFrame> InputActions::prepare(std::span<const ActionEvent> events) const {
+    if (auto valid = check_tick(next_tick_); !valid)
         return valid.error();
     if (events.size() > maximum_action_events)
         return invalid(ErrorCode::invalid_argument, "Too many action events on one tick");
 
-    ActionFrame frame{names_, tick, held_};
+    auto frame = pending_.value_or(ActionFrame{names_, next_tick_, held_});
     for (const auto& event : events) {
         const auto index = slot(names(), event.name);
         if (!index)
@@ -128,13 +129,41 @@ Result<ActionFrame> InputActions::inject(std::uint64_t tick, std::span<const Act
             return invalid(ErrorCode::invalid_argument, "Unknown action edge");
         }
     }
-    commit(frame);
+    return frame;
+}
+
+Result<void> InputActions::stage(std::span<const ActionEvent> events) {
+    auto candidate = prepare(events);
+    if (!candidate)
+        return candidate.error();
+    pending_ = std::move(candidate).value();
+    return {};
+}
+
+void InputActions::cancel_pending() noexcept {
+    pending_.reset();
+    if (!names_ || held_.none())
+        return;
+    ActionFrame neutral{names_, next_tick_, held_};
+    for (std::size_t i = 0; i < names_->size(); ++i)
+        neutral.states_[i] = {.released = held_[i]};
+    pending_ = std::move(neutral);
+}
+
+Result<ActionFrame> InputActions::inject(std::uint64_t tick, std::span<const ActionEvent> events) {
+    if (tick != next_tick_)
+        return invalid(ErrorCode::conflict, "Action stream needs its next tick");
+    auto frame = prepare(events);
+    if (frame)
+        commit(frame.value());
     return frame;
 }
 
 Result<void> InputActions::replay(const ActionFrame& frame) {
     if (auto valid = check_tick(frame.tick()); !valid)
         return valid.error();
+    if (pending_)
+        return invalid(ErrorCode::conflict, "Cannot replace pending input with a recording");
     if (!frame.names_ || frame.prior_ != held_ ||
         (names_ != frame.names_ && *names_ != *frame.names_))
         return invalid(ErrorCode::conflict,

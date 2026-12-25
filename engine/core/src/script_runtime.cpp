@@ -5,6 +5,7 @@
 #include "physics_runtime_access.hpp"
 #include "runtime_prefab_internal.hpp"
 #include "scene_script_access.hpp"
+#include "shark/input_actions.hpp"
 #include "shark/scene.hpp"
 #include "shark/script_components.hpp"
 #include "utf8.hpp"
@@ -1066,7 +1067,8 @@ struct ScriptRuntime::Impl {
                      double delta, std::string_view callback, const char* operation,
                      PhysicsWorld* physics = nullptr,
                      const detail::LuaContactInfo* contact = nullptr,
-                     const PhysicsContactEvent* event = nullptr) {
+                     const PhysicsContactEvent* event = nullptr,
+                     const ActionFrame* actions = nullptr) {
         Active active_guard{*this, entry, phase, tick};
         detail::LuaCallContext context{
             &scene, entry.record.entity, lua_phase(phase), lua_profile(config.profile), tick, delta,
@@ -1077,6 +1079,7 @@ struct ScriptRuntime::Impl {
             context.physics_call = &Impl::physics_call;
         }
         context.contact = contact;
+        context.actions = actions;
         context.entity_user = &bridge;
         context.entity_call = &Impl::entity_call;
         auto result = entry.vm->invoke(callback, context);
@@ -1383,11 +1386,25 @@ Result<void> ScriptRuntime::fixed_update(Scene& scene, PhysicsWorld& physics, st
                                          double delta_seconds) {
     return fixed_update_impl(scene, &physics, tick, delta_seconds);
 }
+Result<void> ScriptRuntime::fixed_update(Scene& scene, const ActionFrame& actions,
+                                         double delta_seconds) {
+    return fixed_update_impl(scene, nullptr, actions.tick(), delta_seconds, &actions);
+}
+Result<void> ScriptRuntime::fixed_update(Scene& scene, PhysicsWorld& physics,
+                                         const ActionFrame& actions, double delta_seconds) {
+    return fixed_update_impl(scene, &physics, actions.tick(), delta_seconds, &actions);
+}
 Result<void> ScriptRuntime::fixed_update_impl(Scene& scene, PhysicsWorld* physics,
-                                              std::uint64_t tick, double delta_seconds) {
+                                              std::uint64_t tick, double delta_seconds,
+                                              const ActionFrame* actions) {
     constexpr auto operation = "script.fixed_update";
     if (auto checked = impl_->ready(operation); !checked)
         return checked;
+    if (actions && impl_->config.profile != ScriptProfile::client_presentation)
+        return runtime_error(ErrorCode::conflict, operation,
+                             "Local input actions require a client presentation runtime");
+    if (actions && actions->names().empty())
+        return runtime_error(ErrorCode::invalid_argument, operation, "Invalid input action frame");
     constexpr auto max_tick = static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
     if (!valid_delta(delta_seconds) || tick > max_tick ||
         (impl_->last_tick && (*impl_->last_tick == max_tick || tick != *impl_->last_tick + 1)))
@@ -1410,8 +1427,9 @@ Result<void> ScriptRuntime::fixed_update_impl(Scene& scene, PhysicsWorld* physic
         }
         for (auto* pointer : impl_->callback_order()) {
             auto& entry = *pointer;
-            auto result = impl_->run(entry, scene, ScriptPhase::fixed_update, tick, delta_seconds,
-                                     "on_fixed_update", operation, physics);
+            auto result =
+                impl_->run(entry, scene, ScriptPhase::fixed_update, tick, delta_seconds,
+                           "on_fixed_update", operation, physics, nullptr, nullptr, actions);
             if (!result || impl_->deferred_overflow) {
                 impl_->faulted = true;
                 auto error = !result ? std::move(result).error()

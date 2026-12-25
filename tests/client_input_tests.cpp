@@ -765,6 +765,31 @@ TEST_CASE("Rebinding is atomic and does not transfer a held key to another actio
     CHECK(empty.value().find("use") == ActionState{false, false, true});
 }
 
+TEST_CASE("Sampled bindings feed a separate play clock without advancing it", "[input]") {
+    InputState input;
+    focus(input);
+    auto mapping = ActionBindings::create(actions, bindings);
+    auto stream = shark::InputActions::create(actions);
+    REQUIRE(mapping);
+    REQUIRE(stream);
+    const auto sample = [&](ButtonAction action) {
+        REQUIRE(input.on_key(Key::w, action) == InputEventResult::accepted);
+        auto changes = mapping.value().sample(input.capture());
+        REQUIRE(changes);
+        REQUIRE(stream.value().stage(changes.value()));
+    };
+    sample(ButtonAction::press);
+    sample(ButtonAction::repeat);
+    sample(ButtonAction::release);
+    CHECK_FALSE(mapping.value().resolve(0, input.capture()));
+    auto first = stream.value().inject(0);
+    REQUIRE(first);
+    CHECK(first.value().find("move.forward") == ActionState{false, true, true, true});
+    auto second = stream.value().inject(1);
+    REQUIRE(second);
+    CHECK(second.value().find("move.forward") == ActionState{});
+}
+
 TEST_CASE("Fixed tick action frames record zero-tick taps, catch-up and paused holds", "[input]") {
     using namespace std::chrono_literals;
     InputState input;

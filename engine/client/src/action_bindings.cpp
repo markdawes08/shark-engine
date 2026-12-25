@@ -75,7 +75,7 @@ std::optional<std::string_view> ActionBindings::action_for(ActionControl control
     return names[mapping_[*i]];
 }
 
-Result<ActionFrame> ActionBindings::resolve(std::uint64_t tick, const InputSnapshot& input) {
+std::size_t ActionBindings::collect(const InputSnapshot& input, std::span<ActionEvent> events) {
     std::array<Aggregate, maximum_input_actions> aggregate{};
     auto blocked = suppressed_;
     auto down = down_;
@@ -103,13 +103,12 @@ Result<ActionFrame> ActionBindings::resolve(std::uint64_t tick, const InputSnaps
 
     // Raw snapshots summarize an interval. Changing from one alternative
     // control to another has no known ordering, so keep the action held.
-    std::array<ActionEvent, maximum_action_events> events{};
     std::size_t count = 0;
     const auto names = actions_.names();
     for (std::size_t i = 0; i < names.size(); ++i) {
         const auto& group = aggregate[i];
         const auto emit = [&](ActionEdge edge) { events[count++] = {names[i], edge}; };
-        bool active = *actions_.held(names[i]);
+        bool active = active_[i];
         if (active &&
             (input.focus_lost || !group.had_binding || (group.repressed && !group.continuous))) {
             emit(ActionEdge::release);
@@ -123,13 +122,38 @@ Result<ActionFrame> ActionBindings::resolve(std::uint64_t tick, const InputSnaps
             emit(ActionEdge::repeat);
         if (active && !group.held)
             emit(ActionEdge::release);
+        active_[i] = group.held;
     }
-    auto frame = actions_.inject(tick, std::span{events}.first(count));
+    down_ = down;
+    suppressed_ = blocked;
+    return count;
+}
+
+Result<ActionFrame> ActionBindings::resolve(std::uint64_t tick, const InputSnapshot& input) {
+    if (mode_ == Mode::capture)
+        return rejected("Capture maps feed an external tick owner");
+    auto candidate = *this;
+    std::array<ActionEvent, maximum_action_events> events{};
+    const auto count = candidate.collect(input, events);
+    auto frame = candidate.actions_.inject(tick, std::span{events}.first(count));
     if (frame) {
-        down_ = down;
-        suppressed_ = blocked;
+        candidate.mode_ = Mode::fixed;
+        *this = std::move(candidate);
     }
     return frame;
+}
+
+Result<std::vector<ActionEvent>> ActionBindings::sample(const InputSnapshot& input) & {
+    if (mode_ == Mode::fixed || actions_.names().empty())
+        return rejected("Sampling requires a valid capture map");
+    std::array<ActionEvent, maximum_action_events> events{};
+    auto candidate = *this;
+    const auto count = candidate.collect(input, events);
+    const auto used = std::span{events}.first(count);
+    std::vector<ActionEvent> result{used.begin(), used.end()};
+    candidate.mode_ = Mode::capture;
+    *this = std::move(candidate);
+    return result;
 }
 
 } // namespace shark::client

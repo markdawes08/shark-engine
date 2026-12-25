@@ -406,6 +406,7 @@ Json discovery(bool export_available, bool capture_available, bool characters) {
               {"scene_runs", true},
               {"physics_preview", true},
               {"offline_play", true},
+              {"input_actions", true},
               {"script_preview", true},
               {"prefabs", true},
               {"world_cells", true},

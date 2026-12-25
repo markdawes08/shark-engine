@@ -55,7 +55,7 @@ receipt preserves completed ticks, earlier events and the original error.
 
 ## Terminal operations
 
-Discovery advertises `offline_play`, `physics_preview` and `script_preview` on one method,
+Discovery advertises `offline_play`, `input_actions`, `physics_preview` and `script_preview` on one method,
 `scene.physics`. Its `params` object requires `op` and rejects unknown fields.
 64-bit counters use canonical unsigned decimal strings; UUIDs are engine-owned
 stable identity values. No Jolt type or native body handle is exposed.
@@ -63,11 +63,11 @@ stable identity values. No Jolt type or native body handle is exposed.
 | `op` | Other parameters | Result / fence |
 | --- | --- | --- |
 | `status` | None | Owner scope, preview generation, active session/source revision/tick, next sequence, current `play_state`, `available_controls`, counts, limits and retained receipts |
-| `start` | `owner_scope`, `expected_generation`, `expected_revision`, `camera`, `target: {id, side:"client"}`, optional `now_ns` | Checks the owner, generation and source revision. Returns a fresh `session_id`, generation, source revision, tick `"0"` and next sequence `"1"`. |
+| `start` | `owner_scope`, `expected_generation`, `expected_revision`, `camera`, `target: {id, side:"client"}`, optional `now_ns` and `action_names` | Checks the owner, generation and source revision. Returns a fresh `session_id`, generation, source revision, tick `"0"` and next sequence `"1"`. |
 | `pause` / `resume` | `session_id`, `sequence`, `expected_tick`, `now_ns` | Change between running and paused without advancing a tick. |
-| `poll` | Same four fields plus boolean `blocked` | Sample the offline clock. Executes zero to eight ticks. |
-| `single_step` | `session_id`, `sequence`, `expected_tick`, `now_ns` | Execute one paused tick and stay paused. |
-| `step` | `session_id`, `sequence`, `expected_tick`, integer `ticks` 1..8 | Execute the requested paused batch in one operation with one receipt. |
+| `poll` | Same four fields plus boolean `blocked`, optional `input` and `cancel_input` | Sample the offline clock. Executes zero to eight ticks. |
+| `single_step` | `session_id`, `sequence`, `expected_tick`, `now_ns`, optional `input` | Execute one paused tick and stay paused. |
+| `step` | `session_id`, `sequence`, `expected_tick`, integer `ticks` 1..8, optional `input` | Execute the requested paused batch in one operation with one receipt. |
 | `remove` | `session_id`, `sequence`, `expected_tick`, `entity_id` | While paused, remove the runtime body and report exits without advancing a tick. |
 | `query` | `session_id`, `expected_tick`, optional integer `offset`/`limit` | Exact tick; bounded current entity values including body settings, with `next_offset` and `complete`; limit 1..128, default 64 |
 | `stop` | `session_id` | Exact active scope. Returns the final tick, runtime revision and checked teardown result. |
@@ -120,6 +120,43 @@ Events have sequence, tick, enter/exit phase, simulation/body_removed cause and
 two owned `{entity_id,is_trigger}` participants scoped by the enclosing preview
 session. They are observations at the existing native contact stage, before final
 integration, not gameplay callbacks or geometric queries of final poses.
+
+## Play input
+
+Read `offline_play.default_action_names` in the method descriptor. Start
+with those defaults or provide `action_names` with 1 to 64 unique names
+under the [action contract](input-actions.md). Start and status report the
+sorted catalog. Idle status reports an empty list. A new session starts
+with every action up.
+
+On a running unblocked poll or a paused step, supply up to 256 ordered
+changes. For example, a tap at 17 ms can use this poll with the session
+ID from Start and the current sequence and tick.
+
+```json
+{
+  "op": "poll",
+  "session_id": "b7cfa9a0-6ea7-4f2c-8abc-d92930f8fdaa",
+  "sequence": "1",
+  "expected_tick": "0",
+  "now_ns": "17000000",
+  "blocked": false,
+  "input": [{"action":"jump","edge":"press"},{"action":"jump","edge":"release"}]
+}
+```
+
+Use `hold` to set a down level silently or `repeat` to mark an already held
+action. A zero-tick poll accumulates changes. The next executed tick sees
+both edges of the tap. Subsequent ticks see only the resulting level.
+Paused steps can set or release levels just like timed ticks. Only client
+[`on_fixed_update`](script-runtime.md#reading-actions) sees the frame.
+
+Pause, a blocked poll or a poll with `cancel_input: true` drops unconsumed
+changes and queues one release per committed hold. Cancellation alone
+leaves the play clock running. Omit `input` when cancelling, blocked or
+polling a paused session. A malformed batch leaves the sequence and pending
+input intact. For uncertain replies retry the entire original request,
+including its input array in the original order.
 
 ## Completion and recovery
 
@@ -206,15 +243,18 @@ final body is validated in that same atomic history group. Invalid edits retain
 the draft and leave source/history unchanged.
 
 Choose **View through camera** on an authored camera, then **Play**.
+[Click the runtime image](input-actions.md#editor-play) to take control.
 **Pause** enables **Step one tick** and runtime body removal. **Resume**
 returns to timed play. **Stop** shows the final tick and any shutdown
 warnings. Open **Script output** for callback diagnostics. If a reply is
 uncertain, **Recover play result** retries the retained operation.
 A failed start before publication leaves the project available for fixes.
 
-The portable controller supplies samples and focus, modal or
-minimize blocks. It retains display observations and exact unresolved
-input. Idle paused frames preserve the last receipt and any inspection
+The Editor polls after laying out the viewport so focus and hit testing
+use the current image. The displayed pose and tick reflect the preceding
+completed poll. Start and Resume keep their own receipts on the control
+frame. The controller supplies samples and focus, modal or minimize blocks.
+It retains display observations and exact unresolved input. Idle paused frames preserve the last receipt and any inspection
 results. Ambiguous completion stops new polls until original-input
 reconciliation or scoped Stop. After recovering a running receipt the
 Editor sends Pause at the current sample. A known script fault

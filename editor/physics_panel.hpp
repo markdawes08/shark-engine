@@ -3,6 +3,7 @@
 #include "physics_debug.hpp"
 #include "project_session.hpp"
 #include <functional>
+#include <shark/input_actions.hpp>
 #include <shark/time.hpp>
 #include <span>
 
@@ -64,8 +65,10 @@ class PhysicsPanel final {
     [[nodiscard]] Result<void> start(AuthoredEntityId camera, SceneRevision expected,
                                      std::string_view target, MonotonicTime now);
     [[nodiscard]] Result<void> pause(bool paused, MonotonicTime now);
-    [[nodiscard]] Result<void> poll(MonotonicTime now, bool blocked);
-    [[nodiscard]] Result<void> step(MonotonicTime now);
+    [[nodiscard]] Result<void> poll(MonotonicTime now, bool blocked,
+                                    std::span<const ActionEvent> input = {},
+                                    bool cancel_input = false);
+    [[nodiscard]] Result<void> step(MonotonicTime now, std::span<const ActionEvent> input = {});
     [[nodiscard]] Result<void> remove(AuthoredEntityId entity);
     [[nodiscard]] Result<void> reconcile(MonotonicTime now);
     [[nodiscard]] Result<void> stop();

@@ -560,7 +560,7 @@
       "planned_fixture": "FeatureWorld/InputActions, FeatureWorld/RuntimeHud, RecordedInputParity, InputFocusIsolation, HudResize and ExportedHud fixtures.",
       "verification": {
         "status": "NOT_RUN",
-        "reason": "23a adds local named digital actions, keyboard and mouse bindings, atomic tick injection and checked in-memory playback. FeatureWorld drives a prepared cube. Full REQ-23 stays NOT_RUN pending Editor and Lua routing, script export and Runtime execution, HUD and connected acceptance. See docs/roadmap/input-hud-plan.md."
+        "reason": "23a and 23b connect named actions, keyboard and mouse bindings, deterministic replay, focused Editor play, terminal injection and client Lua. Full REQ-23 stays NOT_RUN pending native focus checks, script export, Runtime execution, HUD and connected acceptance. See docs/roadmap/input-hud-plan.md."
       }
     },
     {
@@ -2621,18 +2621,21 @@
         ],
         "test_ids": [
           "shark.client.input",
-          "shark.client.frame"
+          "shark.client.frame",
+          "shark.editor.gui-adapter"
         ],
         "test_sources": [
           "tests/client_input_tests.cpp",
-          "tests/client_frame_tests.cpp"
+          "tests/client_frame_tests.cpp",
+          "tests/editor_gizmo_gui_tests.cpp"
         ],
         "fixtures": [
           "engine/client/include/shark/client/action_bindings.hpp",
           "engine/client/src/action_bindings.cpp",
+          "editor/workspace_panel.cpp",
           "docs/input-actions.md"
         ],
-        "fixture_reason": "The existing raw input and offline frame owners feed the action map. Check alternative bindings, invalid replacements, held control suppression, focus loss and regain, quick taps, zero or multiple ticks and stepping during pause.",
+        "fixture_reason": "The existing raw input and offline frame owners feed the action map. Check alternative bindings, invalid replacements, held control suppression, focus loss and regain, quick taps, zero or multiple ticks and stepping during pause and focused play capture through the headless Editor adapter.",
         "external_fixture_reason": "Physical controls stay in EngineClient. The headless FeatureWorld case consumes the same Core frames without a window or Client dependency.",
         "featureworld_cases": []
       },
@@ -3975,6 +3978,7 @@
         "id": "physics.authoring-preview",
         "name": "Shared frozen physics preview and editor controls",
         "requirement_ids": [
+          "REQ-23",
           "REQ-22",
           "REQ-18",
           "REQ-16",
@@ -4014,7 +4018,7 @@
           "docs/physics-acceptance.md",
           "docs/architecture/0049-editor-physics-preview.md"
         ],
-        "fixture_reason": "The retained project owner captures a fresh prepared runtime Scene with frozen client assets and bounded native physics. Portable editor adapters and real terminal pipes independently check gravity, trigger enter/removal exit, bounded queries, original operation replay, stale/expired scopes, source/history/file preservation, stop/restart and close/reopen cleanup. 22a checks VM, pose and contact reset across fresh runtime Scenes and verifies cleanup after a failed destroy callback. 22b checks blocked time, bounded catch-up, paused single step, pose continuity on resume and session-owned timing. 22c checks the shared trace, headless ImGui controls, prepublication errors and lost Start, step and Stop replies. Inspector fixtures check all body fields, atomic pose/settings edits, validation, undo/redo and saved-state restoration. 22d runs FeatureWorld play with a dirty body and script, failed initialization, exact retries and restart. A separate two-client loopback fixture drives the Editor adapter during live prediction, snapshot delivery and recovery.",
+        "fixture_reason": "Play input shares the retained operation identity and advances at fixed ticks. The retained project owner captures a fresh prepared runtime Scene with frozen client assets and bounded native physics. Portable editor adapters and real terminal pipes independently check gravity, trigger enter/removal exit, bounded queries, original operation replay, stale/expired scopes, source/history/file preservation, stop/restart and close/reopen cleanup. 22a checks VM, pose and contact reset across fresh runtime Scenes and verifies cleanup after a failed destroy callback. 22b checks blocked time, bounded catch-up, paused single step, pose continuity on resume and session-owned timing. 22c checks the shared trace, headless ImGui controls, prepublication errors and lost Start, step and Stop replies. Inspector fixtures check all body fields, atomic pose/settings edits, validation, undo/redo and saved-state restoration. 22d runs FeatureWorld play with a dirty body and script, failed initialization, exact retries and restart. A separate two-client loopback fixture drives the Editor adapter during live prediction, snapshot delivery and recovery.",
         "featureworld_cases": ["featureworld.play-lifecycle"]
       }
     ],
@@ -4691,7 +4695,7 @@
           "engine_tools/src/feature_world.cpp",
           "docs/input-actions.md"
         ],
-        "fixture_reason": "Bounded catalogs and batches, tick fences, ordered coalescing, owned recordings, compatible playback and rejection with unchanged prior state. FeatureWorld replays four frames onto a prepared Scene and checks cube positions against independent values.",
+        "fixture_reason": "Bounded catalogs and batches, tick fences, ordered staging, cancellation, coalescing, owned recordings, compatible playback and rejection with unchanged prior state. FeatureWorld replays four frames onto a prepared Scene and checks cube positions and client script action observations against independent values.",
         "featureworld_cases": ["featureworld.input-actions"]
       },
       {
@@ -7533,6 +7537,7 @@
         "id": "terminal.scene.physics",
         "name": "SharkAuthor JSON-RPC scene.physics",
         "requirement_ids": [
+          "REQ-23",
           "REQ-22",
           "REQ-18",
           "REQ-15",
@@ -7570,11 +7575,21 @@
           "docs/physics-preview.md",
           "docs/physics-debug-inspection.md"
         ],
-        "fixture_reason": "Actual public terminal pipes discover and exercise status/start/step/remove/query/stop and bounded physics body, ray and overlap inspection over saved project copies, independent expected geometry/filter and gravity/contact values, original receipts and source/history/file isolation. 22a verifies distinct authored and runtime revisions, authored Save during play, metadata token preservation and exact Stop replay. 22b checks timed operation replay, clock regression, pause and resume, exact script ticks and batch failure progress. 22c uses the same expected trace as the Editor and checks discovery, controls, synchronous completion, rejected requests and Stop summaries. Editor adapter and pure projection tests cover shared observations, lifecycle fencing, collider/query wire geometry and clipping; an actual WorkspacePanel/ImGui fixture exercises the controls and produced draw data. 22d runs FeatureWorld play with a dirty body and script, failed initialization, exact retries and restart. A separate two-client loopback fixture drives the Editor adapter during live prediction, snapshot delivery and recovery.",
+        "fixture_reason": "Play input shares the retained operation identity and advances at fixed ticks. Actual public terminal pipes discover and exercise status/start/step/remove/query/stop and bounded physics body, ray and overlap inspection over saved project copies, independent expected geometry/filter and gravity/contact values, original receipts and source/history/file isolation. 22a verifies distinct authored and runtime revisions, authored Save during play, metadata token preservation and exact Stop replay. 22b checks timed operation replay, clock regression, pause and resume, exact script ticks and batch failure progress. 22c uses the same expected trace as the Editor and checks discovery, controls, synchronous completion, rejected requests and Stop summaries. Editor adapter and pure projection tests cover shared observations, lifecycle fencing, collider/query wire geometry and clipping; an actual WorkspacePanel/ImGui fixture exercises the controls and produced draw data. 22d runs FeatureWorld play with a dirty body and script, failed initialization, exact retries and restart. A separate two-client loopback fixture drives the Editor adapter during live prediction, snapshot delivery and recovery.",
         "featureworld_cases": ["featureworld.play-lifecycle"]
       }
     ],
     "lua_api": [
+      {
+        "id": "lua.input.action",
+        "name": "shark.input.action",
+        "requirement_ids": ["REQ-23", "REQ-19"],
+        "test_ids": ["shark.core.script-runtime", "shark.tools.featureworld", "shark.tools.featureworld-process", "shark.tools.authoring-editing-process", "shark.editor.physics"],
+        "test_sources": ["tests/script_runtime_tests.cpp", "tests/feature_world_tests.cpp", "tools/tests/test_feature_world_process.py", "tools/tests/test_authoring_editing_process.py", "tests/editor_physics_tests.cpp"],
+        "fixtures": ["engine/core/src/lua_vm.cpp", "engine_tools/src/feature_world.cpp", "docs/input-actions.md", "docs/script-runtime.md"],
+        "fixture_reason": "Client fixed callbacks inspect copied action levels and edges from recorded ticks. Direct and retained host checks cover invalid context, pause, cancellation and exact retries.",
+        "featureworld_cases": ["featureworld.input-actions"]
+      },
       {
         "id": "lua.combat-rule",
         "name": "on_combat(kind,tick,actor_health,target_health,distance)",

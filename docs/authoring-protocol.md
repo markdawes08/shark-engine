@@ -209,7 +209,7 @@ Query the actual host rather than assuming a method count or device capability:
 | `scene.continue` | Required `cursor` returned by an earlier page | Next bounded page, with the earlier selection and revision |
 | `scene.preview` | `batch`, `expected_revision` | Pure batch validation with nested outcome |
 | `scene.mutate` | `mutation_id`, `expected_revision`, `operation` | Retained decision, current revision and original nested outcome |
-| [`scene.physics`](physics-preview.md#terminal-operations) | Tagged `op` with play control or inspection parameters | Current play status, completed operation receipt or bounded observations |
+| [`scene.physics`](physics-preview.md#terminal-operations) | Tagged `op` with play controls, [named input](physics-preview.md#play-input) or inspection parameters | Current play status, completed operation receipt or bounded observations |
 | `scene.history` | Optional `expected_revision` | Common undo/redo counts, tickets and limits |
 | `scene.mutation_status` | Optional `expected_revision` | Retry scope, next identity, retained range and limits |
 | `scene.mutation_outcome` | `mutation_id` | Retained original outcome or explicit lookup failure |

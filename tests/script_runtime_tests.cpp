@@ -1,3 +1,4 @@
+#include <shark/input_actions.hpp>
 #include <shark/physics.hpp>
 #include <shark/scene.hpp>
 #include <shark/script_runtime.hpp>
@@ -13,6 +14,7 @@
 #include <limits>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -531,6 +533,84 @@ TEST_CASE("Script fixed ticks reject invalid input without consuming the next ti
     CHECK(take(runtime->stats()).last_fixed_tick == 6);
     CHECK(messages(take(runtime->take_logs())) == std::vector<std::string>{"5", "6"});
     take(runtime->stop(*scene));
+}
+
+TEST_CASE("Client Lua reads fresh action values only for the supplied fixed tick",
+          "[script-runtime]") {
+    auto scene = authored_scene();
+    add_authored(*scene, 10);
+    auto physics = take(PhysicsWorld::create());
+    auto runtime = make_runtime(*scene, R"lua(
+        local read = shark.input.action
+        local prior
+        function on_fixed_update()
+            local tick = shark.time.tick()
+            local a = read("jump")
+            if tick == 10 then return end
+            assert(a.held == (tick < 9) and a.pressed == (tick == 7))
+            assert(a.repeated == (tick == 8) and a.released == (tick == 9))
+            if prior then assert(prior.held == "local") end
+            prior = a
+            a.held = "local"
+            assert(read("jump").held == (tick < 9))
+        end
+        function on_update() read("jump") end
+    )lua",
+                                {});
+    take(runtime->start(*scene));
+    auto actions = take(InputActions::create(std::array<std::string_view, 1>{"jump"}, 7));
+    const auto press = take(actions.inject(7, std::array{ActionEvent{"jump", ActionEdge::press}}));
+    take(runtime->fixed_update(*scene, press, 0.01));
+    CHECK_FALSE(runtime->fixed_update(*scene, press, 0.01));
+    take(runtime->fixed_update(
+        *scene, *physics,
+        take(actions.inject(8, std::array{ActionEvent{"jump", ActionEdge::repeat}})), 0.01));
+    take(runtime->fixed_update(
+        *scene, take(actions.inject(9, std::array{ActionEvent{"jump", ActionEdge::release}})),
+        0.01));
+    CHECK(take(runtime->stats()).last_fixed_tick == 9);
+    SECTION("A later tick without input cannot read the previous frame") {
+        CHECK_FALSE(runtime->fixed_update(*scene, 10, 0.01));
+    }
+    SECTION("A saved binding cannot read input in another phase") {
+        CHECK_FALSE(runtime->update(*scene, 0.01));
+    }
+    CHECK(take(runtime->stats()).faulted);
+    take(runtime->stop(*scene));
+}
+
+TEST_CASE("Lua action queries enforce name, arity and client authority", "[script-runtime]") {
+    auto actions = take(InputActions::create(std::array<std::string_view, 1>{"1"}));
+    const auto frame = take(actions.inject(0));
+    for (const auto* args : {"", "1", "'1', true", "'1\\0suffix'", "'unknown'"}) {
+        INFO(args);
+        auto scene = authored_scene();
+        add_authored(*scene, 10);
+        auto runtime = make_runtime(
+            *scene, std::string{"function on_fixed_update() shark.input.action("} + args + ") end",
+            {});
+        take(runtime->start(*scene));
+        const auto result = runtime->fixed_update(*scene, frame, 0.01);
+        REQUIRE_FALSE(result);
+        CHECK(result.error().context.path == "scripts/main.lua");
+        take(runtime->stop(*scene));
+    }
+
+    auto scene = region_scene();
+    add_region(*scene, 10, "Server");
+    auto server = make_runtime(*scene, R"lua(
+        function on_fixed_update()
+            shark.log.info("entered")
+            shark.input.action("1")
+        end
+    )lua");
+    take(server->start(*scene));
+    CHECK_FALSE(server->fixed_update(*scene, frame, 0.05));
+    CHECK(take(server->take_logs()).empty());
+    CHECK_FALSE(take(server->stats()).faulted);
+    CHECK_FALSE(server->fixed_update(*scene, 0, 0.05));
+    CHECK(messages(take(server->take_logs())) == std::vector<std::string>{"entered"});
+    take(server->stop(*scene));
 }
 
 TEST_CASE("Lua logs and allocator exhaust within their bounds and remain drainable",

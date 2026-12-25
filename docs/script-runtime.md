@@ -87,6 +87,7 @@ have exact argument counts and types:
 | `shark.entity.position()` | Return self's local translation as x, y, z; not a global cell position. |
 | `shark.entity.camera_near()` | Return checked Camera near clip; fail if absent. |
 | `shark.entity.set_name(text)` | Set a valid Name only in server fixed update. |
+| `shark.input.action(name)` | Read a declared action in a client fixed callback with host input. |
 | `shark.time.tick()` | Return the host's current fixed tick. |
 | `shark.time.delta()` | Return the current host-supplied delta in seconds. |
 | `shark.log.info(text)` | Append a bounded owned log entry. |
@@ -96,3 +97,24 @@ Each entity operation resolves its owned generational reference again and never
 retains component pointers. API and callback errors include script/entity context.
 The [coverage manifest](coverage/requirements.json) maps these entries to their
 valid/invalid fixtures and a real Lua exercise in FeatureWorld.
+
+## Reading actions
+
+```lua
+function on_fixed_update()
+    local jump = shark.input.action("jump")
+    if jump.pressed then shark.log.info("jump") end
+end
+```
+
+Each lookup returns a fresh table with boolean `held`, `pressed`, `released`
+and `repeated` fields. A tap can be both pressed and released in one tick.
+Changing the table cannot affect another read. An unknown name, wrong
+argument count or type, missing frame, server profile or other callback
+raises a script error.
+
+The client host passes a [frame](input-actions.md) to
+`ScriptRuntime::fixed_update`, with or without its physics world. Its tick
+is the callback tick. The frame is borrowed only during that call. Existing
+tick-only overloads still run scripts that do not need input. [Play
+operations](physics-preview.md#play-input) supply frames even on idle ticks.

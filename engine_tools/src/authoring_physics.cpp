@@ -2,6 +2,7 @@
 
 #include "authoring_asset_wire.hpp"
 #include "authoring_wire.hpp"
+#include "shark/input_actions.hpp"
 #include "shark/physics.hpp"
 #include "shark/prepared_scene.hpp"
 #include "shark/script_runtime.hpp"
@@ -231,6 +232,64 @@ struct PlayPass {
     std::size_t steps{};
 };
 
+const std::string& input_text(const Json& value) {
+    if (!value.is_string())
+        reject("Action names and edges require strings", ErrorCode::invalid_argument);
+    return value.get_ref<const std::string&>();
+}
+InputActions play_actions(const Json& parameters) {
+    if (!parameters.contains("action_names"))
+        return take(InputActions::create(default_play_actions));
+    const auto& names = parameters.at("action_names");
+    if (!names.is_array() || names.empty() || names.size() > maximum_input_actions)
+        reject("Play requires 1..64 action names", ErrorCode::invalid_argument);
+    std::array<std::string_view, maximum_input_actions> catalog{};
+    for (std::size_t i = 0; i < names.size(); ++i)
+        catalog[i] = input_text(names[i]);
+    return take(InputActions::create(std::span{catalog}.first(names.size())));
+}
+ActionEdge parse_edge(const Json& value) {
+    const auto& edge = input_text(value);
+    if (edge == "press")
+        return ActionEdge::press;
+    if (edge == "release")
+        return ActionEdge::release;
+    if (edge == "repeat")
+        return ActionEdge::repeat;
+    if (edge == "hold")
+        return ActionEdge::hold;
+    reject("Unknown action edge", ErrorCode::invalid_argument);
+}
+
+// Validate on a copy before publishing the operation or spending its sequence.
+// Event names are borrowed only while the JSON request remains in scope.
+void prepare_input(InputActions& actions, const Json& parameters, const PlayPass& pass) {
+    bool cancel = pass.blocked || parameters.at("op") == "pause";
+    if (parameters.contains("cancel_input")) {
+        const auto& value = parameters.at("cancel_input");
+        if (!value.is_boolean())
+            reject("cancel_input requires a boolean", ErrorCode::invalid_argument);
+        cancel = cancel || value.get<bool>();
+    }
+    if (parameters.contains("input")) {
+        if (cancel || (!pass.running && !pass.steps))
+            reject("Input requires an unblocked running poll or explicit step");
+        const auto& input = parameters.at("input");
+        if (!input.is_array() || input.size() > maximum_action_events)
+            reject("Expected up to 256 input changes", ErrorCode::invalid_argument);
+        std::array<ActionEvent, maximum_action_events> events{};
+        for (std::size_t i = 0; i < input.size(); ++i) {
+            fields(input[i], {"action", "edge"});
+            events[i] = {input_text(required(input[i], "action")),
+                         parse_edge(required(input[i], "edge"))};
+        }
+        if (!input.empty())
+            take(actions.stage(std::span{events}.first(input.size())));
+    }
+    if (cancel)
+        actions.cancel_pending();
+}
+
 // Own the complete offline island from first load through discard. The
 // authored Scene, history and project writer are never simulation inputs.
 struct PlaySession {
@@ -249,12 +308,14 @@ struct PlaySession {
 
     std::unique_ptr<OfflineScheduler> scheduler;
     PlayTiming timing;
+    InputActions actions;
 
-    PlaySession(const ClientExportRequest& request, std::optional<MonotonicTime> origin)
+    PlaySession(const ClientExportRequest& request, std::optional<MonotonicTime> origin,
+                InputActions input)
         : session(take(generate_stable_id())), source(request.scene_revision),
           camera(request.camera), target(request.target),
           scheduler(take(OfflineScheduler::create(origin.value_or(MonotonicTime{})))),
-          timing{origin.value_or(MonotonicTime{}), origin.has_value()} {
+          timing{origin.value_or(MonotonicTime{}), origin.has_value()}, actions(std::move(input)) {
         // A legacy start is paused even if Resume is its first operation.
         if (!origin)
             take(scheduler->poll(
@@ -268,14 +329,18 @@ struct PlaySession {
             return {timing.now, false, false, ticks};
         }
         if (op == "poll") {
-            fields(parameters,
-                   {"op", "session_id", "sequence", "expected_tick", "now_ns", "blocked"});
+            fields(parameters, {"op", "session_id", "sequence", "expected_tick", "now_ns",
+                                "blocked", "input", "cancel_input"});
             const auto& blocked = required(parameters, "blocked");
             if (!blocked.is_boolean())
                 reject("Offline poll requires a boolean blocked flag", ErrorCode::invalid_argument);
             return {sample_time(parameters), timing.running, blocked.get<bool>()};
         }
-        fields(parameters, {"op", "session_id", "sequence", "expected_tick", "now_ns"});
+        if (op == "single_step")
+            fields(parameters,
+                   {"op", "session_id", "sequence", "expected_tick", "now_ns", "input"});
+        else
+            fields(parameters, {"op", "session_id", "sequence", "expected_tick", "now_ns"});
         const auto now = sample_time(parameters);
         if (op == "pause") {
             if (!timing.running)
@@ -467,6 +532,7 @@ struct AuthoringPhysics::Impl {
                 {"active", runtime != nullptr},
                 {"play_state", runtime ? runtime->timing.state(runtime->faulted) : "edit"},
                 {"available_controls", controls()},
+                {"action_names", runtime ? Json(runtime->actions.names()) : Json::array()},
                 {"last_stop", last_stop ? last_stop->summary() : Json(nullptr)},
                 {"timing", runtime ? runtime->timing.json() : Json(nullptr)},
                 {"session_id", runtime ? Json(runtime->session.to_string()) : Json(nullptr)},
@@ -486,6 +552,8 @@ struct AuthoringPhysics::Impl {
                   {"contact_pairs", 64},
                   {"events_per_operation", 1024},
                   {"ticks_per_operation", maximum_ticks},
+                  {"actions", maximum_input_actions},
+                  {"input_events", maximum_action_events},
                   {"query_entities", 128},
                   {"query_hits", 128},
                   {"script_instances", ScriptRuntimeConfig{}.max_scripts},
@@ -510,7 +578,7 @@ struct AuthoringPhysics::Impl {
           const std::function<Result<std::vector<ScriptSourceSnapshot>>(Scene&)>& capture_scripts,
           const std::function<Result<void>()>& validate_scripts) {
         fields(parameters, {"op", "owner_scope", "expected_generation", "expected_revision",
-                            "camera", "target", "now_ns"});
+                            "camera", "target", "now_ns", "action_names"});
         const auto origin =
             parameters.contains("now_ns") ? std::optional{sample_time(parameters)} : std::nullopt;
         const auto scope = id(required(parameters, "owner_scope"));
@@ -529,8 +597,9 @@ struct AuthoringPhysics::Impl {
         if (runtime || expected_generation != generation ||
             generation == std::numeric_limits<std::uint64_t>::max())
             reject("Stop the active preview and observe its current generation before starting");
+        auto actions = play_actions(parameters);
         const auto candidate = assets.prepare_current_export(owner, camera, expected, target);
-        auto next = std::make_unique<PlaySession>(candidate.request(), origin);
+        auto next = std::make_unique<PlaySession>(candidate.request(), origin, std::move(actions));
         next->initialize(candidate, capture_scripts);
         const auto logs = take(next->scripts->take_logs());
         take(assets.validate_export(candidate, owner));
@@ -546,6 +615,7 @@ struct AuthoringPhysics::Impl {
                      {"runtime_revision", authoring_wire::revision_json(next->revision())},
                      {"tick", "0"},
                      {"timing", next->timing.json()},
+                     {"action_names", next->actions.names()},
                      {"next_sequence", "1"},
                      {"script_logs", script_logs_json(logs)}};
         auto input = parameters;
@@ -568,7 +638,7 @@ struct AuthoringPhysics::Impl {
         // even on replay, before comparing the rest of the exact request.
         std::size_t ticks = 0;
         if (op == "step") {
-            fields(parameters, {"op", "session_id", "sequence", "expected_tick", "ticks"});
+            fields(parameters, {"op", "session_id", "sequence", "expected_tick", "ticks", "input"});
             ticks = index(required(parameters, "ticks"), maximum_ticks);
             if (ticks == 0)
                 reject("Physics step batch must contain 1..8 ticks", ErrorCode::invalid_argument);
@@ -594,6 +664,9 @@ struct AuthoringPhysics::Impl {
         } else {
             pass = value.plan(op, parameters, ticks);
         }
+        auto input = value.actions;
+        if (pass)
+            prepare_input(input, parameters, *pass);
         Operation operation{
             value.session,
             sequence,
@@ -617,6 +690,7 @@ struct AuthoringPhysics::Impl {
             operation.events.reserve(event_limit);
         }
         last_operation.emplace(std::move(operation));
+        value.actions = std::move(input);
         ++value.next_sequence;
         changed = true;
         bool native_changed = false;
@@ -648,7 +722,8 @@ struct AuthoringPhysics::Impl {
                                        ErrorCode::execution_failed);
                             auto& scene = value.loaded->scene();
                             take(value.scripts->update(scene, *value.world, script_delta));
-                            take(value.scripts->fixed_update(scene, *value.world, tick,
+                            const auto frame = take(value.actions.inject(tick));
+                            take(value.scripts->fixed_update(scene, *value.world, frame,
                                                              script_delta));
                             take(value.world->step(scene));
                             // Contact delivery can fail after the native tick committed.
@@ -937,11 +1012,24 @@ Json AuthoringPhysics::method_schema() {
         {"type", "array"}, {"minItems", 3}, {"maxItems", 3}, {"items", {{"type", "number"}}}};
     Json time_ns = decimal;
     time_ns["maximum_decimal"] = std::to_string(MonotonicTime::max().count());
+    const Json action_name{{"type", "string"}, {"pattern", "^[A-Za-z0-9_.-]{1,64}$"}};
+    const Json action_names{{"type", "array"},
+                            {"minItems", 1},
+                            {"maxItems", maximum_input_actions},
+                            {"uniqueItems", true},
+                            {"items", action_name}};
+    const Json input{
+        {"type", "array"},
+        {"maxItems", maximum_action_events},
+        {"items", object({{"action", action_name},
+                          {"edge", {{"enum", {"press", "release", "repeat", "hold"}}}}},
+                         {"action", "edge"})}};
     Json variants = Json::array();
     variants.push_back(operation("status", Json::object(), Json::array()));
     variants.push_back(operation(
         "start",
         {{"now_ns", time_ns},
+         {"action_names", action_names},
          {"owner_scope", uuid},
          {"expected_generation", decimal},
          {"expected_revision", revision},
@@ -954,6 +1042,7 @@ Json AuthoringPhysics::method_schema() {
                   {{"session_id", uuid},
                    {"sequence", decimal},
                    {"expected_tick", decimal},
+                   {"input", input},
                    {"ticks", {{"type", "integer"}, {"minimum", 1}, {"maximum", maximum_ticks}}}},
                   {"session_id", "sequence", "expected_tick", "ticks"}));
     for (const auto* op : {"pause", "resume", "single_step", "poll"}) {
@@ -962,7 +1051,10 @@ Json AuthoringPhysics::method_schema() {
                         {"expected_tick", decimal},
                         {"now_ns", time_ns}};
         Json required{"session_id", "sequence", "expected_tick", "now_ns"};
+        if (std::string_view{op} == "poll" || std::string_view{op} == "single_step")
+            properties["input"] = input;
         if (std::string_view{op} == "poll") {
+            properties["cancel_input"] = {{"type", "boolean"}};
             properties["blocked"] = {{"type", "boolean"}};
             required.push_back("blocked");
         }
@@ -1022,6 +1114,12 @@ Json AuthoringPhysics::method_schema() {
           {"start_with_now_ns", "running"},
           {"start_without_now_ns", "paused"},
           {"step_hz", 60},
+          {"default_action_names", default_play_actions},
+          {"input",
+           "Ordered changes reach the next fixed tick. Supply input on a running "
+           "unblocked poll or explicit step. Pause, block or cancel_input:true "
+           "discards pending changes and releases held actions. Read shark.input.action(name) "
+           "in on_fixed_update."},
           {"recovery", "Replay identical parameters in the same project owner. Check status for "
                        "current state. Stop a faulted session before starting again."}}},
         {"params", {{"oneOf", std::move(variants)}}},
@@ -1037,6 +1135,11 @@ Json AuthoringPhysics::method_schema() {
                  {"start", "poll", "pause", "resume", "single_step", "step", "remove", "stop"}}}}}},
             {"completed", {{"const", true}}},
             {"success", {{"type", "boolean"}}},
+            {"action_names",
+             {{"type", "array"},
+              {"items", action_name},
+              {"maxItems", maximum_input_actions},
+              {"uniqueItems", true}}},
             {"active", {{"type", "boolean"}}},
             {"faulted", {{"type", "boolean"}}},
             {"session_id", {{"type", {"string", "null"}}, {"format", "uuid"}}},

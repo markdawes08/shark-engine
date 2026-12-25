@@ -54,13 +54,21 @@ native interactive checks to [BL-20D-UI-01](docs/backlog.md#deferred-items) and
 authorized 20e; unperformed checks remain NOT_RUN and full REQ-20 stays NOT_RUN.
 Preserve prior evidence and failures.
 
-**Current handoff: [23a, named input actions](docs/handoffs/23a-input-actions.md).**
+**Current handoff: [23b, focused play input](docs/handoffs/23b-play-input.md).**
+Follow [ADR 0080](docs/architecture/0080-play-input.md). Stage named input with
+the original play operation. Consume edges once at the next fixed tick and
+cancel capture on focus loss. Only client fixed callbacks with a supplied frame
+can inspect actions. Native checks stay deferred under BL-23B-UI-01. Next is
+23c, client script capture and packaging. Keep unsupported Runtime launches
+rejected until execution is integrated.
+
+The [23a handoff](docs/handoffs/23a-input-actions.md) remains applicable.
 Follow the [23 checkpoints](docs/roadmap/input-hud-plan.md),
 [ADR 0079](docs/architecture/0079-input-actions.md) and
 [action contract](docs/input-actions.md). Core owns named tick frames.
 Client owns physical bindings. Resolve each consumed tick once, keep
 replays independent of later remapping and preserve pause and focus
-cancellation. 23b covers Editor focus routing, terminal input and Lua.
+cancellation.
 Keep the retained play clock and exact operation receipts. Local actions
 cannot grant server authority. Full REQ-23 stays NOT_RUN.
 

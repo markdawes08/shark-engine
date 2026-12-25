@@ -14,7 +14,7 @@ struct ActionBinding {
     ActionControl control;
 };
 
-// Resolve one consumed tick snapshot, not each render iteration. A control
+// Use either fixed-tick resolution or capture sampling per owner. A control
 // belongs to at most one action. Several controls may share an action.
 class ActionBindings final {
   public:
@@ -27,11 +27,18 @@ class ActionBindings final {
     [[nodiscard]] Result<void> rebind(std::span<const ActionBinding> bindings);
     [[nodiscard]] std::optional<std::string_view> action_for(ActionControl control) const& noexcept;
     std::optional<std::string_view> action_for(ActionControl) const&& = delete;
+    // For externally scheduled play. Names borrow this map until the call
+    // to the retained input owner. No simulation clock advances here.
+    [[nodiscard]] Result<std::vector<ActionEvent>> sample(const InputSnapshot& input) &;
     [[nodiscard]] Result<ActionFrame> resolve(std::uint64_t tick, const InputSnapshot& input);
 
   private:
     static constexpr std::size_t controls = key_count + mouse_button_count;
     explicit ActionBindings(InputActions actions);
+    std::size_t collect(const InputSnapshot& input, std::span<ActionEvent> events);
+    enum class Mode { initial, capture, fixed };
+    Mode mode_{Mode::initial};
+    std::bitset<maximum_input_actions> active_{};
     InputActions actions_;
     std::array<std::size_t, controls> mapping_{};
     std::bitset<controls> down_{};

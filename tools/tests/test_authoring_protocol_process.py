@@ -249,13 +249,20 @@ class AuthoringProtocolProcessTests(unittest.TestCase):
                                                     "background_jobs": True, "scene_runs": True,
                                                     "standalone_export": False,
                                                     "physics_preview": True, "script_preview": True,
-                                                    "offline_play": True,
+                                                    "offline_play": True, "input_actions": True,
                                                     "prefabs": True, "world_cells": True})
         self.assertEqual({method["name"] for method in discovery["methods"]}, METHODS)
         methods = {method["name"]: method for method in discovery["methods"]}
         play = methods["scene.physics"]
         self.assertEqual(play["offline_play"]["completion"], "synchronous")
-        controls = {entry["properties"]["op"]["const"] for entry in play["params"]["oneOf"]}
+        variants = {entry["properties"]["op"]["const"]: entry["properties"]
+                    for entry in play["params"]["oneOf"]}
+        self.assertIn("jump", play["offline_play"]["default_action_names"])
+        self.assertIn("action_names", variants["start"])
+        self.assertIn("cancel_input", variants["poll"])
+        self.assertEqual({op for op, fields in variants.items() if "input" in fields},
+                         {"poll", "single_step", "step"})
+        controls = set(variants)
         self.assertTrue({"status", "start", "pause", "single_step", "resume", "poll", "stop"} <= controls)
         self.assertTrue({"play_state", "available_controls", "completed", "success", "last_stop"}
                         <= play["result"]["properties"].keys())

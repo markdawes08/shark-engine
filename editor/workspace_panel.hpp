@@ -4,6 +4,7 @@
 #include "viewport_navigation.hpp"
 #include <memory>
 #include <shark/client/graphics.hpp>
+#include <shark/time.hpp>
 
 namespace shark::editor {
 
@@ -45,6 +46,7 @@ class WorkspacePanel final {
     WorkspacePanel(const WorkspacePanel&) = delete;
     WorkspacePanel& operator=(const WorkspacePanel&) = delete;
     void draw(const client::GraphicsWindowFrame&, bool blocked);
+    void draw(const client::GraphicsWindowFrame&, bool blocked, MonotonicTime now);
     void cancel_confirmation() noexcept;
     [[nodiscard]] bool has_unapplied_drafts() const noexcept;
     [[nodiscard]] Result<void> discard_drafts();
