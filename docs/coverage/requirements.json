@@ -577,7 +577,7 @@
       "planned_fixture": "FeatureWorld/AudioSpatial, FeatureWorld/ScriptAudio, OfflineAudioMix, AudioVoiceLifetime and RealAudioDevice platform fixtures; offline success does not establish hardware playback.",
       "verification": {
         "status": "NOT_RUN",
-        "reason": "24a checks WAV and Ogg Vorbis import, prepared PCM, loops and device-free reads. Mixing, spatial components, Lua, replicated events, actual endpoint playback and FeatureWorld remain open under docs/roadmap/audio-plan.md."
+        "reason": "24a and 24b cover source import, checked PCM, offline mixing, playback controls and voice lifetime. Spatial components, Lua, replicated events, endpoint playback and FeatureWorld remain open under docs/roadmap/audio-plan.md."
       }
     },
     {
@@ -1012,6 +1012,17 @@
   ],
   "implemented_surface": {
     "features": [
+      {
+        "id": "audio.offline-mixer",
+        "name": "Offline stereo playback, bounded voice controls, rate conversion and client cleanup",
+        "requirement_ids": ["REQ-24"],
+        "test_ids": ["shark.client.audio-mixer", "shark.client.audio-buffer"],
+        "test_sources": ["tests/client_audio_mixer_tests.cpp", "tests/client_audio_buffer_tests.cpp"],
+        "fixtures": ["engine/client/include/shark/client/audio_mixer.hpp", "engine/client/src/audio_mixer.cpp", "engine/client/src/audio_buffer.cpp", "docs/audio-mixer.md"],
+        "fixture_reason": "Check exact mixed PCM, partition-independent timing, loop seams, pause, gain, stop, admission limits, stale handles and release after consumer completion.",
+        "external_fixture_reason": "Offline sample values, thread ownership and saturation require direct control of render blocks. Spatial and scripted FeatureWorld examples follow in 24g.",
+        "featureworld_cases": []
+      },
       {
         "id": "audio.prepared-clips",
         "name": "Client WAV and Vorbis import, checked PCM and device-free miniaudio reads",

@@ -137,6 +137,7 @@ not establish file or gameplay-wire formats.
 | [0082](0082-packaged-runtime-play.md) | Shared offline simulation and packaged client execution |
 | [0083](0083-play-hud.md) | Play HUD values, shared text rendering and font attribution |
 | [0084](0084-audio-clips.md) | Client audio clips, source import and prepared PCM ownership |
+| [0085](0085-offline-audio-mixer.md) | Offline client mixer, bounded voice commands and callback lifetime |
 
 The [machine-readable requirements](../coverage/requirements.json) assign
 implementation and verification ownership. A later assignment may refine an

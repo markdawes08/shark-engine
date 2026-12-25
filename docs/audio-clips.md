@@ -82,9 +82,9 @@ before allocating the sample vector. Cache validation also checks that
 the normalized loop matches the settings digest. Reimport an incompatible
 clip from source.
 
-Client's private `AudioBuffer` owns the decoded samples and releases the
-miniaudio buffer first. A read requests whole frames and reports how many
+Client's private `AudioBuffer` retains the immutable `AudioSound` and releases
+its miniaudio cursor before dropping the shared reference. A read requests whole frames and reports how many
 were copied. A one-shot read ignores loop markers and may end short.
 Repeating starts at frame zero and wraps at the exclusive loop end, or
 repeats the entire clip when no interval is specified. Each open has its
-own cursor. [24b](roadmap/audio-plan.md) adds mixing and playback controls.
+own cursor. The [offline mixer](audio-mixer.md) shares these sounds between voices.

@@ -54,14 +54,20 @@ native interactive checks to [BL-20D-UI-01](docs/backlog.md#deferred-items) and
 authorized 20e; unperformed checks remain NOT_RUN and full REQ-20 stays NOT_RUN.
 Preserve prior evidence and failures.
 
-**Current handoff: [24a, audio clips](docs/handoffs/24a-audio-clips.md).**
+**Current handoff: [24b, offline audio mixer](docs/handoffs/24b-offline-audio-mixer.md).**
+Follow the [mixer contract](docs/audio-mixer.md) and [ADR 0085](docs/architecture/0085-offline-audio-mixer.md).
+Preserve independent cursors, owner-side reclamation, checked handles and
+one bounded FIFO snapshot per render. Keep the callback free of allocation,
+blocking locks, file access and scene mutation. 24c adds AudioSource,
+AudioListener and origin-relative attenuation. Full REQ-24 stays NOT_RUN.
+Manual UI testing remains paused.
+
+The [24a handoff](docs/handoffs/24a-audio-clips.md) remains applicable.
 Follow the [audio plan](docs/roadmap/audio-plan.md), [clip contract](docs/audio-clips.md)
 and [ADR 0084](docs/architecture/0084-audio-clips.md). Keep source decoders
 private to Tools. Client consumes checked PCM. Server resolves no audio
 dependencies. Preserve source-frame loop points and the last valid cache
-entry. 24b adds an offline mixer, bounded voices and a command queue.
-Keep allocation, file access and Scene mutation off the callback.
-Full REQ-24 stays NOT_RUN. Manual UI testing remains paused.
+entry.
 
 The [23f handoff](docs/handoffs/23f-input-hud-acceptance.md) remains applicable.
 Automated acceptance passed across Editor play, Runtime and the terminal

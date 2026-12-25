@@ -1,5 +1,5 @@
 add_library(EngineClient STATIC
-    src/action_bindings.cpp src/audio_buffer.cpp
+    src/action_bindings.cpp src/audio_buffer.cpp src/audio_mixer.cpp
     src/bootstrap.cpp src/input.cpp src/frame_loop.cpp src/window.cpp src/window_events.cpp src/window_launch.cpp
     src/graphics.cpp src/gpu_resources.cpp src/gui_draw.cpp src/shader_bundle.cpp src/cube_sample.cpp src/scene_viewport.cpp src/play_hud.cpp
     src/character_lod.cpp src/character_lod_mesh.cpp

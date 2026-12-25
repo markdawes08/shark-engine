@@ -8,7 +8,7 @@ under the [MMORPG plan](mmorpg-plan.md).
 | Checkpoint | Scope and evidence |
 | --- | --- |
 | [24a](../handoffs/24a-audio-clips.md) | Import bounded WAV and Ogg Vorbis clips in Tools. Check prepared PCM, loops, cache replacement and device-free miniaudio reads. Keep source codecs out of Runtime and audio libraries out of Server. |
-| 24b | Offline mixer and bounded voices. Exercise play, pause, stop, looping, volume, rate conversion, queue pressure, stale handles and cleanup through the same render path a device will use. |
+| [24b](../handoffs/24b-offline-audio-mixer.md) | [Offline mixer](../audio-mixer.md) with 32 voices and a 128-command queue. Playback controls, rate conversion, queue pressure, stale handles and cleanup passed on Windows and WSL. |
 | 24c | AudioSource and AudioListener components. Preserve references and settings through scene round trips. Define listener selection, origin-relative 3D attenuation, source removal and scene teardown. |
 | 24d | Share editing, validation and play observations between Editor and terminal. Add client Lua controls and package the referenced clips with their attribution. Check offline play against Runtime. |
 | 24e | Map committed replicated events to bounded client sounds. Cover duplicates, prediction correction, late delivery, reconnect and region handoff. Server retains gameplay authority and never opens a device. |

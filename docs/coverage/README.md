@@ -9,7 +9,9 @@ evidence effort; historical full-profile counts are not recurring run lists.
 ## Current state
 
 [24a](../handoffs/24a-audio-clips.md) adds client [WAV and Ogg Vorbis import](../audio-clips.md)
-and device-free PCM reads. Full REQ-24 stays NOT_RUN pending the
+and device-free PCM reads. [24b](../handoffs/24b-offline-audio-mixer.md)
+adds [offline mixing](../audio-mixer.md), bounded command delivery and voice
+cleanup. Full REQ-24 stays NOT_RUN pending the
 [remaining audio checkpoints](../roadmap/audio-plan.md).
 
 [23a](../handoffs/23a-input-actions.md) adds [named actions](../input-actions.md)
