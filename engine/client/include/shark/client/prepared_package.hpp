@@ -3,6 +3,8 @@
 #include <shark/client/gpu_resources.hpp>
 #include <shark/prepared_startup.hpp>
 
+#include <vector>
+
 namespace shark::client {
 
 struct LoadedPreparedPackage {
@@ -11,6 +13,9 @@ struct LoadedPreparedPackage {
     std::unique_ptr<LoadedPreparedScene> content;
     ShaderArtifact vertex_shader;
     ShaderArtifact pixel_shader;
+    // Exact enabled source closure, owned by this package generation. Inspection
+    // neither executes Lua nor opens the project paths stored in these records.
+    std::vector<PreparedScript> scripts;
 };
 
 // CPU-only validation of one complete package generation. All file references

@@ -9,6 +9,8 @@
 #include "authoring_run.hpp"
 #include "authoring_wire.hpp"
 #include "authoring_world_cells.hpp"
+#include "export_content_stage.hpp"
+#include "project_path_overlap.hpp"
 #include "shark/tools/project_files.hpp"
 #include "source_json.hpp"
 #include "utf8.hpp"
@@ -441,21 +443,6 @@ Json publication_json(const FileCommit& commit) {
         {"published", true}, {"bytes", commit.revision.byte_count()}, {"durability", durability}};
 }
 
-std::string folded_path(const ProjectPath& path) {
-    auto value = path.text();
-    for (auto& character : value) {
-        if (character >= 'A' && character <= 'Z')
-            character = static_cast<char>(character + ('a' - 'A'));
-    }
-    return value;
-}
-
-bool overlaps(const ProjectPath& left, const ProjectPath& right) {
-    const auto a = folded_path(left);
-    const auto b = folded_path(right);
-    return a == b || a.starts_with(b + '/') || b.starts_with(a + '/');
-}
-
 ProjectPath parameter_path(const Json& parameters, const char* key) {
     if (!parameters.contains(key) || !text(parameters.at(key), 4096))
         fail(-32602, ErrorCode::invalid_path, "Expected a bounded relative project path",
@@ -866,7 +853,8 @@ struct AuthoringProtocol::Impl {
             };
             outcome_may_have_changed = true;
             auto artifact =
-                take(exporting ? export_authoring_scene(candidate, root, export_python, export_tool,
+                take(exporting ? export_authoring_scene(candidate, asset_owner.export_project(),
+                                                        root, export_python, export_tool,
                                                         *export_request, validate)
                                : capture_provider->capture(candidate, *capture_request, validate));
             if (artifact.json.size() > authoring_protocol_maximum_response_bytes)

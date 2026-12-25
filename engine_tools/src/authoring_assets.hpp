@@ -10,6 +10,7 @@ namespace shark::tools {
 
 inline constexpr std::size_t authoring_asset_maximum_metadata_revisions = 32;
 
+struct ExportProject;
 // Private adapter failures preserve native diagnostics and distinguish malformed
 // protocol parameters from a rejected owner operation.
 struct AuthoringAssetFailure {
@@ -48,6 +49,7 @@ class AuthoringAssets final {
     // A read token or take acknowledgement is admitted only after the enclosing
     // protocol has successfully encoded and bounded its entire response.
     void admit(AuthoringAssetReply& reply);
+    [[nodiscard]] ExportProject export_project() const;
     [[nodiscard]] PreparedClientExport prepare_export(const AuthoredScene& owner,
                                                       const ClientExportRequest& request);
     // Observe current retained catalog/cache revisions for an in-process read.

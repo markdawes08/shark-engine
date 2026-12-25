@@ -172,8 +172,9 @@ int run(std::span<const std::string> args) {
                                              take(imports->revision()),
                                              {opt.target, AssetAudience::client}};
     const auto candidate = take(prepare_client_export(*loaded.owner, *catalog, *imports, request));
-    const auto stage = take(stage_client_export(candidate, source.parent_path(), opt.vertex_shader,
-                                                opt.pixel_shader, opt.output));
+    const auto stage = take(
+        stage_client_export(candidate, {*files, project_path, document, *catalog},
+                            source.parent_path(), opt.vertex_shader, opt.pixel_shader, opt.output));
     auto ready = envelope("READY");
     ready["content"] = stage.content;
     emit(ready);
@@ -182,7 +183,7 @@ int run(std::span<const std::string> args) {
         take(files->read_scene(document, document.startup_scene)).revision != loaded.file_revision)
         fail("Project or startup scene changed during export", ErrorCode::conflict, source);
     take(validate_client_export(candidate, *loaded.owner, *catalog, *imports));
-    take(validate_export_content_stage(stage));
+    take(validate_export_content_stage(stage, *files));
     emit(envelope("VALIDATED"));
     // The owning thread and ProjectFiles lock remain alive across the parent's
     // final rename. EOF and invalid commands reject; the parent owns the deadline.

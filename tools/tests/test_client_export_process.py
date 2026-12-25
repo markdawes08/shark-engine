@@ -23,6 +23,23 @@ ROOT = Path(__file__).resolve().parents[2]
 ARGS = None
 
 
+def write_client_script(project: Path):
+    source = project / "scripts/controller.lua"
+    source.parent.mkdir(exist_ok=True)
+    source.write_bytes(b'function on_fixed_update() return shark.input.action("jump").pressed end\n')
+    metadata = {
+        "format": "shark.asset", "schema_version": 1,
+        "project_id": "20000000-0000-4000-8000-000000000001",
+        "asset_id": "20000000-0000-4000-8000-00000000000b",
+        "kind": "script", "importer": "shark.lua", "audience": "client",
+        "origin": "Shark input fixture", "license": "MIT", "dependencies": [],
+        "settings": {"api_version": 1},
+    }
+    sidecar = source.with_suffix(".lua.sharkasset")
+    sidecar.write_text(json.dumps(metadata), encoding="utf-8")
+    return source, sidecar, metadata
+
+
 class ClientExportProcessTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -87,6 +104,17 @@ class ClientExportProcessTests(unittest.TestCase):
         self.camera = "13e00000-0000-4000-8000-000000000004"
         self.sidecars = ["embedded.gltf.sharkasset"]
 
+    def scripted(self):
+        source, sidecar, metadata = write_client_script(self.project)
+        scene = json.loads(self.scene.read_bytes())
+        for entity in scene["entities"][:2]:
+            entity["components"]["shark.script"] = {
+                "schema_version": 1, "source": source.relative_to(self.project).as_posix()}
+        scene["entities"][2]["components"]["shark.script"] = {
+            "schema_version": 1, "source": "scripts/disabled.lua", "enabled": False}
+        self.scene.write_text(json.dumps(scene), encoding="utf-8")
+        return source, sidecar, metadata
+
     def test_saved_project_lock_content_and_atomic_publication(self):
         original = {path: path.read_bytes() for path in (self.project_file, self.scene)}
         with self.session() as session:
@@ -135,6 +163,80 @@ class ClientExportProcessTests(unittest.TestCase):
                     self.assertFalse(list(self.root.glob(".runtime-package-*")))
                 self.assertEqual(path.read_bytes(), before + (b" " if path != self.vertex else b"\0\0\0\0"))
                 path.write_bytes(before)
+
+    def test_shared_client_script_is_packaged_once_and_inspected_without_sources(self):
+        source, sidecar, metadata = self.scripted()
+        # Count instances before deduplicating source paths. Exercise both
+        # sides of the 16-instance limit with the same single dependency.
+        scene = json.loads(self.scene.read_bytes())
+        entities = scene["entities"]
+        for index in range(15):
+            entities.append(entities[1] | {"entity_id": f"20000000-0000-4000-8000-{100 + index:012d}"})
+        self.scene.write_text(json.dumps(scene), encoding="utf-8")
+        with self.assertRaises(export_runtime.ExportError) as error:
+            with self.session("too-many"):
+                self.fail("Exported 17 enabled scripts")
+        self.assertEqual(error.exception.detail["code"], "invalid_configuration")
+        self.assertIn("16 enabled scripts", error.exception.detail["message"])
+        entities.pop()
+        self.scene.write_text(json.dumps(scene), encoding="utf-8")
+        text = source.read_bytes()
+        scripts = "bin/content/startup.sharkscripts"
+        output = self.root / "published"
+        with self.session() as session:
+            row = package.validate_content_record(session.content)
+            self.assertEqual(row["schema_version"], 2)
+            self.assertEqual(set(row["files"]), {package.STARTUP, package.STARTUP_SCENE,
+                                                 package.SCENE_VERTEX, package.SCENE_PIXEL, scripts})
+            self.assertEqual(row["sources"], [{"asset": metadata["asset_id"],
+                                               "key": hashlib.sha256(text).hexdigest(),
+                                               "origin": metadata["origin"], "license": "MIT"}])
+            payload = {name: (self.root / "content" / name).read_bytes() for name in row["files"]}
+            package.validate_startup_descriptor(payload[package.STARTUP], row)
+            package.validate_script_bundle(payload[scripts], row)
+            self.assertEqual(payload[package.STARTUP][:12], b"SHKSTRT1" + struct.pack("<I", 2))
+            self.assertEqual(payload[scripts][:12], b"SHKSCRP1" + struct.pack("<I", 1))
+            self.assertEqual(payload[scripts].count(text), 1)
+            manifest = package.publish(output, payload, {"content": row}, before_publish=session.validate)
+            session.release()
+        source.unlink()
+        sidecar.unlink()
+        if ARGS.runtime:
+            result = run_process([str(ARGS.runtime), "--check-package", str(output / package.STARTUP)],
+                                 cwd=self.root, timeout=5)
+            self.assertEqual(result.returncode, 0, asdict(result))
+            package.package_inspection(result.stdout, manifest)
+
+    def test_client_script_sources_and_metadata_are_rechecked_before_publication(self):
+        source, sidecar, _ = self.scripted()
+        for path in (source, sidecar):
+            with self.subTest(path=path.name), self.session("stage-" + path.name) as session:
+                original = path.read_bytes()
+                path.write_bytes(original.replace(b"jump", b"dash") if path == source else original + b" ")
+                output = self.root / "stale-script"
+                with self.assertRaises(export_runtime.ExportError) as error:
+                    package.publish(output, {"sentinel": b"candidate"}, {}, before_publish=session.validate)
+                self.assertEqual(error.exception.detail["code"], "conflict")
+                self.assertFalse(output.exists())
+                path.write_bytes(original)
+
+    def test_missing_or_ineligible_script_rejects_before_staging(self):
+        source, sidecar, metadata = self.scripted()
+        for case, overrides in (("private", {"audience": "server"}),
+                                ("unsupported", {"settings": {"api_version": 2}}),
+                                ("unclassified", {}),
+                                ("missing", {})):
+            with self.subTest(case=case):
+                sidecar.write_text(json.dumps(metadata | overrides), encoding="utf-8")
+                if case == "unclassified":
+                    sidecar.unlink()
+                if case == "missing":
+                    source.unlink()
+                with self.assertRaises(export_runtime.ExportError) as error:
+                    with self.session(case):
+                        self.fail("Ineligible client script was staged")
+                self.assertIn("worker", error.exception.detail)
+                self.assertFalse((self.root / case).exists())
 
     def test_imported_cached_mesh_and_attribution_use_actual_project(self):
         self.imported()

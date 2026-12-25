@@ -93,6 +93,14 @@ Result<LoadedPreparedPackage> load_prepared_package(const std::filesystem::path&
             (loaded->world_origin() && loaded->world_origin()->world != startup.world))
             fail(ErrorCode::invalid_configuration,
                  "Package scene, world or camera differs from startup identity");
+        std::vector<PreparedScript> scripts;
+        if (startup.scripts) {
+            const auto bytes = read_relative(prepared_startup_scripts_path,
+                                             prepared_scripts_maximum_bytes, *startup.scripts);
+            scripts = take(decode_prepared_scripts(startup, bytes));
+        }
+        // A descriptor without a bundle must still account for every enabled script.
+        take(validate_prepared_scripts(loaded->scene(), scripts));
         const auto vertex_bytes =
             read_relative(prepared_startup_vertex_path, prepared_startup_shader_maximum_bytes,
                           startup.vertex_shader);
@@ -104,7 +112,7 @@ Result<LoadedPreparedPackage> load_prepared_package(const std::filesystem::path&
         auto pixel = take(
             decode_shader_artifact(pixel_bytes, ShaderStage::pixel, ShaderInterface::scene_unlit));
         return LoadedPreparedPackage{std::move(startup), descriptor_digest, std::move(loaded),
-                                     std::move(vertex), std::move(pixel)};
+                                     std::move(vertex),  std::move(pixel),  std::move(scripts)};
     } catch (Failure& failure) {
         failure.error.context.operation = operation;
         if (failure.error.context.path.empty())

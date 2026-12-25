@@ -2,6 +2,7 @@
 
 #include "shark/content_digest.hpp"
 #include "shark/prepared_scene.hpp"
+#include "shark/script_runtime.hpp"
 
 namespace shark {
 
@@ -10,6 +11,9 @@ inline constexpr std::size_t prepared_startup_shader_maximum_bytes = 4 * 1024 * 
 inline constexpr std::string_view prepared_startup_target = "windows-x86_64";
 inline constexpr std::string_view prepared_startup_filename = "startup.sharkstart";
 inline constexpr std::string_view prepared_startup_scene_path = "content/startup.sharkscene";
+inline constexpr std::string_view prepared_startup_scripts_path = "content/startup.sharkscripts";
+inline constexpr std::size_t prepared_scripts_maximum_bytes = 1024 * 1024;
+inline constexpr std::size_t prepared_scripts_maximum_instances = 16;
 inline constexpr std::string_view prepared_startup_vertex_path = "assets/scene-vs.spv";
 inline constexpr std::string_view prepared_startup_pixel_path = "assets/scene-ps.spv";
 
@@ -39,8 +43,26 @@ struct PreparedStartup {
     PreparedFileIdentity pixel_shader{};
     // Strictly ascending asset IDs, excluding the two engine built-ins.
     std::vector<PreparedStartupMesh> meshes{};
+    // Absent in v1. A v2 descriptor always binds one client source bundle.
+    std::optional<PreparedFileIdentity> scripts{};
     bool operator==(const PreparedStartup&) const = default;
 };
+
+// Sorted by logical source path. The package reader never opens those paths.
+struct PreparedScript {
+    AssetId asset;
+    ScriptSourceSnapshot source;
+};
+
+// Encode first, then bind the returned bytes to startup.scripts. Decoding requires
+// that exact identity. Validate the enabled dependency set against the loaded Scene
+// before publishing a generation. These operations never compile or execute Lua.
+[[nodiscard]] Result<std::vector<std::byte>>
+encode_prepared_scripts(const PreparedStartup& startup, std::span<const PreparedScript> scripts);
+[[nodiscard]] Result<std::vector<PreparedScript>>
+decode_prepared_scripts(const PreparedStartup& startup, std::span<const std::byte> payload);
+[[nodiscard]] Result<void> validate_prepared_scripts(const Scene& scene,
+                                                     std::span<const PreparedScript> scripts);
 
 [[nodiscard]] std::string prepared_startup_mesh_path(AssetId asset);
 [[nodiscard]] Result<std::vector<std::byte>> encode_prepared_startup(const PreparedStartup& value);

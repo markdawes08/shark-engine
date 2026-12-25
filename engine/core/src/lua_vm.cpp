@@ -1,6 +1,7 @@
 #include "lua_vm.hpp"
 
 #include "physics_contact_scope.hpp"
+#include "shark/script_runtime.hpp"
 #include "utf8.hpp"
 
 extern "C" {
@@ -620,7 +621,7 @@ struct LuaVm::Impl {
     // trivial; any Lua allocation failure unwinds only native Lua/C frames.
     static int initialize_bindings(lua_State* state) {
         lua_newtable(state);
-        lua_pushinteger(state, 1);
+        lua_pushinteger(state, script_api_version);
         lua_setfield(state, -2, "api_version");
         lua_newtable(state);
         lua_pushcfunction(state, &Impl::name);

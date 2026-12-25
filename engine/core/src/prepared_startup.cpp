@@ -2,10 +2,16 @@
 
 #include "prepared_codec.hpp"
 
+#include <set>
+
 namespace shark {
 namespace {
 using namespace prepared_detail;
 constexpr std::string_view magic = "SHKSTRT1";
+constexpr std::string_view scripts_magic = "SHKSCRP1";
+constexpr std::uint32_t client_profile = 1;
+constexpr std::size_t script_record_minimum = 16 + 4 + script_minimum_source_path_bytes + 4;
+static_assert(prepared_scripts_maximum_instances <= ScriptRuntimeConfig{}.max_scripts);
 
 void validate(const PreparedStartup& value) {
     take(validate_name(value.name));
@@ -32,6 +38,46 @@ void validate(const PreparedStartup& value) {
         remaining -= mesh.file.bytes;
         previous = mesh.asset;
     }
+    if (value.scripts)
+        require(value.scripts->bytes >= envelope_bytes + 92 + script_record_minimum &&
+                    value.scripts->bytes <= prepared_scripts_maximum_bytes &&
+                    value.scripts->bytes <= remaining,
+                "Prepared scripts exceed file or aggregate limits");
+}
+
+void validate_sources(std::span<const PreparedScript> scripts) {
+    require(scripts.size() <= prepared_scripts_maximum_instances,
+            "Too many prepared script sources");
+    std::set<AssetId> ids;
+    std::set<std::string> folded;
+    std::string_view previous;
+    for (const auto& [asset, source] : scripts) {
+        require(asset != builtin_cube_asset_id() && asset != builtin_plane_asset_id() &&
+                    ids.insert(asset).second,
+                "Reserved or duplicate prepared script asset");
+        require(source.path.size() <= script_maximum_source_path_bytes && previous < source.path,
+                "Expected sorted unique script source paths");
+        take(validate_script({source.path, true}));
+        auto key = source.path;
+        for (auto& c : key)
+            if (c >= 'A' && c <= 'Z')
+                c = static_cast<char>(c + ('a' - 'A'));
+        require(folded.insert(std::move(key)).second, "Aliased prepared script paths");
+        previous = source.path;
+        require(source.text.size() <= script_runtime_maximum_source_bytes &&
+                    !source.text.starts_with('\x1b') &&
+                    source.text.find('\0') == std::string::npos && detail::valid_utf8(source.text),
+                "Expected bounded UTF-8 Lua text, without bytecode or NUL");
+    }
+}
+void validate_bundle(const PreparedStartup& startup, std::span<const PreparedScript> scripts) {
+    validate(startup);
+    require(!scripts.empty(), "A prepared script bundle cannot be empty");
+    validate_sources(scripts);
+    for (const auto& script : scripts)
+        require(std::none_of(startup.meshes.begin(), startup.meshes.end(),
+                             [&](const auto& mesh) { return mesh.asset == script.asset; }),
+                "Script asset conflicts with a prepared mesh");
 }
 void write_file(Writer& writer, const PreparedFileIdentity& value) {
     writer.u32(value.bytes);
@@ -68,13 +114,19 @@ Result<std::vector<std::byte>> encode_prepared_startup(const PreparedStartup& va
             writer.id(mesh.asset.value());
             write_file(writer, mesh.file);
         }
-        return wrap(magic, writer.output, prepared_startup_maximum_bytes);
+        if (value.scripts)
+            write_file(writer, *value.scripts);
+        return wrap(magic, writer.output, prepared_startup_maximum_bytes, value.scripts ? 2 : 1);
     });
 }
 
 Result<PreparedStartup> decode_prepared_startup(std::span<const std::byte> payload) {
     return boundary<PreparedStartup>("prepared.startup.decode", [&] {
-        Reader reader{unwrap(payload, magic, prepared_startup_maximum_bytes),
+        Reader header{payload, 0};
+        static_cast<void>(header.raw(8));
+        const auto version = header.u32();
+        require(version == 1 || version == 2, "Unsupported startup version (expected 1 or 2)");
+        Reader reader{unwrap(payload, magic, prepared_startup_maximum_bytes, version),
                       prepared_startup_maximum_bytes};
         PreparedStartup result{reader.id(),
                                WorldId{reader.id()},
@@ -91,9 +143,92 @@ Result<PreparedStartup> decode_prepared_startup(std::span<const std::byte> paylo
         result.meshes.reserve(count);
         for (std::size_t i = 0; i < count; ++i)
             result.meshes.push_back({AssetId{reader.id()}, read_file(reader)});
+        if (version == 2)
+            result.scripts = read_file(reader);
         reader.finish();
         validate(result);
         return result;
+    });
+}
+Result<std::vector<std::byte>> encode_prepared_scripts(const PreparedStartup& startup,
+                                                       std::span<const PreparedScript> scripts) {
+    return boundary<std::vector<std::byte>>("prepared.scripts.encode", [&] {
+        validate_bundle(startup, scripts);
+        Writer writer{prepared_scripts_maximum_bytes - envelope_bytes};
+        writer.u32(script_api_version);
+        writer.u32(client_profile);
+        writer.id(startup.project);
+        writer.id(startup.world.value());
+        writer.id(startup.scene.value());
+        writer.raw(startup.scene_file.digest.bytes);
+        writer.u32(static_cast<std::uint32_t>(scripts.size()));
+        for (const auto& [asset, source] : scripts) {
+            writer.id(asset.value());
+            writer.text(source.path, script_maximum_source_path_bytes);
+            writer.text(source.text, script_runtime_maximum_source_bytes);
+        }
+        return wrap(scripts_magic, writer.output, prepared_scripts_maximum_bytes);
+    });
+}
+
+Result<std::vector<PreparedScript>> decode_prepared_scripts(const PreparedStartup& startup,
+                                                            std::span<const std::byte> payload) {
+    return boundary<std::vector<PreparedScript>>("prepared.scripts.decode", [&] {
+        require(startup.scripts && payload.size() <= prepared_scripts_maximum_bytes &&
+                    startup.scripts->bytes == payload.size() &&
+                    startup.scripts->digest == take(sha256(payload)),
+                "Prepared scripts differ from the startup inventory");
+        Reader reader{unwrap(payload, scripts_magic, prepared_scripts_maximum_bytes),
+                      prepared_scripts_maximum_bytes};
+        require(reader.u32() == script_api_version && reader.u32() == client_profile,
+                "Expected Lua API v1 and client presentation scripts");
+        require(reader.id() == startup.project && reader.id() == startup.world.value() &&
+                    reader.id() == startup.scene.value(),
+                "Prepared script project, world or scene mismatch");
+        const auto digest = reader.raw(startup.scene_file.digest.bytes.size());
+        require(std::equal(digest.begin(), digest.end(), startup.scene_file.digest.bytes.begin()),
+                "Prepared scripts are for a different scene revision");
+        const auto count = reader.count(prepared_scripts_maximum_instances, script_record_minimum,
+                                        sizeof(PreparedScript));
+        std::vector<PreparedScript> scripts;
+        scripts.reserve(count);
+        for (std::size_t i = 0; i < count; ++i)
+            scripts.push_back({AssetId{reader.id()},
+                               {reader.text(script_maximum_source_path_bytes),
+                                reader.text(script_runtime_maximum_source_bytes)}});
+        reader.finish();
+        validate_bundle(startup, scripts);
+        return scripts;
+    });
+}
+
+Result<void> validate_prepared_scripts(const Scene& scene,
+                                       std::span<const PreparedScript> scripts) {
+    return boundary<void>("prepared.scripts.validate", [&] {
+        validate_sources(scripts);
+        SceneQueryOptions options;
+        options.fields = {false, false, false, false, false, false, true};
+        auto page = take(scene.query_entities(options));
+        std::size_t instances = 0;
+        std::set<std::string> required;
+        for (;;) {
+            for (const auto& entity : page.entities()) {
+                if (!entity.script || !entity.script->enabled)
+                    continue;
+                require(++instances <= prepared_scripts_maximum_instances,
+                        "Too many enabled client script instances");
+                required.insert(entity.script->source);
+            }
+            if (!page.next_cursor())
+                break;
+            page = take(scene.continue_query(*page.next_cursor()));
+        }
+        require(required.size() == scripts.size() &&
+                    std::equal(required.begin(), required.end(), scripts.begin(),
+                               [](const auto& path, const auto& script) {
+                                   return path == script.source.path;
+                               }),
+                "Prepared scripts must match every enabled scene source exactly");
     });
 }
 } // namespace shark

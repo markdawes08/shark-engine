@@ -248,7 +248,7 @@ Query the actual host rather than assuming a method count or device capability:
 
 The fixed capabilities are `cpu_authoring:true`, `mutations:true`, `imports:true`,
 `background_jobs:true`, `scene_runs:true`, `offline_play:true`, `physics_preview:true`,
-`script_preview:true`, `prefabs:true` and `world_cells:true`. `standalone_export` reflects the
+`input_actions:true`, `script_preview:true`, `prefabs:true` and `world_cells:true`. `standalone_export` reflects the
 configured Windows helper, and `device_capture` reflects the installed Client
 adapter. These flags advertise supported paths, not a claim that arbitrary inputs
 or hardware will succeed. Unavailable export/capture requests fail explicitly even
@@ -697,8 +697,13 @@ uncooperative source/topology changes must not race final validation and rename.
 `scene.export` adds `build_dir` (the configured protected Runtime-only Release
 build), `crt_dir` (its exact redistributable CRT directory), and `shaders` (the
 validated scene shader artifact directory). Optional `notices` is a bounded array
-of `{license,path}` entries; licenses must be unique and every used import license
-must have its complete notice. It reuses the existing
+of `{license,path}` entries. Each license used by imports or enabled scripts
+needs one complete notice. Use `text.write` and `asset.metadata.write` for
+[client script inputs](standalone-export.md#client-scripts). The exporter
+derives the adjacent metadata path. `shark.lua` identifies the export
+profile and does not register a cache importer. Both source and metadata
+revisions are checked again before publication. Scripted exports currently
+support CPU inspection only. The command reuses the existing
 [standalone exporter](standalone-export.md), dependency checks and package format.
 Its private helper receives immutable staged content and requests validation from
 the still-live owner before publication. It never opens a second source writer or

@@ -609,7 +609,7 @@ class RuntimePackageTests(unittest.TestCase):
             self.assertEqual(failed["inspection"]["working_directory_after"],
                              [{"path": "failure.log", "kind": "file", "bytes": 20}])
 
-    def scene_inputs(self, root):
+    def scene_inputs(self, root, scripts=None):
         """Independent byte fixture for package framing; no native/GPU claim."""
         root.mkdir()
         shaders = root / "shaders"
@@ -651,6 +651,22 @@ class RuntimePackageTests(unittest.TestCase):
                   "sources": [{"asset": mesh, "key": "b" * 64, "origin": "Original fixture", "license": "CC0-1.0"}]}
         content = {package.STARTUP_SCENE: b"synthetic prepared scene", package.SCENE_VERTEX: binaries[0],
                    package.SCENE_PIXEL: binaries[1], f"bin/content/{mesh}.sharkmesh": b"synthetic prepared mesh"}
+        if scripts is not None:
+            scene = uuid.UUID(record["scene"]).bytes + b"synthetic script scene"
+            content[package.STARTUP_SCENE] = b"SHKSCNE1" + struct.pack("<I", 4) + hashlib.sha256(scene).digest() + scene
+        if scripts:
+            record["schema_version"] = 2
+            bundle = struct.pack("<II", 1, 1)
+            bundle += b"".join(uuid.UUID(record[key]).bytes for key in ("project", "world", "scene"))
+            bundle += hashlib.sha256(content[package.STARTUP_SCENE]).digest() + struct.pack("<I", len(scripts))
+            for index, (path, text) in enumerate(scripts):
+                asset = f"50000000-0000-4000-8000-{index:012d}"
+                record["sources"].append({"asset": asset, "key": hashlib.sha256(text).hexdigest(),
+                                          "origin": "Script fixture", "license": "CC0-1.0"})
+                bundle += uuid.UUID(asset).bytes + struct.pack("<I", len(path)) + path
+                bundle += struct.pack("<I", len(text)) + text
+            content[package.STARTUP_SCRIPTS] = (b"SHKSCRP1" + struct.pack("<I", 1)
+                                                + hashlib.sha256(bundle).digest() + bundle)
         identities = {path: {"sha256": package.digest(data), "bytes": len(data)} for path, data in content.items()}
         body = b"".join(uuid.UUID(record[key]).bytes for key in ("project", "world", "scene", "camera"))
         for text in (record["name"], "windows-x86_64"):
@@ -661,7 +677,10 @@ class RuntimePackageTests(unittest.TestCase):
         body += struct.pack("<I", 1) + uuid.UUID(mesh).bytes
         mesh_identity = identities[f"bin/content/{mesh}.sharkmesh"]
         body += struct.pack("<I", mesh_identity["bytes"]) + bytes.fromhex(mesh_identity["sha256"])
-        descriptor = b"SHKSTRT1" + struct.pack("<I", 1) + hashlib.sha256(body).digest() + body
+        if scripts:
+            identity = identities[package.STARTUP_SCRIPTS]
+            body += struct.pack("<I", identity["bytes"]) + bytes.fromhex(identity["sha256"])
+        descriptor = b"SHKSTRT1" + struct.pack("<I", record["schema_version"]) + hashlib.sha256(body).digest() + body
         content[package.STARTUP] = descriptor
         record["files"] = {path: {"sha256": package.digest(data), "bytes": len(data)} for path, data in content.items()}
         directory = root / "content"
@@ -699,6 +718,61 @@ class RuntimePackageTests(unittest.TestCase):
                                "bytes": 22, "text": "Fixture source notice\n"}])
             self.assertEqual(actual["qualification"], "NOT_RUN")
             self.assertNotIn("shader_bundle", actual)
+
+    def test_script_bundle_is_checked_at_assembly_and_again_during_package_inspection(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            scripts = [(b"scripts/main.lua", b"return 1\n"), (b"scripts/ui/score.lua", b"")]
+            directory, record, shaders, payload, manifest, _ = self.scene_inputs(root / "inputs", scripts)
+
+            def assemble():
+                return package.assemble_scene_package(payload, manifest, directory, record, shaders,
+                                                      content_notices={"CC0-1.0": b"Fixture notice\n"})
+
+            files, metadata = assemble()
+            self.assertIn(b"--check-package", files["README.txt"])
+            output = root / "published"
+            package.publish(output, files, metadata)
+            actual = package.inspect_package(output, package.sha256(output / "package-manifest.json"))
+            self.assertEqual(actual["content"], record)
+            with self.assertRaises(ValueError):
+                package.validate_content_record({**record, "schema_version": 1})
+            with self.assertRaises(ValueError):
+                package.validate_startup_descriptor(files[package.STARTUP], {**record, "schema_version": 1})
+            # Recompute both digest layers to isolate the inner identity checks.
+            for offset in (8, 44, 48, 52, 100, 132):
+                with self.subTest(offset=offset), self.assertRaises(ValueError):
+                    changed = bytearray(files[package.STARTUP_SCRIPTS])
+                    changed[offset] ^= 1  # version, API, profile, project, scene hash, count
+                    changed[12:44] = hashlib.sha256(changed[44:]).digest()
+                    updated = copy.deepcopy(record)
+                    updated["files"][package.STARTUP_SCRIPTS]["sha256"] = package.digest(changed)
+                    package.validate_script_bundle(bytes(changed), updated)
+            # The descriptor and file hashes still agree. The source key no longer does.
+            record["sources"][-1]["key"] = "0" * 64
+            with self.assertRaisesRegex(ValueError, "attribution key"):
+                assemble()
+            files[package.CONTENT_ATTRIBUTION] = package.content_attribution(record)
+            changed = root / "changed"
+            package.publish(changed, files, metadata)
+            with self.assertRaisesRegex(ValueError, "attribution key"):
+                package.inspect_package(changed, package.sha256(changed / "package-manifest.json"))
+
+    def test_script_bundle_rejects_ineligible_content_with_consistent_file_digests(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for label, scripts in {
+                "order": [(b"scripts/b.lua", b""), (b"scripts/a.lua", b"")],
+                "alias": [(b"scripts/A.lua", b""), (b"scripts/a.lua", b"")],
+                "path": [(b"scripts/../private.lua", b"")],
+                "reserved": [(b"scripts/nul.lua", b"")],
+                "bytecode": [(b"scripts/a.lua", b"\x1bLua")],
+                "oversized": [(b"scripts/a.lua", b" " * 32769)],
+                "invalid": [(b"scripts/a.lua", b"\xff")],
+            }.items():
+                with self.subTest(label=label), self.assertRaises(ValueError):
+                    directory, record, *_ = self.scene_inputs(root / label, scripts)
+                    package.validate_script_bundle((directory / package.STARTUP_SCRIPTS).read_bytes(), record)
 
     def test_scene_content_rejects_versions_paths_budgets_and_incomplete_attribution(self):
         with tempfile.TemporaryDirectory() as temporary:

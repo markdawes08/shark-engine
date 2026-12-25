@@ -14,6 +14,7 @@ import tempfile
 import unittest
 
 import test_authoring_protocol_process as pipes
+from test_client_export_process import write_client_script
 
 
 HELPER = r'''
@@ -58,6 +59,10 @@ if config["mode"] == "stale":
     source = Path(request["project_root"]) / "scenes/FeatureWorld.sharkscene"
     with source.open("ab") as stream:
         stream.write(b"\n")
+if config["mode"] == "stale-script":
+    assert content["schema_version"] == 2 and "bin/content/startup.sharkscripts" in content["files"]
+    with (Path(request["project_root"]) / "scripts/controller.lua").open("ab") as stream:
+        stream.write(b"-- external edit\n")
 phase("ready")
 emit({"format": "shark.authoring-export-helper", "schema_version": 1,
       "status": "READY_TO_PUBLISH"})
@@ -121,6 +126,11 @@ class AuthoringExportControls(unittest.TestCase):
             api.CloseHandle(handle)
 
     def exercise(self, mode):
+        command = {"type": "set_name", "entity_id": pipes.ENTITIES[0], "name": "Unsaved export control"}
+        if mode == "stale-script":
+            source, _, _ = write_client_script(self.project)
+            command = {"type": "set_script", "entity_id": pipes.ENTITIES[0],
+                       "script": {"source": source.relative_to(self.project).as_posix(), "enabled": True}}
         self.helper.with_suffix(".json").write_text(json.dumps({
             "mode": mode, "vertex": self.shaders["vs"], "pixel": self.shaders["ps"],
             "trace": str(self.trace)}), encoding="utf-8")
@@ -132,8 +142,7 @@ class AuthoringExportControls(unittest.TestCase):
             state = client.result("scene.mutation_status")
             edited = client.result("scene.mutate", {
                 "mutation_id": state["next"], "expected_revision": state["revision"],
-                "operation": {"type": "command", "command": {"type": "set_name",
-                    "entity_id": pipes.ENTITIES[0], "name": "Unsaved export control"}}})
+                "operation": {"type": "command", "command": command}})
             self.assertTrue(edited["outcome"]["ok"])
             self.assertTrue(edited["outcome"]["value"]["result"]["ok"])
             before = client.result("project.status")
@@ -172,6 +181,12 @@ class AuthoringExportControls(unittest.TestCase):
 
     def test_source_change_at_ready_rejects_final_fence_without_publication(self):
         reply, trace = self.exercise("stale")
+        self.assertEqual(reply["error"]["data"]["code"], "conflict", reply)
+        self.assertEqual(trace["phases"], ["started", "configured", "ready"])
+        self.assertFalse(self.output.exists())
+
+    def test_unsaved_script_reference_retains_the_source_fence(self):
+        reply, trace = self.exercise("stale-script")
         self.assertEqual(reply["error"]["data"]["code"], "conflict", reply)
         self.assertEqual(trace["phases"], ["started", "configured", "ready"])
         self.assertFalse(self.output.exists())

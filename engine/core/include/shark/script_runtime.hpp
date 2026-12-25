@@ -19,6 +19,7 @@ namespace shark {
 class ActionFrame;
 class Scene;
 
+inline constexpr std::uint32_t script_api_version = 1;
 enum class ScriptProfile { server_gameplay, client_presentation };
 enum class ScriptPhase { load, init, update, fixed_update, contact, destroy };
 

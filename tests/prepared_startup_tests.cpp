@@ -58,10 +58,12 @@ std::vector<std::byte> independent(const PreparedStartup& value) {
         raw(body, mesh.asset.value().bytes());
         file(body, mesh.file);
     }
+    if (value.scripts)
+        file(body, *value.scripts);
     std::vector<std::byte> result;
     constexpr std::string_view magic = "SHKSTRT1";
     raw(result, std::as_bytes(std::span{magic.data(), magic.size()}));
-    u32(result, 1);
+    u32(result, value.scripts ? 2 : 1);
     raw(result, take(sha256(body)).bytes);
     raw(result, body);
     return result;
@@ -79,6 +81,56 @@ TEST_CASE("Startup codec matches independent inventory bytes and roundtrips iden
     CHECK(prepared_startup_scene_path == "content/startup.sharkscene");
     CHECK(prepared_startup_vertex_path == "assets/scene-vs.spv");
     CHECK(prepared_startup_pixel_path == "assets/scene-ps.spv");
+}
+
+TEST_CASE("Client script bundles bind source bytes and the exact scene generation",
+          "[prepared-startup]") {
+    auto value = startup();
+    const std::array scripts{PreparedScript{id<AssetId>('6'), {"scripts/a.lua", "return 1"}},
+                             PreparedScript{id<AssetId>('7'), {"scripts/b.lua", ""}}};
+    const auto bytes = take(encode_prepared_scripts(value, scripts));
+    CHECK_FALSE(decode_prepared_scripts(value, bytes));
+    const auto bind = [&](std::span<const std::byte> data) {
+        value.scripts =
+            PreparedFileIdentity{static_cast<std::uint32_t>(data.size()), take(sha256(data))};
+    };
+    bind(bytes);
+    CHECK(take(encode_prepared_startup(value)) == independent(value));
+    CHECK(take(decode_prepared_startup(independent(value))) == value);
+    const auto decoded = take(decode_prepared_scripts(value, bytes));
+    REQUIRE(decoded.size() == 2);
+    CHECK(decoded[0].source.text == "return 1");
+    CHECK(decoded[1].source.text.empty());
+    CHECK(take(encode_prepared_scripts(value, decoded)) == bytes);
+
+    // Recompute both outer identities so malformed fields reach the semantic reader.
+    for (auto offset : {44U, 48U, 52U, 68U, 84U, 100U, 132U}) {
+        auto changed = bytes;
+        changed[offset] ^= std::byte{1};
+        const auto digest = take(sha256(std::span{changed}.subspan(44)));
+        std::copy(digest.bytes.begin(), digest.bytes.end(), changed.begin() + 12);
+        bind(changed);
+        CHECK_FALSE(decode_prepared_scripts(value, changed));
+    }
+    value.scripts.reset();
+    auto invalid = scripts;
+    invalid[1].asset = invalid[0].asset;
+    CHECK_FALSE(encode_prepared_scripts(value, invalid));
+    invalid[1].asset = value.meshes[0].asset;
+    CHECK_FALSE(encode_prepared_scripts(value, invalid));
+    invalid = scripts;
+    invalid[0].source.path = "scripts/B.lua";
+    CHECK_FALSE(encode_prepared_scripts(value, invalid));
+    invalid = scripts;
+    for (const auto& text :
+         {std::string{"\x1bLua"}, std::string(1, '\0'), std::string(32769, 'a')}) {
+        invalid[0].source.text = text;
+        CHECK_FALSE(encode_prepared_scripts(value, invalid));
+    }
+    CHECK_FALSE(encode_prepared_scripts(value, {}));
+    value.scripts = PreparedFileIdentity{prepared_scripts_maximum_bytes + 1, {}};
+    CHECK_FALSE(encode_prepared_startup(value));
+    CHECK_FALSE(decode_prepared_startup(independent(value)));
 }
 
 TEST_CASE("Startup codec rejects corrupt framing and unsupported versions", "[prepared-startup]") {

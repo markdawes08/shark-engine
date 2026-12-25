@@ -54,13 +54,20 @@ native interactive checks to [BL-20D-UI-01](docs/backlog.md#deferred-items) and
 authorized 20e; unperformed checks remain NOT_RUN and full REQ-20 stays NOT_RUN.
 Preserve prior evidence and failures.
 
-**Current handoff: [23b, focused play input](docs/handoffs/23b-play-input.md).**
+**Current handoff: [23c, client script packages](docs/handoffs/23c-client-script-packages.md).**
+Follow [ADR 0081](docs/architecture/0081-client-script-packages.md) and the
+[export contract](docs/standalone-export.md#client-scripts). Keep the saved
+and retained staging paths shared. Require explicit client metadata and exact
+source and sidecar revisions. Validate the bundle against enabled references
+and retain owned snapshots without opening project files in Runtime. Next is
+23d, packaged execution and input parity. Preserve inspection without execution
+and refuse bare scripted scenes. Manual UI stays paused. REQ-23 stays NOT_RUN.
+
+The [23b handoff](docs/handoffs/23b-play-input.md) remains applicable.
 Follow [ADR 0080](docs/architecture/0080-play-input.md). Stage named input with
 the original play operation. Consume edges once at the next fixed tick and
 cancel capture on focus loss. Only client fixed callbacks with a supplied frame
-can inspect actions. Native checks stay deferred under BL-23B-UI-01. Next is
-23c, client script capture and packaging. Keep unsupported Runtime launches
-rejected until execution is integrated.
+can inspect actions. Native checks stay deferred under BL-23B-UI-01.
 
 The [23a handoff](docs/handoffs/23a-input-actions.md) remains applicable.
 Follow the [23 checkpoints](docs/roadmap/input-hud-plan.md),
@@ -398,8 +405,8 @@ Editor Scripts tab uses exact text tokens, separate source drafts and explicit
 write/reconciliation. Core's ScriptRuntime retains exclusive weak Scene ownership,
 checked generations, role/phase authority and existing Scene/physics write leases.
 Region metadata alone does not grant authority. Lua instruction limits do not bound
-native library work. Runtime and export still reject Script-bearing scenes until
-actual cooked source closure and integrated execution exist.
+native library work. 23c adds packaged client script inspection. Runtime launch
+still rejects Script-bearing scenes pending 23d.
 The completed physics work is recorded in [18e](docs/handoffs/18e-editor-physics-preview.md).
 Follow [ADR 0045](docs/architecture/0045-physics-foundation.md) and the
 [physics-world contract](docs/physics-world.md): Jolt is a private locked Core

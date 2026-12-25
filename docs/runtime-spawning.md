@@ -104,5 +104,6 @@ Destroying or restarting its VM cannot replay a consumed mutation ID.
 
 Private structural writes check both live Script and Physics leases. Ordinary
 Scene writes and authoring retain their guards. Core gains no source decoder,
-Tools service, native handle exposure or scheduler. Runtime/export still reject
-Script-bearing packages until cooked source closure and integrated execution land.
+Tools service, native handle exposure or scheduler. [Client script export](standalone-export.md#client-scripts)
+covers only startup scene dependencies. It grants no runtime spawning authority.
+Scripted launch still rejects.

@@ -8,7 +8,10 @@ does not run imports, and initializes no Client/device. The 14b
 [standalone export command](standalone-export.md) consumes this candidate while
 retaining its owners through publication. The
 [export checkpoints](roadmap/export-plan.md) retain isolated acceptance in 14c.
-Final cooked content remains assignment 31.
+The candidate preserves Script settings in prepared scene v4. Preview
+uses this candidate without requiring shipment metadata. To publish a
+package, the shared staging step adds [client script sources](standalone-export.md#client-scripts),
+attribution and revision checks. Final cooking remains assignment 31.
 
 The request requires exact scene/catalog/cache revisions, an explicit authored
 camera ID and a syntactically valid client-side content profile. That target ID

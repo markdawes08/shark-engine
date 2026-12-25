@@ -133,6 +133,7 @@ not establish file or gameplay-wire formats.
 | [0078](0078-offline-play-timing.md) | Shared offline clock, play controls, completion and recovery |
 | [0079](0079-input-actions.md) | Named fixed tick actions, physical binding changes and deterministic replay |
 | [0080](0080-play-input.md) | Focused play input, retained terminal operations and client Lua observations |
+| [0081](0081-client-script-packages.md) | Client Lua dependency capture, versioned startup bundle and inspection |
 
 The [machine-readable requirements](../coverage/requirements.json) assign
 implementation and verification ownership. A later assignment may refine an

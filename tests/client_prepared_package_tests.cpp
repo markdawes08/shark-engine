@@ -5,6 +5,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
 #include <fstream>
 
 namespace {
@@ -116,24 +117,85 @@ TEST_CASE("Package loader owns checked scene shader and identity snapshots witho
 
 TEST_CASE("Package inspection preserves Script metadata but Runtime refuses unsupported execution",
           "[prepared-package]") {
-    Package package;
-    package.scene.entities[1].script = Script{"scripts/package.lua", true};
-    package.publish_scene();
-    package.publish_startup();
-    const auto inspected = take(load_prepared_package(package.path));
-    const auto entity = take(inspected.content->scene().find(id<AuthoredEntityId>('5')));
-    const Script expected{"scripts/package.lua", true};
-    CHECK(take(inspected.content->scene().entity_state(entity)).script == expected);
+    const PreparedScript script{id<AssetId>('6'), {"scripts/package.lua", "error('never run')"}};
+    for (const bool enabled : {true, false}) {
+        CAPTURE(enabled);
+        Package package;
+        const Script expected{script.source.path, enabled};
+        package.scene.entities[1].script = expected;
+        package.publish_scene();
+        if (expected.enabled) {
+            package.publish_startup();
+            CHECK_FALSE(load_prepared_package(package.path));
+
+            const auto bytes = take(encode_prepared_scripts(package.startup, std::array{script}));
+            package.startup.scripts = identity(bytes);
+            write(package.root / prepared_startup_scripts_path, bytes);
+        }
+        package.publish_startup();
+        const auto inspected = take(load_prepared_package(package.path));
+        const auto entity = take(inspected.content->scene().find(id<AuthoredEntityId>('5')));
+        CHECK(take(inspected.content->scene().entity_state(entity)).script == expected);
+        if (expected.enabled) {
+            REQUIRE(inspected.scripts.size() == 1);
+            CHECK(inspected.scripts.front().asset == script.asset);
+            CHECK(inspected.scripts.front().source.path == expected.source);
+            CHECK(inspected.scripts.front().source.text == script.source.text);
+        } else
+            CHECK(inspected.scripts.empty());
 #if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
-    SceneLaunchOptions options;
-    options.package = package.path;
-    const auto launched = run_scene("test", options);
-    REQUIRE_FALSE(launched);
-    CHECK(launched.error().code == ErrorCode::capability_unavailable);
-    CHECK(launched.error().context.operation == "client.scene.run");
-    CHECK(launched.error().context.path == expected.source);
-    CHECK(launched.error().context.entity_id == id<AuthoredEntityId>('5').value().to_string());
+        SceneLaunchOptions options;
+        options.package = package.path;
+        const auto launched = run_scene("test", options);
+        REQUIRE_FALSE(launched);
+        CHECK(launched.error().code == ErrorCode::capability_unavailable);
+        CHECK(launched.error().context.operation == "client.scene.run");
+        CHECK(launched.error().context.path == expected.source);
+        CHECK(launched.error().context.entity_id == id<AuthoredEntityId>('5').value().to_string());
 #endif
+    }
+}
+
+TEST_CASE("Package script snapshots survive missing, corrupt and mismatched replacement bundles",
+          "[prepared-package]") {
+    Package package;
+    const PreparedScript script{id<AssetId>('6'), {"scripts/game.lua", "return 1"}};
+    // Two instances share one dependency, even when a renderer is hidden.
+    for (auto& entity : package.scene.entities)
+        entity.script = Script{script.source.path, true};
+    package.scene.entities[1].mesh_renderer->visible = false;
+    package.publish_scene();
+    const auto file = package.root / prepared_startup_scripts_path;
+    auto bytes = take(encode_prepared_scripts(package.startup, std::array{script}));
+    package.startup.scripts = identity(bytes);
+    package.publish_startup();
+    CHECK_FALSE(load_prepared_package(package.path));
+    write(file, bytes);
+    const auto loaded = take(load_prepared_package(package.path));
+    REQUIRE(loaded.scripts.size() == 1);
+    std::filesystem::resize_file(file, bytes.size() - 1);
+    CHECK_FALSE(load_prepared_package(package.path));
+    bytes.back() ^= std::byte{1};
+    write(file, bytes);
+    const auto corrupt = load_prepared_package(package.path);
+    REQUIRE_FALSE(corrupt);
+    CHECK(corrupt.error().message.find("SHA-256") != std::string::npos);
+
+    // Correctly hashed files can still be incompatible with the startup scene.
+    bytes.back() ^= std::byte{1};
+    bytes[8] ^= std::byte{1};
+    write(file, bytes);
+    package.startup.scripts = identity(bytes);
+    package.publish_startup();
+    CHECK_FALSE(load_prepared_package(package.path));
+    package.startup.scripts.reset();
+    const PreparedScript extra{id<AssetId>('7'), {"scripts/unused.lua", "return 2"}};
+    const auto unused = take(encode_prepared_scripts(package.startup, std::array{script, extra}));
+    write(file, unused);
+    package.startup.scripts = identity(unused);
+    package.publish_startup();
+    CHECK_FALSE(load_prepared_package(package.path));
+    CHECK(loaded.scripts.front().source.text == script.source.text);
 }
 
 TEST_CASE("Package loader validates external mesh identities and every hidden reference",

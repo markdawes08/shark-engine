@@ -41,6 +41,9 @@ SHADER_BUNDLE = "bin/assets/cube.sharkshader"
 SHADER_MANIFEST = "provenance/shader-manifest.json"
 STARTUP = "bin/startup.sharkstart"
 STARTUP_SCENE = "bin/content/startup.sharkscene"
+STARTUP_SCRIPTS = "bin/content/startup.sharkscripts"
+SCRIPT_BUNDLE_MAXIMUM = 1024 * 1024
+BUILTIN_ASSETS = {"00000000-0000-4000-8000-000000000013", "00000000-0000-4000-8000-000000000014"}
 SCENE_VERTEX = "bin/assets/scene-vs.spv"
 SCENE_PIXEL = "bin/assets/scene-ps.spv"
 CONTENT_ATTRIBUTION = "licenses/Content/attribution.json"
@@ -86,7 +89,7 @@ def validate_content_record(record: dict) -> dict:
     exact_record(record, {"format", "schema_version", "project", "world", "scene", "camera", "name",
                           "target", "dirty", "files", "sources"}, "client export content")
     if (record["format"] != "shark.client-export-content" or type(record["schema_version"]) is not int
-            or record["schema_version"] != 1 or type(record["dirty"]) is not bool):
+            or record["schema_version"] not in (1, 2) or type(record["dirty"]) is not bool):
         raise ValueError("Unsupported client export content version/state")
     for name in ("project", "world", "scene", "camera"):
         content_id(record[name])
@@ -95,7 +98,9 @@ def validate_content_record(record: dict) -> dict:
         raise ValueError("Invalid client content target profile")
     files = record["files"]
     required = {STARTUP, STARTUP_SCENE, SCENE_VERTEX, SCENE_PIXEL}
-    if not isinstance(files, dict) or not required <= files.keys() or len(files) > 130:
+    if record["schema_version"] == 2:
+        required.add(STARTUP_SCRIPTS)
+    if not isinstance(files, dict) or not required <= files.keys() or len(files) > len(required) + 126:
         raise ValueError("Incomplete or oversized client export file inventory")
     meshes, total = [], 0
     for path, identity in files.items():
@@ -105,22 +110,24 @@ def validate_content_record(record: dict) -> dict:
             maximum = 4 * 1024 * 1024
         elif path == STARTUP_SCENE:
             maximum = 4 * 1024 * 1024
+        elif path == STARTUP_SCRIPTS and record["schema_version"] == 2:
+            maximum = SCRIPT_BUNDLE_MAXIMUM
         else:
             match = re.fullmatch(r"bin/content/([^/]+)\.sharkmesh", path)
             if match is None:
                 raise ValueError("Unexpected source or auxiliary client content")
             asset = content_id(match[1])
-            if asset in {"00000000-0000-4000-8000-000000000013", "00000000-0000-4000-8000-000000000014"}:
+            if asset in BUILTIN_ASSETS:
                 raise ValueError("Built-in assets must not be external export payloads")
             meshes.append(asset)
             maximum = 2 * 1024 * 1024
         file_identity(identity, maximum)
         if path in (SCENE_VERTEX, SCENE_PIXEL) and (identity["bytes"] < 20 or identity["bytes"] % 4):
             raise ValueError("Invalid scene shader length")
-        if path == STARTUP_SCENE or path not in required:
+        if path not in (STARTUP, SCENE_VERTEX, SCENE_PIXEL):
             total += identity["bytes"]
     if total > CONTENT_MAXIMUM:
-        raise ValueError("Client scene and meshes exceed combined byte budget")
+        raise ValueError("Client scene, meshes and scripts exceed combined byte budget")
     sources = record["sources"]
     if not isinstance(sources, list) or len(sources) > 128:
         raise ValueError("Invalid client attribution inventory")
@@ -137,24 +144,35 @@ def validate_content_record(record: dict) -> dict:
     return record
 
 
-def validate_startup_descriptor(data: bytes, record: dict) -> None:
-    """Inspect the independent runtime descriptor without source/Tools codecs."""
-    if (len(data) < 44 or len(data) > 64 * 1024 or data[:8] != b"SHKSTRT1"
-            or struct.unpack_from("<I", data, 8)[0] != 1 or digest(data[44:]) != data[12:44].hex()):
-        raise ValueError("Invalid prepared startup framing/version/digest")
-    cursor = 44
+class _PreparedReader:
+    """Bounded little-endian reads shared by the descriptor and script inventory."""
 
-    def take(size):
-        nonlocal cursor
-        if size > len(data) - cursor:
-            raise ValueError("Truncated prepared startup descriptor")
-        value = data[cursor:cursor + size]
-        cursor += size
+    def __init__(self, data: bytes, magic: bytes, version: int, maximum: int):
+        if (not 44 <= len(data) <= maximum or data[:8] != magic
+                or struct.unpack_from("<I", data, 8)[0] != version or digest(data[44:]) != data[12:44].hex()):
+            raise ValueError("Invalid prepared content framing/version/digest")
+        self.data = data
+        self.cursor = 44
+
+    def take(self, size: int) -> bytes:
+        if size > len(self.data) - self.cursor:
+            raise ValueError("Truncated prepared content")
+        value = self.data[self.cursor:self.cursor + size]
+        self.cursor += size
         return value
 
-    def integer():
-        return struct.unpack("<I", take(4))[0]
+    def integer(self) -> int:
+        return struct.unpack("<I", self.take(4))[0]
 
+    def finish(self) -> None:
+        if self.cursor != len(self.data):
+            raise ValueError("Trailing prepared content bytes")
+
+
+def validate_startup_descriptor(data: bytes, record: dict) -> None:
+    """Inspect the independent runtime descriptor without source/Tools codecs."""
+    reader = _PreparedReader(data, b"SHKSTRT1", record["schema_version"], 64 * 1024)
+    take, integer = reader.take, reader.integer
     for name in ("project", "world", "scene", "camera"):
         if take(16) != uuid.UUID(record[name]).bytes:
             raise ValueError(f"Startup {name} identity differs from content")
@@ -178,8 +196,77 @@ def validate_startup_descriptor(data: bytes, record: dict) -> None:
         if take(16) != uuid.UUID(asset).bytes:
             raise ValueError("Startup mesh identity/order differs from content")
         identity(path)
-    if cursor != len(data):
-        raise ValueError("Trailing prepared startup bytes")
+    if STARTUP_SCRIPTS in record["files"]:
+        identity(STARTUP_SCRIPTS)
+    reader.finish()
+
+
+def validate_script_path(path: bytes) -> None:
+    # Match Script and ProjectPath without resolving source paths in the package.
+    text = content_text(path.decode("utf-8"), 4096)
+    if (not text.startswith("scripts/") or not text.endswith(".lua")
+            or text.endswith("/.lua") or any(char in '\\<>:"|?*' for char in text)):
+        raise ValueError("Invalid packaged script path")
+    for part in text.split("/"):
+        stem = part.partition(".")[0].rstrip(" ")
+        if (not part or len(part.encode("utf-8")) > 255 or part.endswith((".", " "))
+                or re.fullmatch(r"CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9\u00b9\u00b2\u00b3]",
+                                stem, re.ASCII | re.IGNORECASE)):
+            raise ValueError("Invalid packaged script path component")
+
+
+def validate_script_bundle(data: bytes, record: dict) -> None:
+    if (record["schema_version"] != 2 or len(data) > SCRIPT_BUNDLE_MAXIMUM
+            or record["files"].get(STARTUP_SCRIPTS) != {"bytes": len(data), "sha256": digest(data)}):
+        raise ValueError("Script bundle identity differs from content")
+    reader = _PreparedReader(data, b"SHKSCRP1", 1, SCRIPT_BUNDLE_MAXIMUM)
+    if reader.integer() != 1 or reader.integer() != 1:
+        raise ValueError("Expected Lua API v1 and client presentation profile")
+    for name in ("project", "world", "scene"):
+        if reader.take(16) != uuid.UUID(record[name]).bytes:
+            raise ValueError(f"Script {name} identity differs from content")
+    if reader.take(32).hex() != record["files"][STARTUP_SCENE]["sha256"]:
+        raise ValueError("Scripts belong to another prepared scene")
+    count = reader.integer()
+    if not 1 <= count <= 16:
+        raise ValueError("Invalid prepared script count")
+    assets = BUILTIN_ASSETS | {Path(path).stem for path in record["files"] if path.endswith(".sharkmesh")}
+    sources = {row["asset"]: row["key"] for row in record["sources"]}
+    folded = set()
+    previous = b""
+    for _ in range(count):
+        asset = content_id(str(uuid.UUID(bytes=reader.take(16))))
+        if asset in assets:
+            raise ValueError("Duplicate or reserved script asset")
+        assets.add(asset)
+        size = reader.integer()
+        if not 13 <= size <= 4096:
+            raise ValueError("Invalid packaged script path length")
+        path = reader.take(size)
+        validate_script_path(path)
+        if path <= previous or path.lower() in folded:
+            raise ValueError("Packaged script paths must be sorted and unique")
+        folded.add(path.lower())
+        previous = path
+        size = reader.integer()
+        if size > 32 * 1024:
+            raise ValueError("Oversized packaged script")
+        source = reader.take(size)
+        source.decode("utf-8")
+        if b"\0" in source or source.startswith(b"\x1b") or sources.get(asset) != digest(source):
+            raise ValueError("Invalid script text or attribution key")
+    reader.finish()
+
+
+def validate_prepared_inventory(content: dict[str, bytes], record: dict) -> None:
+    validate_startup_descriptor(content[STARTUP], record)
+    if STARTUP_SCRIPTS in record["files"]:
+        # Core validates the component inventory. Check its enclosing scene
+        # version and identity here before accepting the script bundle.
+        scene = _PreparedReader(content[STARTUP_SCENE], b"SHKSCNE1", 4, 4 * 1024 * 1024)
+        if scene.take(16) != uuid.UUID(record["scene"]).bytes:
+            raise ValueError("Scripted startup scene identity differs from content")
+        validate_script_bundle(content[STARTUP_SCRIPTS], record)
 
 
 def scene_shader_inputs(shaders: Path) -> tuple[Path, Path, dict]:
@@ -260,7 +347,7 @@ def assemble_scene_package(payload: dict[str, bytes], manifest: dict, content_di
                for name, row in content_record["files"].items()}
     if any(len(content[name]) != row["bytes"] for name, row in content_record["files"].items()):
         raise ValueError("Export worker content size differs")
-    validate_startup_descriptor(content[STARTUP], content_record)
+    validate_prepared_inventory(content, content_record)
     _, _, provenance = scene_shader_inputs(shaders)
     if (provenance["inputs"]["toolchain"]["lock_sha256"] != manifest["dependency_lock_sha256"]
             or expected_generation is not None and provenance["generation"] != expected_generation):
@@ -274,12 +361,21 @@ def assemble_scene_package(payload: dict[str, bytes], manifest: dict, content_di
     result = {**payload, **content, CONTENT_ATTRIBUTION: content_attribution(content_record),
               CONTENT_NOTICES: notice_payload,
               SCENE_SHADER_MANIFEST: canonical(provenance)}
-    result["README.txt"] = (
-        "Shark early standalone Windows x64 scene export\n\n"
+    # Disabled components also use prepared scene v4. Their scripts have no
+    # packaged source, but Runtime still rejects launching those scenes.
+    scripted = STARTUP_SCRIPTS in content or content[STARTUP_SCENE].startswith(b"SHKSCNE1\x04\0\0\0")
+    instructions = (
+        "This Runtime can inspect scenes with Script components but cannot launch them.\n"
+        "From this directory run bin\\Runtime.exe --check-package bin\\startup.sharkstart\n"
+    ) if scripted else (
         "Run bin\\Runtime.exe from any working directory. Its adjacent startup.sharkstart\n"
         "selects this package's prepared scene, camera, meshes and offline scene shaders.\n"
         "Requires this Windows 11 PC, an interactive desktop and installed vendor Vulkan driver.\n"
         "No Python, Editor, compiler, Vulkan SDK or source checkout is required at launch.\n"
+    )
+    result["README.txt"] = (
+        "Shark early standalone Windows x64 scene export\n\n"
+        f"{instructions}"
         "Content is temporary opaque unlit development data, not final cooked content.\n"
         "This unsigned client scene export is not a dedicated server or MMO release.\n"
         "Engine/library and used-source attributions are under licenses/.\n"
@@ -291,7 +387,7 @@ def assemble_scene_package(payload: dict[str, bytes], manifest: dict, content_di
     return result, result_manifest
 
 
-def inspect_scene_package(directory: Path, manifest: dict) -> None:
+def inspect_scene_package(directory: Path, manifest: dict, prepared: dict[str, bytes]) -> None:
     if (manifest.get("checkpoint") != "14b" or manifest.get("platform") != "windows-x86_64"
             or manifest.get("configuration") != "Release" or "shader_bundle" in manifest):
         raise ValueError("Invalid standalone scene export platform/configuration")
@@ -299,7 +395,7 @@ def inspect_scene_package(directory: Path, manifest: dict) -> None:
     files = manifest["files"]
     if any(files.get(path) != identity for path, identity in content["files"].items()):
         raise ValueError("Package and content inventories differ")
-    validate_startup_descriptor(regular_file(directory / STARTUP, maximum=64 * 1024), content)
+    validate_prepared_inventory(prepared, content)
     if regular_file(directory / CONTENT_ATTRIBUTION, maximum=256 * 1024) != content_attribution(content):
         raise ValueError("Packaged attribution differs from the complete used content closure")
     inspect_content_notices(regular_file(directory / CONTENT_NOTICES, maximum=3 * 1024 * 1024), content)
@@ -569,6 +665,7 @@ def inspect_package(directory: Path, expected_manifest: str) -> dict:
     has_shaders = "shader_bundle" in manifest
     scene_export = manifest["kind"] == "runtime-scene-export"
     scene_paths = set()
+    prepared = {}
     if scene_export:
         scene_paths = set(validate_content_record(manifest.get("content"))["files"]) | {SCENE_SHADER_MANIFEST}
         if {name for name in files if name.startswith("licenses/")} != scene_license_paths():
@@ -590,9 +687,14 @@ def inspect_package(directory: Path, expected_manifest: str) -> dict:
                 and name not in scene_paths
                 and not name.startswith("licenses/")):
             raise ValueError(f"Unexpected Runtime source or auxiliary payload: {name}")
-        data = regular_file(directory / name, record["sha256"])
+        maximum = MAX_FILE
+        if scene_export and name in manifest["content"]["files"]:
+            maximum = manifest["content"]["files"][name]["bytes"]
+        data = regular_file(directory / name, record["sha256"], maximum)
         if len(data) != record["bytes"]:
             raise ValueError(f"Package size mismatch: {name}")
+        if name in (STARTUP, STARTUP_SCENE, STARTUP_SCRIPTS):
+            prepared[name] = data
         total += len(data)
     if total > MAX_PACKAGE:
         raise ValueError("Package exceeds byte budget")
@@ -633,7 +735,7 @@ def inspect_package(directory: Path, expected_manifest: str) -> dict:
                     or matches[0].get("file") != f"generations/{record['generation']}/{shader['id']}.spv"):
                 raise ValueError("Packaged shader dependency closure differs from bundle")
     if scene_export:
-        inspect_scene_package(directory, manifest)
+        inspect_scene_package(directory, manifest, prepared)
     return manifest
 
 

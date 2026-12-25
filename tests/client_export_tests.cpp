@@ -265,7 +265,7 @@ TEST_CASE("client export captures builtin startup content without saving authori
     take(validate_client_export(candidate, *owner, *fixture.catalog, *fixture.imports));
 }
 
-TEST_CASE("scripted preview content retains its settings while standalone publication rejects",
+TEST_CASE("scripted preview retains settings while export requires a client source closure",
           "[client-export]") {
     Fixture fixture;
     auto owner = authored();
@@ -284,22 +284,80 @@ TEST_CASE("scripted preview content retains its settings while standalone public
     CHECK(take(loaded->scene().entity_state(handle)).script == script);
     const auto output = fixture.root.parent_path() /
                         ("shark-rejected-script-export-" + take(generate_stable_id()).to_string());
-    const auto staged =
-        stage_client_export(candidate, fixture.root, fixture.root / "missing.vert.spv",
-                            fixture.root / "missing.frag.spv", output);
-    REQUIRE_FALSE(staged);
-    CHECK(staged.error().code == ErrorCode::capability_unavailable);
+    const auto project_path = path("game.sharkproject");
+    auto document = before.project;
+    const ExportProject project{*fixture.files, project_path, document, *fixture.catalog};
+    const auto stage = [&](const PreparedClientExport& value) {
+        return stage_client_export(value, project, fixture.root, fixture.root / "missing.vert.spv",
+                                   fixture.root / "missing.frag.spv", output);
+    };
+    REQUIRE_FALSE(stage(candidate));
     CHECK_FALSE(fs::exists(output));
     CHECK(take(owner->capture()).scene == before.scene);
     CHECK(take(owner->status()).revision == before.revision);
-    edit(*owner, SetScriptCommand{id<AuthoredEntityId>(100), Script{script.source, false}});
-    const auto disabled = fixture.prepare(*owner);
-    const auto disabled_stage =
-        stage_client_export(disabled, fixture.root, fixture.root / "missing.vert.spv",
-                            fixture.root / "missing.frag.spv", output);
-    REQUIRE_FALSE(disabled_stage);
-    CHECK(disabled_stage.error().code == ErrorCode::capability_unavailable);
-    CHECK_FALSE(fs::exists(output));
+
+    REQUIRE(fs::create_directories(fixture.root / "scripts/quests"));
+    const auto sidecar = take(asset_sidecar_path(path(script.source)));
+    write(fixture.root / script.source, "return 1");
+    AssetMetadata metadata{id<ProjectId>(1),
+                           id<AssetId>(15),
+                           "script",
+                           "Shark client script",
+                           "MIT",
+                           "shark.lua",
+                           AssetAudience::client,
+                           R"({"api_version":1})"};
+    take(fixture.files->write_asset_metadata(sidecar, metadata, {}));
+    const auto reject = [&](ErrorCode code) {
+        auto result = stage(candidate);
+        REQUIRE_FALSE(result);
+        CHECK(result.error().code == code);
+        CHECK_FALSE(fs::exists(output));
+    };
+    SECTION("A script or sidecar cannot double as an owned project scene") {
+        document.scenes.back().path = path("scripts/Quests/arrival.lua");
+        reject(ErrorCode::conflict);
+        document.scenes.back().path = sidecar;
+        reject(ErrorCode::conflict);
+    }
+    SECTION("Reject another project, extra dependencies and noninteger API declarations") {
+        for (auto invalid : {0, 1, 2}) {
+            auto other = metadata;
+            if (invalid == 0)
+                other.project = id<ProjectId>(2);
+            if (invalid == 1)
+                other.dependencies.push_back(id<AssetId>(19));
+            if (invalid == 2)
+                other.settings_json = R"({"api_version":1.0})";
+            write(fixture.root / sidecar.text(), take(encode_asset_metadata(other)));
+            reject(ErrorCode::invalid_configuration);
+        }
+    }
+    SECTION("A catalog entry with the same ID must describe the same source") {
+        fixture.seed(15, "data", "fixture", "shark.fixture");
+        fixture.refresh();
+        auto mismatch = stage(fixture.prepare(*owner));
+        REQUIRE_FALSE(mismatch);
+        CHECK(mismatch.error().code == ErrorCode::conflict);
+    }
+    SECTION("Replacing a known script ID requires a catalog refresh") {
+        fixture.inventory.push_back(sidecar);
+        fixture.refresh();
+        auto stale = fixture.prepare(*owner);
+        metadata.asset = id<AssetId>(16);
+        write(fixture.root / sidecar.text(), take(encode_asset_metadata(metadata)));
+        auto mismatch = stage(stale);
+        REQUIRE_FALSE(mismatch);
+        CHECK(mismatch.error().code == ErrorCode::conflict);
+    }
+    SECTION("Disabled references stay inert without source files") {
+        edit(*owner,
+             SetScriptCommand{id<AuthoredEntityId>(100), Script{"scripts/missing.lua", false}});
+        const auto disabled = stage(fixture.prepare(*owner));
+        REQUIRE_FALSE(disabled);
+        CHECK(disabled.error().context.path.find("missing.vert.spv") != std::string::npos);
+        CHECK_FALSE(fs::exists(output));
+    }
 }
 
 TEST_CASE("client export requires startup camera and exact project context even for builtins",

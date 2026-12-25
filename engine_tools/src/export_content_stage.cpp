@@ -1,10 +1,12 @@
 #include "export_content_stage.hpp"
+#include "project_path_overlap.hpp"
 #include "shark/prepared_scene.hpp"
 #include "shark/prepared_startup.hpp"
 
 #include <algorithm>
 #include <array>
 #include <fstream>
+#include <set>
 #include <system_error>
 
 #ifdef _WIN32
@@ -147,22 +149,107 @@ void write_file(const fs::path& root, std::string_view relative, std::span<const
                                     {"bytes", bytes.size()}};
 }
 
+struct ScriptCapture {
+    std::vector<PreparedScript> sources;
+    std::vector<ScriptExportRevision> revisions;
+};
+
+ScriptCapture capture_scripts(const PreparedClientExport& candidate, const ExportProject& project,
+                              std::vector<ClientExportSource>& attribution) {
+    if (candidate.request().target.side != AssetAudience::client ||
+        project.document.project != candidate.project() ||
+        project.document.world != candidate.world() ||
+        project.document.startup_scene != candidate.scene())
+        fail("Wrong script export project or target", ErrorCode::conflict);
+    const auto scene = take(decode_prepared_scene(candidate.scene_payload()));
+    std::size_t enabled = 0;
+    std::set<std::string> paths;
+    for (const auto& entity : scene.entities) {
+        if (entity.script && entity.script->enabled) {
+            if (++enabled > prepared_scripts_maximum_instances)
+                fail("Client export supports at most 16 enabled scripts",
+                     ErrorCode::invalid_configuration);
+            paths.insert(entity.script->source);
+        }
+    }
+    if (paths.size() > client_export_maximum_sources - attribution.size())
+        fail("Script and import closure exceeds the source limit",
+             ErrorCode::invalid_configuration);
+
+    ScriptCapture result;
+    for (const auto& name : paths) {
+        auto path = take(ProjectPath::parse(name));
+        auto sidecar = take(asset_sidecar_path(path));
+        for (const auto* file : {&path, &sidecar}) {
+            if (overlaps(*file, project.path) ||
+                std::any_of(project.document.scenes.begin(), project.document.scenes.end(),
+                            [&](const auto& entry) { return overlaps(*file, entry.path); }))
+                fail("Script input overlaps an owned project or scene path", ErrorCode::conflict,
+                     native_path(file->text()));
+        }
+        auto read = take(project.files.read_asset_metadata(sidecar));
+        const auto& meta = read.source.document;
+        // Asset metadata has already passed the strict schema reader. Compare
+        // its compact JSON to require exactly one integer setting.
+        if (meta.project != candidate.project() || meta.kind != "script" ||
+            meta.importer != "shark.lua" || meta.audience != AssetAudience::client ||
+            !meta.dependencies.empty() ||
+            meta.settings_json != Json{{"api_version", script_api_version}}.dump())
+            fail("Expected this project's client script, shark.lua API v1 and no dependencies",
+                 ErrorCode::invalid_configuration, native_path(sidecar.text()));
+        if (std::any_of(attribution.begin(), attribution.end(),
+                        [&](const auto& entry) { return entry.asset == meta.asset; }))
+            fail("Script asset ID overlaps another export source", ErrorCode::conflict,
+                 native_path(sidecar.text()));
+        auto source = take(project.files.read_text(path));
+        const auto bytes = std::as_bytes(std::span{source.text.data(), source.text.size()});
+        attribution.push_back({meta.asset, take(sha256(bytes)), meta.origin, meta.license});
+        result.sources.push_back({meta.asset, {name, std::move(source.text)}});
+        result.revisions.push_back({std::move(path), std::move(source.revision), std::move(sidecar),
+                                    std::move(read.revision)});
+    }
+    // A script need not be in the explicit catalog. If present, check both
+    // directions so changing an ID at a known path cannot bypass the revision.
+    if (!result.sources.empty()) {
+        std::vector<std::string> names;
+        for (const auto& revision : result.revisions)
+            names.push_back(folded_path(revision.sidecar));
+        std::optional<std::size_t> offset = 0;
+        while (offset) {
+            const auto page =
+                take(project.catalog.query(candidate.request().catalog_revision, *offset));
+            for (const auto& record : page.records) {
+                const auto name = folded_path(record.sidecar);
+                for (std::size_t i = 0; i < names.size(); ++i) {
+                    const bool same_asset = record.metadata.asset == result.sources[i].asset;
+                    if (!same_asset && name != names[i])
+                        continue;
+                    const auto& revision = result.revisions[i];
+                    if (!same_asset || record.sidecar != revision.sidecar ||
+                        !record.source_present || record.metadata_revision != revision.metadata)
+                        fail("Script differs from the retained asset catalog", ErrorCode::conflict,
+                             native_path(revision.sidecar.text()));
+                }
+            }
+            offset = page.next_offset;
+        }
+    }
+    return result;
+}
+
 } // namespace
 
 Result<fs::path> checked_export_file(const fs::path& input) {
     return boundary<fs::path>([&] { return existing_regular(input); });
 }
-Result<ExportContentStage> stage_client_export(const PreparedClientExport& candidate,
-                                               const fs::path& project_root,
-                                               const fs::path& vertex_shader,
-                                               const fs::path& pixel_shader,
-                                               const fs::path& output_path) {
+Result<ExportContentStage>
+stage_client_export(const PreparedClientExport& candidate, const ExportProject& project,
+                    const fs::path& project_root, const fs::path& vertex_shader,
+                    const fs::path& pixel_shader, const fs::path& output_path) {
     return boundary<ExportContentStage>([&] {
-        const auto scene = take(decode_prepared_scene(candidate.scene_payload()));
-        if (std::any_of(scene.entities.begin(), scene.entities.end(),
-                        [](const auto& entity) { return entity.script.has_value(); }))
-            fail("Standalone export does not yet package or execute scripts",
-                 ErrorCode::capability_unavailable);
+        std::vector<ClientExportSource> attribution(candidate.sources().begin(),
+                                                    candidate.sources().end());
+        auto scripts = capture_scripts(candidate, project, attribution);
         const auto vertex_file = existing_regular(vertex_shader);
         const auto pixel_file = existing_regular(pixel_shader);
         auto vertex = read_shader(vertex_file);
@@ -179,6 +266,11 @@ Result<ExportContentStage> stage_client_export(const PreparedClientExport& candi
                                        {}};
         for (const auto& mesh : candidate.meshes())
             startup.meshes.push_back({mesh.asset, identity(mesh.payload)});
+        std::vector<std::byte> bundle;
+        if (!scripts.sources.empty()) {
+            bundle = take(encode_prepared_scripts(startup, scripts.sources));
+            startup.scripts = identity(bundle);
+        }
         const auto startup_bytes = take(encode_prepared_startup(startup));
         const auto output = fresh_output(output_path, project_root);
         Json inventory = Json::object();
@@ -191,14 +283,19 @@ Result<ExportContentStage> stage_client_export(const PreparedClientExport& candi
         for (const auto& mesh : candidate.meshes())
             write_file(output, "bin/" + prepared_startup_mesh_path(mesh.asset), mesh.payload,
                        inventory);
+        if (startup.scripts)
+            write_file(output, "bin/" + std::string{prepared_startup_scripts_path}, bundle,
+                       inventory);
+        std::sort(attribution.begin(), attribution.end(),
+                  [](const auto& a, const auto& b) { return a.asset < b.asset; });
         Json sources = Json::array();
-        for (const auto& item : candidate.sources())
+        for (const auto& item : attribution)
             sources.push_back({{"asset", item.asset.value().to_string()},
                                {"key", item.key.to_hex()},
                                {"origin", item.origin},
                                {"license", item.license}});
         Json content = {{"format", "shark.client-export-content"},
-                        {"schema_version", 1},
+                        {"schema_version", startup.scripts ? 2 : 1},
                         {"project", candidate.project().value().to_string()},
                         {"world", candidate.world().value().to_string()},
                         {"scene", candidate.scene().value().to_string()},
@@ -209,12 +306,21 @@ Result<ExportContentStage> stage_client_export(const PreparedClientExport& candi
                         {"files", std::move(inventory)},
                         {"sources", std::move(sources)}};
 
-        return ExportContentStage{std::move(content), vertex_file, pixel_file, std::move(vertex),
-                                  std::move(pixel)};
+        return ExportContentStage{std::move(content), vertex_file,
+                                  pixel_file,         std::move(vertex),
+                                  std::move(pixel),   std::move(scripts.revisions)};
     });
 }
-Result<void> validate_export_content_stage(const ExportContentStage& stage) {
+Result<void> validate_export_content_stage(const ExportContentStage& stage, ProjectFiles& files) {
     return boundary<void>([&]() -> Result<void> {
+        for (const auto& script : stage.scripts) {
+            if (take(files.read_asset_metadata(script.sidecar)).revision != script.metadata)
+                fail("Script metadata changed during export", ErrorCode::conflict,
+                     native_path(script.sidecar.text()));
+            if (take(files.read_text(script.source)).revision != script.text)
+                fail("Script source changed during export", ErrorCode::conflict,
+                     native_path(script.source.text()));
+        }
         if (read_shader(stage.vertex_path) != stage.vertex ||
             read_shader(stage.pixel_path) != stage.pixel)
             fail("Shader inputs changed during export", ErrorCode::conflict);

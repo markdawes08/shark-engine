@@ -9,9 +9,9 @@ creating-thread Core owner over private Lua VMs. The caller supplies owned,
 bounded source snapshots for enabled Script references in an existing Scene.
 Core does no file I/O: the caller must establish ProjectFiles containment,
 typed-path exclusion and source freshness before constructing snapshots. There
-is no player script-upload endpoint or new scheduler. Runtime/export still
-reject Script-bearing scenes until cooked source closure and product integration
-are implemented. The terminal `scene.run` remains a static integrity runner. The shared
+is no player script-upload endpoint or new scheduler. [Packaged snapshots](standalone-export.md#client-scripts)
+are available to CPU inspection. Runtime still rejects scripted launch pending
+23d. The terminal `scene.run` remains a static integrity runner. The shared
 [preview](physics-preview.md) runs client-presentation scripts for Editor and
 terminal authors from captured project source.
 

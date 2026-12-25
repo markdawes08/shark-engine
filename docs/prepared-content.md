@@ -9,9 +9,9 @@ graphics, imports a raw source file in Runtime, or provides an export command.
 
 19b adds prepared scene v4 for inert [Script settings](script-components.md).
 V1-v3 decoding and their existing no-Script encoding remain compatible. V4
-preserves references for editor and physics preview, not executable script bytes;
-actual standalone export/runtime activation rejects Script-bearing scenes until
-script execution and content closure are implemented.
+preserves references for Editor and physics preview. [Startup v2](standalone-export.md#client-scripts)
+binds a separate client source bundle to that scene for package inspection.
+Runtime launch still rejects Script components.
 
 21e adds pure `prepare_runtime_prefab` conversion from validated Tools prefab
 source to an owned Core runtime value. It preserves component values and local

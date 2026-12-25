@@ -66,6 +66,62 @@ validation. The helper never opens a second ProjectFiles owner. Its process tree
 is contained and bounded to 60 seconds; a missing completion after the grant
 reports uncertainty and requires destination inspection before retrying.
 
+## Client scripts
+
+For each enabled [Script](script-components.md) in the startup scene, put a
+`.sharkasset` file next to its UTF-8 Lua text. For `scripts/controller.lua`,
+write `scripts/controller.lua.sharkasset` using your project ID, a unique
+asset UUID, the actual origin and license.
+
+```json
+{
+  "format": "shark.asset",
+  "schema_version": 1,
+  "project_id": "20000000-0000-4000-8000-000000000001",
+  "asset_id": "20000000-0000-4000-8000-00000000000b",
+  "kind": "script",
+  "importer": "shark.lua",
+  "audience": "client",
+  "origin": "Shark input fixture",
+  "license": "MIT",
+  "settings": {"api_version": 1},
+  "dependencies": []
+}
+```
+
+Include the matching notice, for example `--content-notice MIT=LICENSE`
+when that file contains the applicable terms. The exporter derives each
+sidecar from its reference. No script `--sidecar` argument or import job is
+needed. Both paths must fit ProjectPath limits and avoid project and scene
+files. If the supplied asset catalog knows the path or ID, its metadata
+revision, ID and source presence must agree. Refresh a stale catalog before
+retrying. Missing declarations, shared or server audience, extra settings,
+other APIs and additional dependencies reject the export.
+
+Up to 16 enabled components can share sources, including on hidden entities.
+Each distinct path contributes one asset to the combined 128-source limit.
+Disabled references do not pull in files. Each source can contain up to
+32 KiB of UTF-8 text, without NUL or a bytecode prefix. **The package
+contains readable text.** Keep secrets and server rules out of it. Attribution
+uses the lowercase SHA-256 of the exact source bytes as the script key.
+
+Startup v2 includes a single bundle of up to 1 MiB. Its envelope uses
+`SHKSCRP1`, uint32 version 1 and the 32-byte SHA-256 of the body. The body
+contains uint32 Lua API version 1 and client profile 1, project/world/scene
+UUIDs, the prepared scene file digest, then a uint32 count of 1 to 16
+records. Each record contains a 16-byte asset UUID, logical path and text.
+Each string has a uint32 byte length. Integers are little-endian. Paths are
+strictly sorted by UTF-8 bytes and ASCII case aliases reject. Asset IDs
+cannot repeat or collide with mesh or built-in IDs.
+
+The packager checks identities, attribution and bounds. Runtime CPU inspection
+also checks that the bundle covers every enabled path and no others. It uses
+owned snapshots without opening any logical source path. This check neither
+compiles nor runs Lua. **Launching a scene with any Script component still
+fails**, including disabled-only scenes. Use `--check-package` for these
+exports until [23d](roadmap/input-hud-plan.md). The isolated graphical
+checker below still needs a launchable scene.
+
 ## Publication and structured results
 
 `ExportContent` is an internal supervised CPU worker, not a second public
@@ -77,7 +133,8 @@ packaging command also performs bounded toolchain/binary inspection before
 acquiring that project owner.
 
 Before publication, the worker rereads project/startup source revisions,
-revalidates the 14a candidate and checks the same shader input bytes. The parent
+checks exact script text and metadata revisions, revalidates the 14a candidate
+and checks the same shader input bytes. The parent
 keeps the worker alive across the final package rename. Cooperating source and
 metadata writers must honor the project lock; uncoordinated filesystem changes
 between validation and use remain outside this local coordination guarantee.
@@ -108,18 +165,20 @@ construction result retains `qualification: NOT_RUN`.
 | `bin/Runtime.exe` and declared DLLs | Protected Release client, app-local Vulkan loader and locked Release CRT |
 | `bin/startup.sharkstart` | Engine-owned startup descriptor |
 | `bin/content/startup.sharkscene` | Prepared startup scene, not source JSON |
+| `bin/content/startup.sharkscripts` | Startup v2 only, one bundle for all enabled client scripts |
 | `bin/content/<asset-uuid>.sharkmesh` | One prepared payload per referenced external asset; built-ins need no file |
 | `bin/assets/scene-vs.spv`, `bin/assets/scene-ps.spv` | Verified scene-unlit vertex and pixel shaders |
-| `licenses/Content/attribution.json` | Used import-closure asset/key/origin/license attribution |
+| `licenses/Content/attribution.json` | Used import and script asset/key/origin/license attribution |
 | `licenses/Content/notices.json` | Full declared asset notices, sorted by license identifier with byte counts and hashes |
 | `licenses/`, `provenance/` | Existing locked redistribution notices, actual binary closure, toolchain/CRT records and scene-shader provenance |
 
-The content record is `shark.client-export-content`, version 1: project, world,
+The `shark.client-export-content` record uses version 2 with a script bundle
+and version 1 otherwise. Both versions list project, world,
 scene, camera, name, content-target identity, dirty status, fixed file paths with
 sizes/digests, and used source attributions. The packager independently validates
 it against the startup descriptor and payload inventory. Duplicate paths,
 case-colliding names, missing/extra files, unsupported fields/versions and invalid
-digests reject. Source files, import caches, worker binaries, authoring libraries,
+digests reject. Loose source files, import caches, worker binaries, authoring libraries,
 compilers, server-private data and unrelated dependency resources do not belong
 in this package.
 
@@ -128,7 +187,7 @@ Runtime's exact Release CRT closure includes `msvcp140_2.dll` for the scene
 math's three-argument hypot functions. Its bytes, version and signed source are
 pinned alongside the existing three CRT DLLs; the graphics-probe package keeps
 its original CRT selection.
-Content has smaller independent bounds: 32 MiB combined prepared scene/meshes,
+Content allows 32 MiB combined for the prepared scene, meshes and script bundle,
 4 MiB per scene, 2 MiB per mesh and 126 external meshes. Each shader is 20 bytes
 through 4 MiB and a multiple of four bytes. Existing decoded scene/asset budgets
 also apply. Driver/display and supported Windows system prerequisites remain
@@ -137,7 +196,7 @@ explicit; locally bundled files do not replace the installed GPU driver.
 ## Startup descriptor
 
 Core's [prepared_startup.hpp](../engine/core/include/shark/prepared_startup.hpp)
-defines the 64 KiB maximum `SHKSTRT1` version-1 descriptor. Integers are explicit
+defines the 64 KiB maximum `SHKSTRT1` descriptor. Integers are explicit
 little-endian values; no native structs or handles are serialized. Its envelope
 is eight magic bytes, uint32 version and 32-byte SHA-256 of the remaining body.
 
@@ -145,7 +204,8 @@ The body contains project/world/scene/camera UUIDs as 16 bytes each in text byte
 order; uint32-length UTF-8 name and target strings; scene, vertex-shader and
 pixel-shader file identities; then a uint32 mesh count and mesh records. A file
 identity is uint32 byte length plus 32-byte SHA-256. Each mesh record adds its
-16-byte asset UUID. Name uses the existing 1..256-byte Name rules, target is
+16-byte asset UUID. Version 1 ends here. Version 2 appends one file identity
+for the required script bundle. Name uses the existing 1..256-byte Name rules, target is
 exactly `windows-x86_64`, and mesh IDs must be strictly ascending, unique and
 different from the reserved cube/plane IDs. Unknown versions, trailing bytes,
 malformed identities and exceeded bounds reject. Re-export incompatible data;

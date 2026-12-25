@@ -2,6 +2,8 @@
 
 #include "asset_cache_format.hpp"
 #include "authoring_asset_wire.hpp"
+#include "export_content_stage.hpp"
+#include "project_path_overlap.hpp"
 #include "shark/tools/gltf_character.hpp"
 #include "shark/tools/prepared_content.hpp"
 
@@ -69,20 +71,6 @@ ProjectPath metadata_path(const Json& parameters) {
         fail(-32602, ErrorCode::invalid_path, "Expected a relative asset metadata path",
              "/params/path");
     return take(ProjectPath::parse(value.get_ref<const std::string&>()), -32602);
-}
-
-std::string folded_path(const ProjectPath& path) {
-    auto result = path.text();
-    for (auto& character : result)
-        if (character >= 'A' && character <= 'Z')
-            character = static_cast<char>(character + ('a' - 'A'));
-    return result;
-}
-
-bool overlaps(const ProjectPath& left, const ProjectPath& right) {
-    const auto a = folded_path(left);
-    const auto b = folded_path(right);
-    return a == b || a.starts_with(b + '/') || b.starts_with(a + '/');
 }
 
 bool terminal(AssetImportJobState state) {
@@ -174,6 +162,10 @@ AuthoringAssets::AuthoringAssets(ProjectFiles& files, const ProjectDocument& pro
                                  const ProjectPath& path)
     : impl_(std::make_unique<Impl>(files, project, path)) {}
 AuthoringAssets::~AuthoringAssets() = default;
+
+ExportProject AuthoringAssets::export_project() const {
+    return {impl_->files, impl_->project_path, impl_->project, *impl_->catalog};
+}
 
 PreparedClientExport AuthoringAssets::prepare_export(const AuthoredScene& owner,
                                                      const ClientExportRequest& request) {

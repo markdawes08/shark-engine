@@ -560,7 +560,7 @@
       "planned_fixture": "FeatureWorld/InputActions, FeatureWorld/RuntimeHud, RecordedInputParity, InputFocusIsolation, HudResize and ExportedHud fixtures.",
       "verification": {
         "status": "NOT_RUN",
-        "reason": "23a and 23b connect named actions, keyboard and mouse bindings, deterministic replay, focused Editor play, terminal injection and client Lua. Full REQ-23 stays NOT_RUN pending native focus checks, script export, Runtime execution, HUD and connected acceptance. See docs/roadmap/input-hud-plan.md."
+        "reason": "23a and 23b connect named actions, bindings, replay, focused Editor play, terminal injection and client Lua. 23c packages enabled client scripts and validates their source closure during CPU inspection. Full REQ-23 stays NOT_RUN pending native focus checks, Runtime execution, HUD and connected acceptance. See docs/roadmap/input-hud-plan.md."
       }
     },
     {
@@ -3376,12 +3376,14 @@
         "id": "tools.standalone-scene-export",
         "name": "Noninteractive standalone scene export and package startup",
         "requirement_ids": [
-          "REQ-14"
+          "REQ-14",
+          "REQ-23"
         ],
         "test_ids": [
           "shark.core.prepared-startup",
           "shark.client.prepared-package",
           "shark.client.scene-launch",
+          "shark.tools.client-export",
           "shark.tools.client-export-process",
           "shark.tooling.runtime-package"
         ],
@@ -3389,6 +3391,7 @@
           "tests/prepared_startup_tests.cpp",
           "tests/client_prepared_package_tests.cpp",
           "tests/client_scene_launch_tests.cpp",
+          "tests/client_export_tests.cpp",
           "tools/tests/test_client_export_process.py",
           "tools/tests/test_runtime_package.py"
         ],
@@ -3398,7 +3401,7 @@
           "tests/gpu_shader_fixture.hpp",
           "docs/standalone-export.md"
         ],
-        "fixture_reason": "A bounded Core startup descriptor and Client loader consume fixed package-relative hashed snapshots without source importers. The actual CPU worker holds ProjectFiles ownership through staged publication and rechecks project/scene revisions, cached mesh closure and shaders. Process tests connect saved FeatureWorld and a fresh imported project to descriptor loading, conflict/timeout cleanup and final publication rejection. Python package controls check exact native/content/notice/shader inventory, isolated launch reports and bounded captures. tools/runtime_package/Run-IsolatedRuntime.ps1 drives actual relocated Windows packages; docs/handoffs/14c-isolated-export-acceptance.md records both-GPU image/module evidence, default startup and native F5 acceptance separately from CPU results."
+        "fixture_reason": "23c checks the script bundle, exact enabled paths, catalog conflicts and continued launch rejection. A bounded Core startup descriptor and Client loader consume fixed package-relative hashed snapshots without source importers. The actual CPU worker holds ProjectFiles ownership through staged publication and rechecks project/scene revisions, cached mesh closure and shaders. Process tests connect saved FeatureWorld and a fresh imported project to descriptor loading, conflict/timeout cleanup and final publication rejection. Python package controls check exact native/content/notice/shader inventory, isolated launch reports and bounded captures. tools/runtime_package/Run-IsolatedRuntime.ps1 drives actual relocated Windows packages; docs/handoffs/14c-isolated-export-acceptance.md records both-GPU image/module evidence, default startup and native F5 acceptance separately from CPU results."
       },
       {
         "id": "tools.authoring-protocol",
@@ -3484,7 +3487,8 @@
         "id": "tools.authoring-execution",
         "name": "Retained terminal scene runs, standalone export and optional capture",
         "requirement_ids": [
-          "REQ-15"
+          "REQ-15",
+          "REQ-23"
         ],
         "test_ids": [
           "shark.tools.authoring-execution-process",
@@ -3511,7 +3515,7 @@
           "examples/terminal_authoring.py",
           "tools/tests/test_authoring_workflow_process.py"
         ],
-        "fixture_reason": "Real terminal pipes execute native scene-integrity runs from the current unsaved snapshot, independently bind its digest to explicitly saved bytes, and preserve source, history and retained mutations. Windows export controls exercise the supervised package helper and publication/reconciliation boundaries; portable export-process fixtures retain native content fences. The separate artifact fixture performs actual same-owner package publication and required-validation captures on both current-PC GPUs, with the existing independent readback oracle and packaged CPU inspection. The CPU CTests do not prove those GPU or deployment outcomes; actual results and omissions belong to docs/handoffs/15d-terminal-execution.md. No gameplay/Lua execution or editor UI is claimed. The connected public example creates a fresh project, imports and modifies licensed glTF content, authors its scene through shared mutations, saves/reopens and runs deterministic integrity assertions. The CPU workflow fixture checks independent persisted state and owner handoff; explicit connected artifact runs extend this same example through capture and export without changing the API surface."
+        "fixture_reason": "23c exercises retained script capture and rejects a text change before publication. Real terminal pipes execute native scene-integrity runs from the current unsaved snapshot, independently bind its digest to explicitly saved bytes, and preserve source, history and retained mutations. Windows export controls exercise the supervised package helper and publication/reconciliation boundaries; portable export-process fixtures retain native content fences. The separate artifact fixture performs actual same-owner package publication and required-validation captures on both current-PC GPUs, with the existing independent readback oracle and packaged CPU inspection. The CPU CTests do not prove those GPU or deployment outcomes; actual results and omissions belong to docs/handoffs/15d-terminal-execution.md. No gameplay/Lua execution or editor UI is claimed. The connected public example creates a fresh project, imports and modifies licensed glTF content, authors its scene through shared mutations, saves/reopens and runs deterministic integrity assertions. The CPU workflow fixture checks independent persisted state and owner handoff; explicit connected artifact runs extend this same example through capture and export without changing the API surface."
       },
       {
         "id": "editor.project-shell",
@@ -6525,7 +6529,8 @@
         "id": "content.client-export.package",
         "name": "package_runtime.py export / Runtime --package and --check-package",
         "requirement_ids": [
-          "REQ-14"
+          "REQ-14",
+          "REQ-23"
         ],
         "test_ids": [
           "shark.tools.client-export-process",
@@ -6541,7 +6546,7 @@
           "tests/gpu_shader_fixture.hpp",
           "docs/standalone-export.md"
         ],
-        "fixture_reason": "A bounded Core startup descriptor and Client loader consume fixed package-relative hashed snapshots without source importers. The actual CPU worker holds ProjectFiles ownership through staged publication and rechecks project/scene revisions, cached mesh closure and shaders. Process tests connect saved FeatureWorld and a fresh imported project to descriptor loading, conflict/timeout cleanup and final publication rejection. Python package controls check exact native/content/notice/shader inventory. CPU results do not qualify isolated graphical deployment; 14c owns that connected gate.",
+        "fixture_reason": "23c verifies client-only script metadata, source digests, notices, stale inputs and inspection after source removal. A bounded Core startup descriptor and Client loader consume fixed package-relative hashed snapshots without source importers. The actual CPU worker holds ProjectFiles ownership through staged publication and rechecks project/scene revisions, cached mesh closure and shaders. Process tests connect saved FeatureWorld and a fresh imported project to descriptor loading, conflict/timeout cleanup and final publication rejection. Python package controls check exact native/content/notice/shader inventory. CPU results do not qualify isolated graphical deployment; 14c owns that connected gate.",
         "featureworld_cases": [],
         "external_fixture_reason": "Packaging requires real process ownership and filesystem publication outside the in-process FeatureWorld callback. The separate CPU process fixture exports the saved FeatureWorld source through the public worker and verifies its exact startup identities; it also exports a fresh imported project and checks final fences and project-lock release. Runtime loader/codec cases are mapped by tools.standalone-scene-export. No device or isolated launch is inferred from CPU checks."
       },
@@ -7452,10 +7457,11 @@
           "docs/standalone-export.md",
           "examples/terminal_authoring.py"
         ],
-        "fixture_reason": "Portable CTest mappings cover explicit unavailable-host results and shared native export ownership/publication fences; they do not establish successful Windows terminal packaging. The actual artifact fixture exports the current unsaved owner, compares prepared content with its capture, checks packaged Runtime inspection and verifies the original project writer/history remain retained. Windows supervised-helper controls are additionally mapped by tools.authoring-execution. The artifact fixture also supports --connected to execute the public example from fresh project creation through modified imported glTF, save/reopen, run and final artifacts; GPU and deployment results are recorded separately from CPU tests.",
+        "fixture_reason": "23c applies the same script packaging checks to unsaved scenes. Portable CTest mappings cover explicit unavailable-host results and shared native export ownership/publication fences; they do not establish successful Windows terminal packaging. The actual artifact fixture exports the current unsaved owner, compares prepared content with its capture, checks packaged Runtime inspection and verifies the original project writer/history remain retained. Windows supervised-helper controls are additionally mapped by tools.authoring-execution. The artifact fixture also supports --connected to execute the public example from fresh project creation through modified imported glTF, save/reopen, run and final artifacts; GPU and deployment results are recorded separately from CPU tests.",
         "external_fixture_reason": "Actual standalone export requires the configured trusted Windows packager, protected Release Runtime/CRT/shader inputs and a fresh external destination. The same retained project owner validates the candidate through publication; no source-reloading writer is substituted. Native execution and isolated deployment evidence are recorded separately in docs/handoffs/15d-terminal-execution.md. Connected acceptance is recorded in docs/handoffs/15e-terminal-acceptance.md.",
         "requirement_ids": [
-          "REQ-15"
+          "REQ-15",
+          "REQ-23"
         ],
         "featureworld_cases": []
       },

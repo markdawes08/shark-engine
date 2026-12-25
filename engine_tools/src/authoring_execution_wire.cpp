@@ -258,8 +258,11 @@ Json methods(bool export_available, bool capture_available, bool characters) {
                                              {"license", "path"})}};
         add("scene.export", object(props, needed),
             {{"type", "object"},
-             {"description", "Existing shark.client-export v1 package report. Check status and "
-                             "published; qualification remains NOT_RUN."}},
+             {"description",
+              "shark.client-export v1 report. Check status and published. "
+              "Enabled scripts require adjacent script / shark.lua metadata with client "
+              "audience, settings.api_version 1 and no dependencies. Script bundles "
+              "use content v2 and support inspection only. Qualification remains NOT_RUN."}},
             sample);
     }
     if (capture_available) {

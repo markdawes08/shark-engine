@@ -324,8 +324,8 @@ void validate_report(const Json& value) {
 } // namespace
 
 Result<AuthoringArtifactResult>
-export_authoring_scene(const PreparedClientExport& candidate, const fs::path& project_root,
-                       const fs::path& python, const fs::path& tool,
+export_authoring_scene(const PreparedClientExport& candidate, const ExportProject& project,
+                       const fs::path& project_root, const fs::path& python, const fs::path& tool,
                        const AuthoringExportRequest& request,
                        const std::function<Result<void>()>& validate) {
 #ifdef _WIN32
@@ -362,7 +362,8 @@ export_authoring_scene(const PreparedClientExport& candidate, const fs::path& pr
             if (!report(response)) {
                 expect(response, "INPUTS");
                 const auto stage = take(stage_client_export(
-                    candidate, project_root, native_path(response.at("vertex").get<std::string>()),
+                    candidate, project, project_root,
+                    native_path(response.at("vertex").get<std::string>()),
                     native_path(response.at("pixel").get<std::string>()), content_directory));
                 write_json(content_record, stage.content);
                 child.send("ASSEMBLE\n");
@@ -370,7 +371,7 @@ export_authoring_scene(const PreparedClientExport& candidate, const fs::path& pr
                 if (!report(response)) {
                     expect(response, "READY_TO_PUBLISH");
                     accept(validate());
-                    accept(validate_export_content_stage(stage));
+                    accept(validate_export_content_stage(stage, project.files));
                     publication_granted = true;
                     child.send("PUBLISH\n");
                     response = child.response();
@@ -418,6 +419,7 @@ export_authoring_scene(const PreparedClientExport& candidate, const fs::path& pr
     }
 #else
     static_cast<void>(candidate);
+    static_cast<void>(project);
     static_cast<void>(project_root);
     static_cast<void>(python);
     static_cast<void>(tool);

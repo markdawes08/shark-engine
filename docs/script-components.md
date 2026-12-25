@@ -22,9 +22,9 @@ path is required and `enabled` defaults to true. Unknown versions/fields reject.
 Earlier documents remain supported and an older reader rejects the unknown
 component. Prepared scenes without Script retain their existing v1-v3 encoding;
 v4 preserves this value as inert data for scene reconstruction, viewport and
-physics preview. V4 is a new format and older decoders reject it. A reference is
-not a cooked script or a dependency closure: standalone export and runtime
-activation reject Script-bearing scenes until actual execution and cooking land.
+physics preview. V4 is a new format and older decoders reject it. [Standalone export](standalone-export.md#client-scripts)
+captures enabled client sources separately and requires a sidecar for each.
+Runtime can inspect the package. Scripted launch awaits 23d.
 
 The component can be stored in authored, authoritative or replica scenes; the
 value itself grants no authority and is not replicated by this change. The [19c runtime](script-runtime.md) separates authoritative-server gameplay
