@@ -2,6 +2,7 @@
 
 #include "shark/character_appearance.hpp"
 #include "shark/client/gpu_resources.hpp"
+#include "shark/play_hud.hpp"
 #include "shark/scene_render.hpp"
 
 namespace shark::client {
@@ -38,6 +39,8 @@ struct SceneViewportDraw {
     bool mirrored{false};
     bool double_sided{false};
     std::optional<std::uint32_t> palette_index{};
+    // A single final, unskinned text draw skips depth testing and writes.
+    bool hud{};
 };
 struct SceneViewportRequest {
     WindowExtent extent{};
@@ -77,6 +80,11 @@ make_scene_viewport_request(const RenderScene& scene, const ShaderArtifact& vert
                             const ShaderArtifact& pixel_shader,
                             std::span<const SceneViewportCharacter> characters,
                             const ShaderArtifact& skinned_vertex_shader);
+// Pack the play display in framebuffer pixels after the scene, within the
+// same upload and draw budgets. Empty HUDs preserve the static path.
+[[nodiscard]] Result<SceneViewportRequest>
+make_play_viewport_request(const RenderScene& scene, const ShaderArtifact& vertex_shader,
+                           const ShaderArtifact& pixel_shader, const PlayHud& hud);
 // Mutable public requests are revalidated at the device boundary. Empty scenes
 // clear/read back the viewport; nonempty geometry requires complete draws.
 [[nodiscard]] Result<void> validate_scene_viewport_request(const SceneViewportRequest& request);

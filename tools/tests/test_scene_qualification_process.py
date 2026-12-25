@@ -63,6 +63,7 @@ LUA_CASES = {
     ), 'featureworld.rigid-bodies'),
     'lua.prefab.spawn': 'featureworld.script-spawning',
     'lua.entity.destroy': 'featureworld.script-spawning',
+    'lua.hud.show': 'featureworld.play-lifecycle',
     'lua.input.action': 'featureworld.input-actions',
 }
 GAMEPLAY_SURFACES = {
@@ -156,7 +157,7 @@ def audit(manifest, cpu, gpu, registered, declared):
     check({e['id'] for e in surfaces['lua_api']} == LUA_CASES.keys() | {'lua.combat-rule'},
           'Lua binding inventory drift')
     check({e['id'] for entries in surfaces.values() for e in entries
-           if 'featureworld.play-lifecycle' in e.get('featureworld_cases', [])} == PLAY_SURFACES,
+           if 'featureworld.play-lifecycle' in e.get('featureworld_cases', [])} == PLAY_SURFACES | {'lua.hud.show'},
           'Play lifecycle coverage drift')
     # These tests share CMake target guards with the respective profile markers.
     # A disabled target still needs its literal CTest declaration below.

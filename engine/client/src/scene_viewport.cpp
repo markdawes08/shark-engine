@@ -1,6 +1,7 @@
 #include "shark/client/scene_viewport.hpp"
 
 #include "character_lod_packing.hpp"
+#include "play_hud.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -182,6 +183,10 @@ Result<void> validate_scene_viewport_request(const SceneViewportRequest& request
             draw.first_index > request.indices.size() ||
             draw.index_count > request.indices.size() - draw.first_index)
             return invalid("Scene viewport draw range must contain complete uploaded triangles");
+        if (draw.hud && (&draw != &request.draws.back() || !draw.double_sided || draw.mirrored ||
+                         draw.palette_index || draw.transform != detail::hud_transform ||
+                         draw.index_count != request.indices.size() - draw.first_index))
+            return invalid("HUD requires a final unskinned overlay with an identity transform");
         if (draw.index_count > scene_viewport_maximum_submitted_indices - submitted_indices)
             return invalid("Scene viewport exceeds its submitted triangle work budget");
         submitted_indices += draw.index_count;
@@ -437,7 +442,8 @@ Result<SceneViewportRequest> prepare_request(const RenderScene& scene,
                                              const ShaderArtifact& pixel_shader,
                                              std::span<const SceneViewportCharacter> characters,
                                              const ShaderArtifact* skinned_vertex_shader,
-                                             detail::CharacterPacking* budget = nullptr) {
+                                             detail::CharacterPacking* budget = nullptr,
+                                             const PlayHud& hud = {}) {
     try {
         const WindowExtent extent{scene.viewport().width, scene.viewport().height};
         if (auto valid = metadata(extent, scene.revision(), scene.origin()); !valid)
@@ -533,6 +539,10 @@ Result<SceneViewportRequest> prepare_request(const RenderScene& scene,
             result.skinned_vertex_shader = *skinned_vertex_shader;
         }
         packing.pack(result);
+        if (hud != PlayHud{}) {
+            if (auto packed = detail::append_hud(result, hud, packing.submitted_indices); !packed)
+                return std::move(packed).error();
+        }
         if (auto valid = validate_scene_viewport_request(result); !valid)
             return valid.error();
         return result;
@@ -551,6 +561,13 @@ Result<SceneViewportRequest> detail::pack_lod(const RenderScene& scene,
                                               std::span<const SceneViewportCharacter> characters,
                                               detail::CharacterPacking& budget) {
     return prepare_request(scene, vertex, pixel, characters, &skinned_vertex, &budget);
+}
+
+Result<SceneViewportRequest> make_play_viewport_request(const RenderScene& scene,
+                                                        const ShaderArtifact& vertex_shader,
+                                                        const ShaderArtifact& pixel_shader,
+                                                        const PlayHud& hud) {
+    return prepare_request(scene, vertex_shader, pixel_shader, {}, nullptr, nullptr, hud);
 }
 
 Result<SceneViewportRequest> make_scene_viewport_request(const RenderScene& scene,

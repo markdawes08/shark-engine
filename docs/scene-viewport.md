@@ -73,10 +73,12 @@ target. Creation failure leaves old extent/generation usable. Valid resize retir
 the completed old target once; `close` retires the final target before NVRHI.
 
 Each call uses shared vertex/index buffers, per-draw 80-byte constants
-and bindings, up to three raster pipelines per shader path and a fresh
-command list. The command
-list clears color to black/alpha one and depth to one, draws every primitive into
-the same depth surface, then copies color/depth to staging. Depth uses LESS_OR_EQUAL
+and bindings, up to three scene raster pipelines per shader path and a fresh
+command list. [Play HUD](play-hud.md#display) can add a fourth rigid
+pipeline. Its single final draw uses the shared geometry budgets and skips
+depth testing and writes. The command
+list clears color to black/alpha one and depth to one, draws the scene
+and optional HUD, then copies color/depth to staging. Scene depth uses LESS_OR_EQUAL
 with writes; opaque draw order cannot overwrite nearer geometry with farther
 geometry. The unlit profile writes `vertex_color * base_color`, including alpha,
 without blending, alpha testing, textures, lighting or PBR.

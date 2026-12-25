@@ -127,6 +127,13 @@ two owned `{entity_id,is_trigger}` participants scoped by the enclosing preview
 session. They are observations at the existing native contact stage, before final
 integration, not gameplay callbacks or geometric queries of final poses.
 
+## Play HUD
+
+Read `hud` on Start, status and sequenced operation receipts. The
+[HUD contract](play-hud.md#terminal) defines the score and three labels,
+manual pause, exact replay and Stop. Editor play renders these same values
+inside the viewport. They do not affect scene history, picking or the clock.
+
 ## Play input
 
 Read `offline_play.default_action_names` in the method descriptor. Start

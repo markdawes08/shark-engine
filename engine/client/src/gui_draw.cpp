@@ -100,7 +100,7 @@ bool detail::same_gui_viewport(const std::optional<SceneViewportRequest>& a,
                                  left.base_color == right.base_color &&
                                  left.mirrored == right.mirrored &&
                                  left.double_sided == right.double_sided &&
-                                 left.palette_index == right.palette_index;
+                                 left.palette_index == right.palette_index && left.hud == right.hud;
                       });
 }
 } // namespace shark::client

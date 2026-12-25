@@ -289,6 +289,29 @@ struct LuaVm::Impl {
         lua_setfield(state, -2, "repeated");
         return 1;
     }
+    static int hud_show(lua_State* state) {
+        const auto* self = current(state);
+        const auto* context = self ? self->active : nullptr;
+        if (!context || context->profile != LuaProfile::client_presentation || !context->hud ||
+            context->phase == LuaPhase::load || context->phase == LuaPhase::destroy)
+            return luaL_error(state, "shark.hud.show requires an active client play callback");
+        if (lua_gettop(state) != 4 || !lua_isboolean(state, 2) || !lua_isboolean(state, 3) ||
+            !lua_isboolean(state, 4))
+            return luaL_error(state, "shark.hud.show expects score and three boolean flags");
+        PlayHud next{};
+        static_assert(std::is_trivially_destructible_v<PlayHud>);
+        if (!lua_isnil(state, 1)) {
+            if (!lua_isinteger(state, 1) || !std::in_range<std::int32_t>(lua_tointeger(state, 1)))
+                return luaL_error(state,
+                                  "shark.hud.show score must be a signed 32-bit integer or nil");
+            next.score = static_cast<std::int32_t>(lua_tointeger(state, 1));
+        }
+        next.paused = lua_toboolean(state, 2) != 0;
+        next.game_over = lua_toboolean(state, 3) != 0;
+        next.restart = lua_toboolean(state, 4) != 0;
+        *context->hud = next;
+        return 0;
+    }
     static int clamp(lua_State* state) {
         BindingResult value;
         if (!valid_context(current(state), value))
@@ -649,6 +672,10 @@ struct LuaVm::Impl {
         lua_pushcfunction(state, &Impl::input_action);
         lua_setfield(state, -2, "action");
         lua_setfield(state, -2, "input");
+        lua_newtable(state);
+        lua_pushcfunction(state, &Impl::hud_show);
+        lua_setfield(state, -2, "show");
+        lua_setfield(state, -2, "hud");
         lua_newtable(state);
         lua_pushcfunction(state, &Impl::clamp);
         lua_setfield(state, -2, "clamp");

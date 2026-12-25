@@ -48,6 +48,9 @@ SCENE_VERTEX = "bin/assets/scene-vs.spv"
 SCENE_PIXEL = "bin/assets/scene-ps.spv"
 CONTENT_ATTRIBUTION = "licenses/Content/attribution.json"
 CONTENT_NOTICES = "licenses/Content/notices.json"
+HUD_FONT = "licenses/SharkFive"
+HUD_FONT_FILES = {f"{HUD_FONT}/LICENSE.txt", f"{HUD_FONT}/provenance.json"}
+HUD_FONT_PROVENANCE_SHA256 = "986551c71662a17fbbeab1574a9970176a3e261399b33bbdf2099aae7f98b379"
 SCENE_SHADER_MANIFEST = "provenance/scene-shader-manifest.json"
 SCENE_SHADERS = (
     {"id": "scene-unlit-vs", "entry": "vsScene", "stage": "vertex",
@@ -376,7 +379,7 @@ def assemble_scene_package(payload: dict[str, bytes], manifest: dict, content_di
         "No Python, Editor, compiler, Vulkan SDK or source checkout is required at launch.\n"
         "Content is temporary opaque unlit development data, not final cooked content.\n"
         "This unsigned client scene export is not a dedicated server or MMO release.\n"
-        "Engine/library and used-source attributions are under licenses/.\n"
+        "Engine, library, font and content notices are under licenses/.\n"
     ).encode("utf-8")
     result_manifest = {**manifest, "kind": "runtime-scene-export", "checkpoint": "14b",
                        "content": content_record,
@@ -434,6 +437,19 @@ def inspect_scene_package(directory: Path, manifest: dict, prepared: dict[str, b
         inspect_spirv(regular_file(directory / path, maximum=4 * 1024 * 1024), expected)
 
 
+def hud_font_notices(package: Path | None = None) -> dict[str, bytes]:
+    # The checked-in record binds the original font source and MIT notice.
+    # Runtime embeds the glyphs. Inspect relocated copies without opening source files.
+    source = ROOT / "assets/fonts/SharkFive"
+    directory = source if package is None else package / HUD_FONT
+    metadata = regular_file(directory / "provenance.json", HUD_FONT_PROVENANCE_SHA256, 4096)
+    record = json.loads(metadata)
+    if package is None:
+        regular_file(source / "glyphs.inc", record["source_sha256"], 16 * 1024)
+    notice = regular_file(directory / "LICENSE.txt", record["license_sha256"], 4096)
+    return {f"{HUD_FONT}/provenance.json": metadata, f"{HUD_FONT}/LICENSE.txt": notice}
+
+
 def scene_license_paths() -> set[str]:
     lock = read_json(ROOT / "dependencies.lock.json")
     paths = {f"licenses/{name}/{path}"
@@ -441,7 +457,7 @@ def scene_license_paths() -> set[str]:
              for path in lock["dependencies"][name]["license_files"]}
     paths.update("licenses/MicrosoftVC/" + row["destination"]
                  for row in lock["graphics_distribution"]["WindowsCRT"]["license_files"])
-    return paths | {CONTENT_ATTRIBUTION, CONTENT_NOTICES}
+    return paths | HUD_FONT_FILES | {CONTENT_ATTRIBUTION, CONTENT_NOTICES}
 
 
 def current_build(output: str) -> bool:
@@ -558,6 +574,7 @@ def publish(output: Path, payload: dict[str, bytes], manifest: dict, before_publ
 def collect_runtime_payload(build: Path, crt_dir: Path) -> tuple[dict[str, bytes], dict]:
     build = build.absolute()
     cache_values(build)
+    font = hud_font_notices()
     lock_data = regular_file(ROOT / "dependencies.lock.json")
     lock = read_json(ROOT / "dependencies.lock.json")
     commands = []
@@ -584,6 +601,7 @@ def collect_runtime_payload(build: Path, crt_dir: Path) -> tuple[dict[str, bytes
         payload[name] = regular_file(binary, closure["binaries"][name]["sha256"])
     notices, dependencies = production_notices(build, lock)
     payload.update(notices)
+    payload.update(font)
     payload["provenance/dependencies.lock.json"] = lock_data
     payload["provenance/dependency-closure.json"] = json_bytes(closure)
     payload["provenance/toolchain.json"] = json_bytes(collect(build))
@@ -696,6 +714,9 @@ def inspect_package(directory: Path, expected_manifest: str) -> dict:
         total += len(data)
     if total > MAX_PACKAGE:
         raise ValueError("Package exceeds byte budget")
+    if {name for name in files if name.startswith(HUD_FONT + "/")} != HUD_FONT_FILES:
+        raise ValueError("Runtime package requires the exact Shark Five license and provenance")
+    hud_font_notices(directory)
     for name, required in required_core_notices().items():
         expected = {f"licenses/{name}/{path}" for path in required}
         if not expected <= files.keys():

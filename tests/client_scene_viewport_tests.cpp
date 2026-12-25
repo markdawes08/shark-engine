@@ -7,6 +7,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
 #include <limits>
 #include <numbers>
@@ -549,6 +550,63 @@ TEST_CASE("Scene viewport preparation shares primitive uploads and preserves dra
     CHECK(request.draws[2].transform[0] == Catch::Approx(.5));
     CHECK(request.draws[2].transform[12] == Catch::Approx(-1));
     REQUIRE(validate_scene_viewport_request(request));
+}
+
+TEST_CASE("Play HUD fits full scores and simultaneous messages across resizes",
+          "[scene-viewport]") {
+    const auto scene = take(Scene::create(AuthoredSceneScope{id<SceneId>(1)}));
+    const auto camera = add_camera(*scene);
+    const auto assets = take(PreparedAssets::create());
+    const auto before = revision(*scene);
+    const PlayHud all{std::numeric_limits<std::int32_t>::min(), true, true, true};
+    const auto pack = [&](WindowExtent extent, PlayHud hud) {
+        const auto snapshot = take(
+            extract_render_scene(*scene, *assets, {camera, before, {extent.width, extent.height}}));
+        return take(make_play_viewport_request(snapshot, vertex_shader(), pixel_shader(), hud));
+    };
+    CHECK(pack({128, 80}, {}).draws.empty());
+    CHECK(pack({63, 120}, all).draws.empty());
+    CHECK(pack({640, 1}, all).draws.empty());
+    for (WindowExtent extent : {WindowExtent{64, 64},
+                                {96, 80},
+                                {112, 64},
+                                {320, 180},
+                                {801, 603},
+                                {64, 2048},
+                                {2048, 64},
+                                {2048, 2048}}) {
+        CAPTURE(extent.width, extent.height);
+        const auto hud = pack(extent, all);
+        REQUIRE(hud.draws.size() == 1);
+        CHECK(hud.draws.front().hud);
+        CHECK(hud.scene_revision == before);
+        REQUIRE(validate_scene_viewport_request(hud));
+        // Backings are at least 13 pixels high. Even at 2048 pixels
+        // the R key's dark glyph runs are at most 12 pixels high.
+        const auto ink = hud.vertices.front().color;
+        std::vector<std::pair<float, float>> panels;
+        for (std::size_t i = 0; i < hud.vertices.size(); i += 4) {
+            const auto& p = hud.vertices[i].position;
+            const auto& q = hud.vertices[i + 2].position;
+            REQUIRE(
+                (-1 <= p[0] && p[0] < q[0] && q[0] <= 1 && -1 <= p[1] && p[1] < q[1] && q[1] <= 1));
+            if (hud.vertices[i].color == ink &&
+                (q[1] - p[1]) * static_cast<float>(extent.height) > 25.0F)
+                panels.emplace_back(p[1], q[1]);
+        }
+        REQUIRE(panels.size() == 3);
+        std::sort(panels.begin(), panels.end());
+        CHECK(panels[0].second <= panels[1].first);
+        CHECK(panels[1].second <= panels[2].first);
+    }
+    auto hud = pack({640, 480}, {0});
+    REQUIRE(hud.draws.size() == 1);
+    hud.draws.push_back(hud.draws.front());
+    CHECK_FALSE(validate_scene_viewport_request(hud));
+    hud.draws.pop_back();
+    hud.draws.front().transform[12] = 1;
+    CHECK_FALSE(validate_scene_viewport_request(hud));
+    CHECK(revision(*scene) == before);
 }
 
 TEST_CASE("Scene viewport preparation supports empty clears and rejects unrepresentable matrices",

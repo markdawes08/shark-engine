@@ -249,6 +249,9 @@ class AuthoringEditingProcessTests(unittest.TestCase):
             discovery = client.result("protocol.discover")
             self.assertTrue(discovery["capabilities"]["physics_preview"])
             method = next(item for item in discovery["methods"] if item["name"] == "scene.physics")
+            self.assertTrue(discovery["capabilities"]["play_hud"])
+            self.assertIn("shark.hud.show", method["offline_play"]["hud"])
+            self.assertIn("hud", method["result"]["properties"])
             self.assertTrue({"scripts", "runtime_revision", "teardown"} <= method["result"]["properties"].keys())
             script_path = "scripts/contact-preview.lua"
             client.result("text.write", {"path": script_path, "expected_revision": None,
@@ -575,6 +578,7 @@ end
             client.result("text.write", {"path": path, "expected_revision": None, "text": """
 function on_fixed_update()
     local a = shark.input.action('right')
+    shark.hud.show(a.held and shark.time.tick() or nil, a.pressed, a.released, a.released)
     shark.log.info((a.held and 'held' or 'up') .. (a.pressed and ' press' or '')
         .. (a.repeated and ' repeat' or '') .. (a.released and ' release' or ''))
 end
@@ -624,14 +628,19 @@ end
 
             queued = command(5, input=[press])
             advance(queued)
+            self.assertEqual(state["hud"], {"score": None, "paused": False, "game_over": False, "restart": False})
             self.assertEqual(client.result("scene.physics", queued), state)
             self.rpc_error(client.call("scene.physics", {**queued, "input": [release]}), "conflict")
             advance(command(10, input=[release]))
             advance(command(50), "up press release", "up", "up")
             advance(command(70, input=[press]), "held press")
+            self.assertEqual(state["hud"], {"score": 3, "paused": True, "game_over": False, "restart": False})
+            self.assertEqual(state["play_state"], "running")
             advance(command(75, input=[repeat]))
             advance(command(80, cancel_input=True))
             advance(command(85), "up release")
+            self.assertEqual(state["hud"], {"score": None, "paused": False, "game_over": True, "restart": True})
+            self.assertEqual(client.result("scene.physics", {"op": "status"})["hud"], state["hud"])
             advance(command(90, input=[press]))
             advance(command(95, cancel_input=True))
             advance(command(100), "up")
@@ -811,7 +820,8 @@ function on_destroy() shark.log.info('destroy') end
 
             # One full tick completes before the operation-wide log queue fills.
             token = client.result("text.write", {"path": path,
-                "text": "function on_fixed_update() for i=1,65 do shark.log.info('line') end end\n",
+                "text": "function on_fixed_update() shark.hud.show(shark.time.tick(), false, false, false) "
+                        "for i=1,65 do shark.log.info('line') end end\n",
                 "expected_revision": token})["revision"]
             started = client.result("scene.physics", start_request())
             step = {"op": "step", "session_id": started["session_id"],
@@ -825,6 +835,8 @@ function on_destroy() shark.log.info('destroy') end
             self.assertEqual(fault["available_controls"], ["stop"])
             self.assertEqual(overflow["tick"], "1")
             self.assertEqual(overflow["executed"], 1)
+            self.assertEqual(overflow["hud"]["score"], 0)  # Never publish the failed second tick.
+            self.assertEqual(fault["hud"], overflow["hud"])
             self.assertIsNone(overflow["discarded"])
             self.assertIsNone(overflow["clamped_delta"])
             self.assertEqual(len(overflow["script_logs"]), 256)

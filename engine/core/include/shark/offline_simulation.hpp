@@ -45,6 +45,10 @@ class OfflineSimulation final {
     [[nodiscard]] std::uint64_t completed_ticks() const noexcept {
         return completed_;
     }
+    // The last fully dispatched HUD survives a fault in a later callback.
+    [[nodiscard]] PlayHud hud() const noexcept {
+        return hud_;
+    }
     [[nodiscard]] bool on_owner_thread() const noexcept {
         return owner_ == std::this_thread::get_id();
     }
@@ -71,6 +75,7 @@ class OfflineSimulation final {
     std::map<AuthoredEntityId, PhysicsBodyHandle> bodies_;
     std::unique_ptr<PhysicsWorld> world_;
     std::unique_ptr<ScriptRuntime> scripts_;
+    PlayHud hud_{};
     std::uint64_t completed_{};
     bool faulted_{};
     bool stopped_{};

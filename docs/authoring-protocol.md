@@ -209,7 +209,7 @@ Query the actual host rather than assuming a method count or device capability:
 | `scene.continue` | Required `cursor` returned by an earlier page | Next bounded page, with the earlier selection and revision |
 | `scene.preview` | `batch`, `expected_revision` | Pure batch validation with nested outcome |
 | `scene.mutate` | `mutation_id`, `expected_revision`, `operation` | Retained decision, current revision and original nested outcome |
-| [`scene.physics`](physics-preview.md#terminal-operations) | Tagged `op` with play controls, [named input](physics-preview.md#play-input) or inspection parameters | Current play status, completed operation receipt or bounded observations |
+| [`scene.physics`](physics-preview.md#terminal-operations) | Tagged `op` with play controls, [named input](physics-preview.md#play-input) or inspection parameters | Current play status, completed operation receipt with [HUD values](play-hud.md#terminal) or bounded observations |
 | `scene.history` | Optional `expected_revision` | Common undo/redo counts, tickets and limits |
 | `scene.mutation_status` | Optional `expected_revision` | Retry scope, next identity, retained range and limits |
 | `scene.mutation_outcome` | `mutation_id` | Retained original outcome or explicit lookup failure |
@@ -248,7 +248,7 @@ Query the actual host rather than assuming a method count or device capability:
 
 The fixed capabilities are `cpu_authoring:true`, `mutations:true`, `imports:true`,
 `background_jobs:true`, `scene_runs:true`, `offline_play:true`, `physics_preview:true`,
-`input_actions:true`, `script_preview:true`, `prefabs:true` and `world_cells:true`. `standalone_export` reflects the
+`input_actions:true`, `play_hud:true`, `script_preview:true`, `prefabs:true` and `world_cells:true`. `standalone_export` reflects the
 configured Windows helper, and `device_capture` reflects the installed Client
 adapter. These flags advertise supported paths, not a claim that arbitrary inputs
 or hardware will succeed. Unavailable export/capture requests fail explicitly even

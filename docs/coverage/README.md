@@ -13,8 +13,10 @@ and a FeatureWorld replay case. [23b](../handoffs/23b-play-input.md) connects
 focused play and terminal input to client Lua. [23c](../handoffs/23c-client-script-packages.md)
 packages client scripts for CPU inspection. [23d](../handoffs/23d-packaged-runtime-play.md)
 runs them in Runtime and checks recorded input against Editor play.
-Full REQ-23 stays NOT_RUN pending [native controls](../backlog.md#deferred-items),
-[HUD and connected acceptance](../roadmap/input-hud-plan.md).
+[23e](../handoffs/23e-play-hud.md) adds shared [HUD values and text](../play-hud.md)
+with packaged font notices. Full REQ-23 stays NOT_RUN pending
+[native controls](../backlog.md#deferred-items) and
+[connected acceptance](../roadmap/input-hud-plan.md).
 
 [22a](../handoffs/22a-play-lifecycle.md) extends the existing physics preview
 and terminal method with separate runtime revisions and verified cleanup.

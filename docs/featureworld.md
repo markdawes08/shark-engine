@@ -7,6 +7,8 @@ also reads those frames with `shark.input.action`.
 22d adds `featureworld.play-lifecycle`. A scratch copy gets a scripted dynamic
 cube and an unsaved rename. See [play acceptance](play-acceptance.md) for
 the two offline sessions and the separate connected-world check.
+23e also verifies the [HUD](play-hud.md) across start, pause, step, exact
+receipts, stop and fresh play.
 
 21e extends `featureworld.prefab-instances` with the production source-to-Core
 runtime value bridge. Connected repeated
@@ -202,7 +204,7 @@ Catch family keeps a 90-second limit and seed 1337; its private dependency famil
 keeps 60 seconds.
 Existing behavior suites still cover large scenes, allocation limits, native
 faults and lifetime/resource boundaries. Network/storage/platform fixtures remain
-separate. Lua stays empty until19; terminal/editor authoring remain15/16.
+separate. Lua and terminal play use the cases above.
 The [integrated qualification](featureworld-qualification.md) additionally audits
 test registrations, independent surface completeness and assertion publication
 through the shared CPU/GPU supervisor.

@@ -1080,6 +1080,8 @@ struct ScriptRuntime::Impl {
         }
         context.contact = contact;
         context.actions = actions;
+        if (config.profile == ScriptProfile::client_presentation && phase != ScriptPhase::destroy)
+            context.hud = &hud;
         context.entity_user = &bridge;
         context.entity_call = &Impl::entity_call;
         auto result = entry.vm->invoke(callback, context);
@@ -1097,6 +1099,7 @@ struct ScriptRuntime::Impl {
     std::vector<Entry> entries;
     std::size_t original_count{0};
     std::vector<ScriptLogEntry> logs;
+    PlayHud hud{};
     std::size_t log_bytes{0};
     Entry* active{nullptr};
     ScriptPhase active_phase{ScriptPhase::load};
@@ -1109,6 +1112,10 @@ struct ScriptRuntime::Impl {
 
 ScriptRuntime::ScriptRuntime(std::unique_ptr<Impl> impl) noexcept : impl_(std::move(impl)) {}
 ScriptRuntime::~ScriptRuntime() = default;
+
+PlayHud ScriptRuntime::pending_hud() const noexcept {
+    return impl_->hud;
+}
 
 Result<std::unique_ptr<ScriptRuntime>>
 ScriptRuntime::create(Scene& scene, std::span<const ScriptSourceSnapshot> sources,

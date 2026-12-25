@@ -123,6 +123,15 @@ checks, starts [offline play](runtime-scenes.md#packaged-play) for enabled
 scripts. Only launch trusted packages. The Lua limits do not guarantee
 bounded native library work. Disabled-only packages remain static.
 
+## HUD font
+
+EngineClient embeds [Shark Five](play-hud.md#display). Every Runtime
+package includes `licenses/SharkFive/LICENSE.txt` and
+`licenses/SharkFive/provenance.json`. Assembly checks the original glyph
+source and MIT notice against the pinned font record. Isolated inspection
+checks the shipped record and notice without opening project sources.
+Authors need no extra content notice for the built-in font.
+
 ## Publication and structured results
 
 `ExportContent` is an internal supervised CPU worker, not a second public
@@ -170,6 +179,7 @@ construction result retains `qualification: NOT_RUN`.
 | `bin/content/<asset-uuid>.sharkmesh` | One prepared payload per referenced external asset; built-ins need no file |
 | `bin/assets/scene-vs.spv`, `bin/assets/scene-ps.spv` | Verified scene-unlit vertex and pixel shaders |
 | `licenses/Content/attribution.json` | Used import and script asset/key/origin/license attribution |
+| `licenses/SharkFive/` | Built-in HUD font provenance and MIT notice |
 | `licenses/Content/notices.json` | Full declared asset notices, sorted by license identifier with byte counts and hashes |
 | `licenses/`, `provenance/` | Existing locked redistribution notices, actual binary closure, toolchain/CRT records and scene-shader provenance |
 

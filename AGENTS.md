@@ -54,14 +54,22 @@ native interactive checks to [BL-20D-UI-01](docs/backlog.md#deferred-items) and
 authorized 20e; unperformed checks remain NOT_RUN and full REQ-20 stays NOT_RUN.
 Preserve prior evidence and failures.
 
-**Current handoff: [23d, packaged Runtime play](docs/handoffs/23d-packaged-runtime-play.md).**
+**Current handoff: [23e, play HUD](docs/handoffs/23e-play-hud.md).**
+Follow [ADR 0083](docs/architecture/0083-play-hud.md) and the
+[HUD contract](docs/play-hud.md). Keep the last complete client display
+through faults, combine manual pause at the host and preserve original
+terminal receipts. Use the same final depth-preserving overlay in both
+viewports. Keep Shark Five source, pinned provenance and notices together.
+Next is [23f](docs/roadmap/input-hud-plan.md), connected acceptance.
+Manual UI stays paused and REQ-23 stays NOT_RUN.
+
+The [23d handoff](docs/handoffs/23d-packaged-runtime-play.md) remains applicable.
 Follow [ADR 0082](docs/architecture/0082-packaged-runtime-play.md) and the
 [Runtime contract](docs/runtime-scenes.md#packaged-play). Use the shared
 Core offline simulation for preview and packaged client scripts. Keep
 inspection inert, loose scripted scenes rejected and v1 packages static.
-Preserve tick admission, last-valid reload and reverse teardown. Next is
-23e, the minimal HUD for Runtime, scripts and terminal authors. Keep font
-provenance and notices. Manual UI stays paused under BL-23B-UI-01 and
+Preserve tick admission, last-valid reload and reverse teardown.
+Manual controls remain deferred under BL-23B-UI-01 and
 BL-23D-UI-01. Full REQ-23 stays NOT_RUN.
 
 The [23c handoff](docs/handoffs/23c-client-script-packages.md) remains applicable.

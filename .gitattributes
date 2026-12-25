@@ -7,6 +7,7 @@
 *.cmake text eol=lf
 *.cpp text eol=lf
 *.hpp text eol=lf
+assets/fonts/SharkFive/glyphs.inc text eol=lf
 *.py text eol=lf
 *.ps1 text eol=lf
 *.sh text eol=lf

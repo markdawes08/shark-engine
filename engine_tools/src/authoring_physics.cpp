@@ -4,6 +4,7 @@
 #include "authoring_wire.hpp"
 #include "shark/offline_simulation.hpp"
 #include "shark/physics.hpp"
+#include "shark/play_hud.hpp"
 #include "shark/prepared_scene.hpp"
 #include "shark/script_runtime.hpp"
 #include "shark/time.hpp"
@@ -137,6 +138,13 @@ Json script_logs_json(const std::vector<ScriptLogEntry>& logs) {
 }
 constexpr std::size_t maximum_ticks = 8;
 
+Json hud_json(const PlayHud& hud) {
+    return {{"score", hud.score ? Json(*hud.score) : Json(nullptr)},
+            {"paused", hud.paused},
+            {"game_over", hud.game_over},
+            {"restart", hud.restart}};
+}
+
 struct StoppedPlay {
     StableId session;
     SceneRevision revision;
@@ -149,6 +157,7 @@ struct StoppedPlay {
         return {{"op", "stop"},
                 {"completed", true},
                 {"play_state", "edit"},
+                {"hud", nullptr},
                 {"success",
                  teardown.scripts_closed && teardown.physics_closed && teardown.scene_closed},
                 {"session_id", session.to_string()},
@@ -344,6 +353,12 @@ struct PlaySession {
         return {state.instance, state.revision};
     }
 
+    PlayHud hud() const noexcept {
+        auto result = simulation->hud();
+        result.paused = result.paused || !timing.running;
+        return result;
+    }
+
     void initialize(
         const PreparedClientExport& candidate,
         const std::function<Result<std::vector<ScriptSourceSnapshot>>(Scene&)>& capture_scripts) {
@@ -372,6 +387,7 @@ struct AuthoringPhysics::Impl {
         std::optional<Error> error;
         bool faulted{false};
         PlayTiming timing{};
+        PlayHud hud{};
         std::uint32_t executed{};
         std::optional<StepReport> report{};
     };
@@ -406,6 +422,7 @@ struct AuthoringPhysics::Impl {
                 {"sequence", std::to_string(value.sequence)},
                 {"op", value.input.at("op")},
                 {"timing", value.timing.json()},
+                {"hud", hud_json(value.hud)},
                 {"executed", value.executed},
                 {"discarded", value.report ? Json(value.report->discarded) : Json(nullptr)},
                 {"clamped_delta", value.report ? Json(value.report->clamped_delta) : Json(nullptr)},
@@ -426,6 +443,8 @@ struct AuthoringPhysics::Impl {
                 {"action_names", runtime ? Json(runtime->actions.names()) : Json::array()},
                 {"last_stop", last_stop ? last_stop->summary() : Json(nullptr)},
                 {"timing", runtime ? runtime->timing.json() : Json(nullptr)},
+                {"hud", runtime ? hud_json(last_operation ? last_operation->hud : runtime->hud())
+                                : Json(nullptr)},
                 {"session_id", runtime ? Json(runtime->session.to_string()) : Json(nullptr)},
                 {"source_revision",
                  runtime ? authoring_wire::revision_json(runtime->source) : Json(nullptr)},
@@ -506,6 +525,7 @@ struct AuthoringPhysics::Impl {
                      {"runtime_revision", authoring_wire::revision_json(next->revision())},
                      {"tick", "0"},
                      {"timing", next->timing.json()},
+                     {"hud", hud_json(next->hud())},
                      {"action_names", next->actions.names()},
                      {"next_sequence", "1"},
                      {"script_logs", script_logs_json(logs)}};
@@ -628,6 +648,9 @@ struct AuthoringPhysics::Impl {
         } else {
             last_operation->script_logs = std::move(logs).value();
         }
+        // Retain the last complete display before fault handling stops the
+        // clock. A blocked or faulted clock is not a user pause.
+        last_operation->hud = value.hud();
         if (value.faulted) {
             value.timing.running = false;
             value.timing.alpha = 1;
@@ -983,6 +1006,14 @@ Json AuthoringPhysics::method_schema() {
                                 {"blocked", {{"type", "boolean"}}},
                                 {"alpha", {{"type", "number"}, {"minimum", 0}, {"maximum", 1}}}},
                                {"now_ns", "running", "blocked", "alpha"});
+    const auto hud = object({{"score",
+                              {{"type", {"integer", "null"}},
+                               {"minimum", std::numeric_limits<std::int32_t>::min()},
+                               {"maximum", std::numeric_limits<std::int32_t>::max()}}},
+                             {"paused", {{"type", "boolean"}}},
+                             {"game_over", {{"type", "boolean"}}},
+                             {"restart", {{"type", "boolean"}}}},
+                            {"score", "paused", "game_over", "restart"});
     return {
         {"name", "scene.physics"},
         {"execution_context", "cpu_owner_thread"},
@@ -999,6 +1030,10 @@ Json AuthoringPhysics::method_schema() {
            "unblocked poll or explicit step. Pause, block or cancel_input:true "
            "discards pending changes and releases held actions. Read shark.input.action(name) "
            "in on_fixed_update."},
+          {"hud",
+           "Call shark.hud.show(score_or_nil, paused, game_over, restart) in a client init, "
+           "update, fixed update or contact callback. Read hud on status, start and sequenced "
+           "receipts. Manual pause also shows paused. Display flags never control play."},
           {"recovery", "Replay identical parameters in the same project owner. Check status for "
                        "current state. Stop a faulted session before starting again."}}},
         {"params", {{"oneOf", std::move(variants)}}},
@@ -1033,6 +1068,7 @@ Json AuthoringPhysics::method_schema() {
             {"last_stop", {{"type", {"object", "null"}}}},
             {"script_error_count", {{"type", "integer"}, {"minimum", 0}}},
             {"timing", {{"oneOf", Json::array({timing, Json{{"type", "null"}}})}}},
+            {"hud", {{"oneOf", Json::array({hud, Json{{"type", "null"}}})}}},
             {"op", {{"type", "string"}}},
             {"executed", {{"type", "integer"}, {"minimum", 0}, {"maximum", maximum_ticks}}},
             {"discarded", {{"type", {"integer", "null"}}, {"minimum", 0}}},

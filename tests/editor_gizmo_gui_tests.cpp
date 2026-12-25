@@ -851,6 +851,9 @@ TEST_CASE("Physics workspace controls submit bounded preview overlays and querie
     SECTION("Paused single steps and inspection preserve the overlay") {
         activate(root_window->GetID("Pause"));
         CHECK(status().at("play_state") == "paused");
+        REQUIRE(workspace.viewport());
+        REQUIRE_FALSE(workspace.viewport()->draws.empty());
+        CHECK(workspace.viewport()->draws.back().hud);
         activate(root_window->GetID("Physics inspection"));
         const auto cyan = IM_COL32(80, 230, 230, 255);
         const auto yellow = IM_COL32(255, 240, 100, 255);
@@ -870,6 +873,9 @@ TEST_CASE("Physics workspace controls submit bounded preview overlays and querie
         CHECK(status().at("tick").get<std::string>() == std::to_string(paused_tick + 1));
         activate(root_window->GetID("Resume"));
         CHECK(status().at("play_state") == "running");
+        REQUIRE(workspace.viewport());
+        REQUIRE_FALSE(workspace.viewport()->draws.empty());
+        CHECK_FALSE(workspace.viewport()->draws.back().hud);
     }
     activate(root_window->GetID("Stop"));
     CHECK(status().at("play_state") == "edit");

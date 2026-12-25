@@ -1,0 +1,14 @@
+{
+  "format": "shark.bitmap-font",
+  "glyphs": " -0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+  "height": 7,
+  "license": "MIT",
+  "license_file": "LICENSE.txt",
+  "license_sha256": "479f08ef69447ccb97f923e918cf88c1cc886252f6964c0ce86c53296de0af06",
+  "name": "Shark Five",
+  "origin": "Original bitmap lettering by Shark contributors, 2026",
+  "schema_version": 1,
+  "source": "assets/fonts/SharkFive/glyphs.inc",
+  "source_sha256": "dd8b407bd3f7ee0d7749315f7fdae40bf9d18309299d1871a2316c5d79f78c81",
+  "width": 5
+}

@@ -30,7 +30,7 @@ struct ScenePipelineResources final {
     nvrhi::ShaderHandle vertex_shader;
     nvrhi::InputLayoutHandle input_layout;
     nvrhi::BindingLayoutHandle binding_layout;
-    std::array<nvrhi::GraphicsPipelineHandle, 3> pipelines;
+    std::array<nvrhi::GraphicsPipelineHandle, 4> pipelines;
 };
 
 // One bounded submission, retained together with its target through any failed

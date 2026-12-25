@@ -4,6 +4,7 @@
 #include "project_session.hpp"
 #include <functional>
 #include <shark/input_actions.hpp>
+#include <shark/play_hud.hpp>
 #include <shark/time.hpp>
 #include <span>
 
@@ -31,6 +32,7 @@ struct PhysicsPreviewState {
     std::size_t events{0};
     double alpha{1};
     std::optional<PlayCompletion> last;
+    PlayHud hud{};
 
     [[nodiscard]] std::string_view mode() const noexcept;
 };

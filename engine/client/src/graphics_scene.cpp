@@ -29,6 +29,8 @@ nvrhi::TextureDesc target_desc(WindowExtent extent, nvrhi::Format format, const 
                                           : nvrhi::ResourceStates::RenderTarget);
 }
 std::size_t pipeline_index(const SceneViewportDraw& draw) noexcept {
+    if (draw.hud)
+        return 3U;
     return draw.double_sided ? 2U : draw.mirrored ? 1U : 0U;
 }
 struct Constants {
@@ -266,8 +268,8 @@ std::unique_ptr<SceneFrameResources> create_scene_frame(nvrhi::IDevice& device,
                 .setPixelShader(resources.pixel_shader)
                 .setInputLayout(variant.input_layout)
                 .addBindingLayout(variant.binding_layout);
-            pipeline.renderState.depthStencilState.setDepthTestEnable(true)
-                .setDepthWriteEnable(true)
+            pipeline.renderState.depthStencilState.setDepthTestEnable(!draw.hud)
+                .setDepthWriteEnable(!draw.hud)
                 .setDepthFunc(nvrhi::ComparisonFunc::LessOrEqual);
             auto& raster = pipeline.renderState.rasterState;
             raster.setFrontCounterClockwise(!draw.mirrored).setCullBack().enableDepthClip();

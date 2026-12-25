@@ -1,4 +1,5 @@
 #include <shark/input_actions.hpp>
+#include <shark/offline_simulation.hpp>
 #include <shark/physics.hpp>
 #include <shark/scene.hpp>
 #include <shark/script_runtime.hpp>
@@ -611,6 +612,68 @@ TEST_CASE("Lua action queries enforce name, arity and client authority", "[scrip
     CHECK_FALSE(server->fixed_update(*scene, 0, 0.05));
     CHECK(messages(take(server->take_logs())) == std::vector<std::string>{"entered"});
     take(server->stop(*scene));
+}
+
+TEST_CASE("Offline HUD publishes only after complete initialization and contact dispatch",
+          "[script-runtime]") {
+    PreparedEntity actor{id<AuthoredEntityId>(1), {}, {"Actor"}};
+    actor.rigid_body = RigidBody{BodyMotion::dynamic_body};
+    actor.script = Script{"scripts/main.lua", true};
+    PreparedEntity trigger{id<AuthoredEntityId>(2), {}, {"Trigger"}};
+    trigger.rigid_body = RigidBody{};
+    trigger.rigid_body->is_trigger = true;
+    const auto bytes = take(encode_prepared_scene({id<SceneId>(1), {}, {actor, trigger}}));
+    const std::array sources{ScriptSourceSnapshot{"scripts/main.lua", R"lua(
+        local show = shark.hud.show
+        function on_init() show(-2147483648, true, false, false) end
+        function on_update() show(0, false, false, false) end
+        function on_fixed_update()
+            show(nil, false, false, true)
+            if shark.time.tick() == 2 then
+                show(99, true, true, true)
+                error("incomplete tick")
+            end
+        end
+        function on_contact_enter() show(2147483647, false, true, true) end
+        function on_destroy() show(1, false, false, false) end
+    )lua"}};
+    auto play = take(OfflineSimulation::start(
+        take(LoadedPreparedScene::load(bytes, take(PreparedAssets::create()))), sources));
+    auto actions = take(InputActions::create(default_play_actions));
+    CHECK(play->hud() == PlayHud{std::numeric_limits<std::int32_t>::min(), true, false, false});
+    REQUIRE_FALSE(take(play->step(take(actions.inject(0)))).error);
+    CHECK(play->hud() == PlayHud{std::numeric_limits<std::int32_t>::max(), false, true, true});
+    REQUIRE_FALSE(take(play->step(take(actions.inject(1)))).error);
+    CHECK(play->hud() == PlayHud{std::nullopt, false, false, true});
+    CHECK_FALSE(play->step(take(actions.inject(2))));
+    CHECK(play->faulted());
+    CHECK(play->hud() == PlayHud{std::nullopt, false, false, true});
+    auto stopped = play->stop();
+    CHECK(stopped.scripts.errors.size() == 1);
+    CHECK(stopped.scene_closed);
+}
+
+TEST_CASE("HUD requires strict Lua values and an active client callback", "[script-runtime]") {
+    auto scene = authored_scene();
+    add_authored(*scene, 1);
+    const std::array load{
+        ScriptSourceSnapshot{"scripts/main.lua", "shark.hud.show(1,true,true,true)"}};
+    CHECK_FALSE(ScriptRuntime::create(*scene, load));
+    for (const auto* args :
+         {"1,false,false", "1,false,false,true,nil", "'1',false,false,true", "1.0,false,false,true",
+          "2147483648,false,false,true", "-2147483649,false,false,true", "0,0,true,true",
+          "0,true,nil,true", "0,true,true,'yes'"}) {
+        INFO(args);
+        auto runtime = make_runtime(
+            *scene, std::string{"function on_init() shark.hud.show("} + args + ") end", {});
+        CHECK_FALSE(runtime->start(*scene));
+        take(runtime->stop(*scene));
+    }
+    auto region = region_scene();
+    add_region(*region, 1, "Server");
+    auto server = make_runtime(*region, "function on_init() shark.hud.show(1,true,true,true) end");
+    CHECK_FALSE(server->start(*region));
+    take(server->stop(*region));
 }
 
 TEST_CASE("Lua logs and allocator exhaust within their bounds and remain drainable",

@@ -31,7 +31,7 @@ template <typename T> T take(Result<T> result) {
 // primary taps, and each fixed callback must follow exactly one update.
 constexpr std::string_view game = R"lua(
     local score, updates, ready = 0, 0, false
-    function on_init() shark.log.info("start") end
+    function on_init() shark.hud.show(0, false, false, false) shark.log.info("start") end
     function on_update() updates = updates + 1 end
     function on_fixed_update()
         assert(updates == shark.time.tick() + 1 and shark.time.delta() == 1 / 60)
@@ -42,6 +42,7 @@ constexpr std::string_view game = R"lua(
         if jump.repeated then score = score + 2 end
         if jump.released then score = score + 3 end
         if ready and tap.pressed and tap.released then score = score + 100 end
+        shark.hud.show(score, false, score >= 100, score >= 100)
         shark.log.info("score=" .. score)
     end
     function on_contact_enter(other, self_trigger, other_trigger, tick)
@@ -145,6 +146,8 @@ TEST_CASE("Recorded input drives the same Lua score, contacts and body poses in 
         CHECK(play.script_details().back().ends_with(": " + expected));
     };
     compare(ScriptPhase::init, "start");
+    CHECK(runtime->hud() == PlayHud{0});
+    CHECK(play.state().hud == runtime->hud(true));
 
     InputState device;
     REQUIRE(device.on_focus(true) == InputEventResult::accepted);
@@ -169,6 +172,9 @@ TEST_CASE("Recorded input drives the same Lua score, contacts and body poses in 
         take(play.step(0ns, events));
         take(runtime->step(take(runtime_map.resolve(tick, recording[tick]))));
         REQUIRE(play.state().tick == tick + 1);
+        const bool ended = scores[tick] >= 100;
+        CHECK(runtime->hud() == PlayHud{scores[tick], false, ended, ended});
+        CHECK(play.state().hud == runtime->hud(true));
         compare(ScriptPhase::fixed_update, "score=" + std::to_string(scores[tick]));
         const auto bodies = take(play.debug_bodies());
         REQUIRE(bodies.size() == 2);
@@ -181,6 +187,8 @@ TEST_CASE("Recorded input drives the same Lua score, contacts and body poses in 
     take(play.stop());
     take(runtime->stop());
     compare(ScriptPhase::destroy, "final=118");
+    CHECK(runtime->hud() == PlayHud{});
+    CHECK(play.state().hud == PlayHud{});
     CHECK(play.script_details().size() == recording.size() + 2);
     CHECK(project->state() == original);
 }

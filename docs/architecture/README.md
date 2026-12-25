@@ -135,6 +135,7 @@ not establish file or gameplay-wire formats.
 | [0080](0080-play-input.md) | Focused play input, retained terminal operations and client Lua observations |
 | [0081](0081-client-script-packages.md) | Client Lua dependency capture, versioned startup bundle and inspection |
 | [0082](0082-packaged-runtime-play.md) | Shared offline simulation and packaged client execution |
+| [0083](0083-play-hud.md) | Play HUD values, shared text rendering and font attribution |
 
 The [machine-readable requirements](../coverage/requirements.json) assign
 implementation and verification ownership. A later assignment may refine an

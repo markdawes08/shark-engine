@@ -652,7 +652,9 @@ struct WorkspacePanel::Impl {
     Result<SceneViewportRequest> pack_view(const RenderScene& scene,
                                            const tools::AssetTargetProfile& profile) {
         character_status.clear();
-        if (!character || physics.state().active)
+        if (physics.state().active)
+            return make_play_viewport_request(scene, vertex, pixel, physics.state().hud);
+        if (!character)
             return make_scene_viewport_request(scene, vertex, pixel);
         if (!skin) {
             if (skin_path.empty()) {

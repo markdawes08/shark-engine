@@ -133,6 +133,9 @@ TEST_CASE("GUI viewport reuse compares camera content and ownership beyond scene
         shark::client::test::scene_viewport_request_fixture();
     auto changed = original;
     REQUIRE(shark::client::detail::same_gui_viewport(original, changed));
+    SECTION("a different depth policy for the final draw") {
+        changed->draws.back().hud = true;
+    }
     SECTION("another camera in the same committed scene") {
         changed->draws[0].transform[12] = 2;
         REQUIRE(changed->scene_revision == original->scene_revision);

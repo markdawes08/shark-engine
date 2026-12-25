@@ -57,11 +57,10 @@ Result<std::filesystem::path> path_argument(std::string_view value) {
         return invalid();
     return path;
 }
-Result<SceneViewportRequest> frame_request(const LoadedPreparedScene& content,
-                                           AuthoredEntityId camera, WindowExtent extent,
-                                           const ShaderArtifact& vertex,
-                                           const ShaderArtifact& pixel,
-                                           RenderExtractionStats& extraction) {
+Result<SceneViewportRequest>
+frame_request(const LoadedPreparedScene& content, AuthoredEntityId camera, WindowExtent extent,
+              const ShaderArtifact& vertex, const ShaderArtifact& pixel,
+              RenderExtractionStats& extraction, const PlayHud& hud = {}) {
     const auto& scene = content.scene();
     auto found = scene.find(camera);
     if (!found)
@@ -77,7 +76,7 @@ Result<SceneViewportRequest> frame_request(const LoadedPreparedScene& content,
     if (!rendered)
         return rendered.error();
     extraction = rendered.value().stats();
-    return make_scene_viewport_request(rendered.value(), vertex, pixel);
+    return make_play_viewport_request(rendered.value(), vertex, pixel, hud);
 }
 Result<void> write_bytes(const std::filesystem::path& path, const char* data, std::size_t size) {
     auto text = detail::artifact_path_text(path);
@@ -101,10 +100,14 @@ struct SceneCandidate {
     std::unique_ptr<RuntimePlay> play;
     std::optional<ActionBindings> bindings{};
 
-    Result<SceneViewportRequest> request(WindowExtent extent, RenderExtractionStats& stats) const {
+    PlayHud hud(bool paused) const noexcept {
+        return play ? play->hud(paused) : PlayHud{};
+    }
+    Result<SceneViewportRequest> request(WindowExtent extent, RenderExtractionStats& stats,
+                                         bool paused) const {
         if (play)
             return frame_request(play->content(), camera, extent, play->vertex_shader(),
-                                 play->pixel_shader(), stats);
+                                 play->pixel_shader(), stats, hud(paused));
         return frame_request(*loose, camera, extent, vertex, pixel, stats);
     }
     Result<void> step(std::uint64_t tick, const InputSnapshot& input) {
@@ -305,7 +308,8 @@ Result<void> run_scene(std::string_view title, const SceneLaunchOptions& options
             return loaded.error();
         auto active = std::move(loaded).value();
         RenderExtractionStats extraction;
-        auto initial = active.request(options.extent, extraction);
+        auto displayed_hud = active.hud(false);
+        auto initial = active.request(options.extent, extraction, false);
         if (!initial)
             return initial.error();
         const bool capture = !options.capture_directory.empty();
@@ -378,7 +382,8 @@ Result<void> run_scene(std::string_view title, const SceneLaunchOptions& options
                 changed = stats.value().revision != current.scene_revision.revision;
             }
             if (!state.iconified && state.framebuffer.width && state.framebuffer.height &&
-                (reload || changed || state.framebuffer != current.extent)) {
+                (reload || changed || displayed_hud != active.hud(manual_pause) ||
+                 state.framebuffer != current.extent)) {
                 std::optional<SceneCandidate> candidate;
                 if (reload) {
                     auto replacement = load_candidate(options, &active, *entry);
@@ -388,13 +393,13 @@ Result<void> run_scene(std::string_view title, const SceneLaunchOptions& options
                         return replacement.error();
                 }
                 RenderExtractionStats next_extraction;
-                auto next =
-                    (candidate ? *candidate : active).request(state.framebuffer, next_extraction);
+                auto next = (candidate ? *candidate : active)
+                                .request(state.framebuffer, next_extraction, manual_pause);
                 if (!next && candidate) {
                     if (!diagnostics.write(LogLevel::error, next.error()))
                         return next.error();
                     candidate.reset();
-                    next = active.request(state.framebuffer, next_extraction);
+                    next = active.request(state.framebuffer, next_extraction, manual_pause);
                 }
                 if (!next)
                     return next.error();
@@ -416,6 +421,7 @@ Result<void> run_scene(std::string_view title, const SceneLaunchOptions& options
                     }
                     active = std::move(*candidate);
                 }
+                displayed_hud = active.hud(manual_pause);
             }
             auto presented = graphics->present();
             if (!presented)
@@ -469,7 +475,9 @@ Result<void> run_scene(std::string_view title, const SceneLaunchOptions& options
                << adapter.value().uuid << "\",\"validation\":\""
                << (options.validation == GraphicsValidation::required ? "required" : "off")
                << "\",\"width\":" << current.extent.width << ",\"height\":" << current.extent.height
-               << ",\"rendered_frames\":" << frames << ",\"draw_count\":" << current.draws.size()
+               << ",\"rendered_frames\":" << frames
+               << ",\"draw_count\":" // The package report counts scene geometry only.
+               << (current.draws.size() - (!current.draws.empty() && current.draws.back().hud))
                << ",\"scene_instance\":" << current.scene_revision.scene_instance
                << ",\"scene_revision\":" << current.scene_revision.revision
                << ",\"hidden\":" << extraction.hidden << ",\"culled\":" << extraction.culled

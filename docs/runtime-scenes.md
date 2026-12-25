@@ -66,6 +66,11 @@ each scheduler pass and after `stop()`. Repeated stop preserves the first
 cleanup result. Logs drain once. The windowed host keeps script logs out
 of the CLI output.
 
+Client callbacks can update the [play HUD](play-hud.md). Changes to the
+score or labels refresh the display even at the same scene revision. F6
+also toggles the host pause label. The restart prompt uses the default R
+binding. Scripts decide how to handle the action.
+
 ## Presentation and capture
 
 Runtime displays the latest committed pose. A changed scene is extracted
@@ -89,7 +94,9 @@ Capture requires a fresh output directory and an actually presented frame.
 `color.rgba` contains tightly packed RGBA8 sRGB/linear-alpha; `depth.f64` contains
 little-endian normalized depth doubles converted from D32. `report.json` and the
 completion JSON line identify dimensions, adapter, validation, scene revision,
-draw count and safely closed presentation counters. A nonzero exit reports failure;
+scene draw count and safely closed presentation counters. HUD pixels appear
+in the color capture. The overlay is excluded from the scene draw count
+and leaves depth unchanged. A nonzero exit reports failure;
 partial files are never a completed capture. Interactive completion is not a
 hardware qualification claim. The independent acceptance supervisor checks images
 and actual inputs separately. No source project or mesh file is written by Runtime.

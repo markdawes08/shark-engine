@@ -409,6 +409,7 @@ Json discovery(bool export_available, bool capture_available, bool characters) {
               {"physics_preview", true},
               {"offline_play", true},
               {"input_actions", true},
+              {"play_hud", true},
               {"script_preview", true},
               {"prefabs", true},
               {"world_cells", true},

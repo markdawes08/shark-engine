@@ -2731,8 +2731,14 @@ void play_lifecycle(SceneRunContext& context, const fs::path& parent) {
                 rejected.at("context").at("path") == "scripts/play.lua" && status() == idle,
             "Failed script initialization consumed play ownership");
     constexpr auto script = R"lua(local ticks = 0
-function on_init() shark.log.info(shark.entity.name()) end
-function on_fixed_update() ticks = ticks + 1 end
+function on_init()
+    shark.log.info(shark.entity.name())
+    shark.hud.show(ticks, false, false, false)
+end
+function on_fixed_update()
+    ticks = ticks + 1
+    shark.hud.show(ticks, false, true, true)
+end
 function on_destroy() shark.log.info('ticks=' .. ticks) end
 )lua";
     call("text.write", {{"path", "scripts/play.lua"},
@@ -2748,6 +2754,10 @@ function on_destroy() shark.log.info('ticks=' .. ticks) end
         const auto& session = started.at("session_id");
         const auto& instance = started.at("runtime_revision").at("scene_instance");
         const auto live = status();
+        const Json initial_hud{
+            {"score", 0}, {"paused", false}, {"game_over", false}, {"restart", false}};
+        require(context, started.at("hud") == initial_hud && live.at("hud") == initial_hud,
+                "Play must start with a fresh HUD");
         require(context,
                 session != previous_session && instance != source_instance &&
                     instance != previous_instance && live.at("bodies") == 1 &&
@@ -2786,12 +2796,20 @@ function on_destroy() shark.log.info('ticks=' .. ticks) end
                 paused.at("play_state") == "paused" && frozen.at("tick") == "0" &&
                     frozen.at("executed") == 0 && body(frozen) == initial,
                 "Paused time changed the runtime body");
+        require(context,
+                frozen.at("hud") == paused.at("hud") && frozen.at("hud").at("paused") == true &&
+                    frozen.at("hud").at("score") == 0,
+                "Pause must show the pause label without changing the score");
         const Json single{{"op", "single_step"},
                           {"session_id", session},
                           {"sequence", "3"},
                           {"expected_tick", "0"},
                           {"now_ns", "6000000000"}};
         const auto stepped = call("scene.physics", single);
+        const Json final_hud{
+            {"score", 1}, {"paused", true}, {"game_over", true}, {"restart", true}};
+        require(context, stepped.at("hud") == final_hud && status().at("hud") == final_hud,
+                "Paused step lost its score or labels");
         require(context,
                 stepped.at("success") == true && stepped.at("executed") == 1 &&
                     stepped.at("tick") == "1" && stepped.at("play_state") == "paused" &&
@@ -2801,6 +2819,10 @@ function on_destroy() shark.log.info('ticks=' .. ticks) end
         const Json stop{{"op", "stop"}, {"session_id", session}};
         const auto stopped = call("scene.physics", stop);
         const auto end = status();
+        require(context,
+                stopped.at("hud").is_null() && end.at("hud").is_null() &&
+                    end.at("last_operation") == stepped && end.at("last_start") == started,
+                "Stop must clear the live HUD and preserve the original receipts");
         require(context,
                 stopped.at("success") == true && stopped.at("tick") == "1" &&
                     stopped.at("script_logs").at(0).at("message") == "ticks=1" &&

@@ -184,7 +184,38 @@ class RuntimePackageTests(unittest.TestCase):
                 files[f"licenses/{name}/{notice}"] = b"synthetic license fixture"
         for name in ("GLFW", "NVRHI", "VulkanHeaders", "VulkanLoader", "MicrosoftVC"):
             files[f"licenses/{name}/LICENSE.txt"] = b"synthetic license fixture"
+        files.update(package.hud_font_notices())
         return files
+
+    def test_hud_font_pins_original_source_and_rejects_rewritten_package_notices(self):
+        font = package.hud_font_notices()
+        self.assertEqual(set(font), {"licenses/SharkFive/LICENSE.txt", "licenses/SharkFive/provenance.json"})
+        record = json.loads(font["licenses/SharkFive/provenance.json"])
+        self.assertEqual((record["name"], record["license"]), ("Shark Five", "MIT"))
+        self.assertIn("Shark contributors", record["origin"])
+        self.assertEqual(record["source_sha256"], package.sha256(package.ROOT / record["source"]))
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / record["source"]
+            source.parent.mkdir(parents=True)
+            for name, data in font.items():
+                (source.parent / Path(name).name).write_bytes(data)
+            source.write_bytes(b"stale bitmap")
+            with patch.object(package, "ROOT", root), self.assertRaisesRegex(ValueError, "glyphs.inc"):
+                package.hud_font_notices()
+            for leaf, replacement in (("LICENSE.txt", None), ("LICENSE.txt", b"MIT"), ("provenance.json", b"{}")):
+                with self.subTest(leaf=leaf, replacement=replacement):
+                    files = self.payload()
+                    key = "licenses/SharkFive/" + leaf
+                    if replacement is None:
+                        del files[key]
+                    else:
+                        files[key] = replacement
+                    output = root / (leaf + ("-missing" if replacement is None else "-changed"))
+                    package.publish(output, files, {"schema_version": 1, "kind": "runtime-deployment-fixture",
+                                                    "status": "PASS", "qualification": "NOT_RUN"})
+                    with self.assertRaisesRegex(ValueError, "Shark Five|SharkFive"):
+                        package.inspect_package(output, package.sha256(output / "package-manifest.json"))
 
     def test_manifested_tls_shared_libraries_and_test_credentials_are_rejected(self):
         for name in ("bin/mbedtls.dll", "bin/tfpsacrypto.dll", "tests/test-server.key",
@@ -692,6 +723,7 @@ class RuntimePackageTests(unittest.TestCase):
         payload = {name: b"synthetic binary" for name in package.BINARIES}
         payload.update({name: b"synthetic notice" for name in package.scene_license_paths()
                         if name not in {package.CONTENT_ATTRIBUTION, package.CONTENT_NOTICES}})
+        payload.update(package.hud_font_notices())
         manifest = {"schema_version": 1, "kind": "runtime-deployment-fixture", "status": "PASS",
                     "qualification": "NOT_RUN", "platform": "windows-x86_64", "configuration": "Release",
                     "dependency_lock_sha256": "a" * 64}
@@ -712,6 +744,7 @@ class RuntimePackageTests(unittest.TestCase):
             actual = package.inspect_package(output, package.sha256(output / "package-manifest.json"))
             self.assertEqual(actual["kind"], "runtime-scene-export")
             self.assertEqual(actual["content"], record)
+            self.assertTrue(package.HUD_FONT_FILES <= actual["files"].keys())
             self.assertEqual(json.loads(files[package.CONTENT_ATTRIBUTION])["sources"], record["sources"])
             self.assertEqual(json.loads(files[package.CONTENT_NOTICES])["entries"],
                              [{"license": "CC0-1.0", "sha256": package.digest(b"Fixture source notice\n"),

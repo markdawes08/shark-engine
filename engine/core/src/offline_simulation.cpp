@@ -80,6 +80,7 @@ OfflineSimulation::start(std::unique_ptr<LoadedPreparedScene> loaded,
             return Error{ErrorCode::execution_failed,
                          "Offline play did not initialize a complete runtime",
                          {.operation = "offline.simulation.start"}};
+        next->hud_ = next->scripts_->pending_hud();
         return next;
     } catch (Failure& failure) {
         return std::move(failure.error);
@@ -104,6 +105,8 @@ Result<std::vector<ScriptLogEntry>> OfflineSimulation::take_logs() {
 Result<ScriptContactReport> OfflineSimulation::contacts() {
     auto report = scripts_->dispatch_contacts(loaded_->scene(), *world_, maximum_events_per_tick);
     faulted_ = !report || report.value().error.has_value();
+    if (!faulted_)
+        hud_ = scripts_->pending_hud();
     return report;
 }
 

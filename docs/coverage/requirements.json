@@ -560,7 +560,7 @@
       "planned_fixture": "FeatureWorld/InputActions, FeatureWorld/RuntimeHud, RecordedInputParity, InputFocusIsolation, HudResize and ExportedHud fixtures.",
       "verification": {
         "status": "NOT_RUN",
-        "reason": "23a and 23b connect named actions, bindings, replay, focused Editor play, terminal injection and client Lua. 23c packages enabled client scripts and validates their source closure during CPU inspection. 23d runs validated scripts through the shared offline simulation and checks recorded input parity with Editor play. Full REQ-23 stays NOT_RUN pending native controls, HUD and connected acceptance. See docs/roadmap/input-hud-plan.md."
+        "reason": "23a and 23b connect named actions, bindings, replay, focused Editor play, terminal injection and client Lua. 23c packages enabled client scripts and validates their source closure during CPU inspection. 23d runs validated scripts through the shared offline simulation and checks recorded input parity with Editor play. 23e adds shared HUD values, terminal discovery, resize-aware text and licensed font packaging. Full REQ-23 stays NOT_RUN pending native controls and connected acceptance. See docs/roadmap/input-hud-plan.md."
       }
     },
     {
@@ -1012,6 +1012,17 @@
   ],
   "implemented_surface": {
     "features": [
+      {
+        "id": "client.play-hud",
+        "name": "Resize-aware score, pause, game over and restart labels in Editor play and Runtime",
+        "requirement_ids": ["REQ-23"],
+        "test_ids": ["shark.client.scene-viewport", "shark.client.gui-draw", "shark.editor.physics", "shark.editor.gui-adapter", "shark.tooling.runtime-package"],
+        "test_sources": ["tests/client_scene_viewport_tests.cpp", "tests/gui_draw_tests.cpp", "tests/runtime_play_parity_tests.cpp", "tests/editor_gizmo_gui_tests.cpp", "tools/tests/test_runtime_package.py"],
+        "fixtures": ["engine/client/src/play_hud.cpp", "engine/client/src/graphics_scene.cpp", "assets/fonts/SharkFive/glyphs.inc", "assets/fonts/SharkFive/LICENSE.txt", "assets/fonts/SharkFive/provenance.json", "docs/play-hud.md"],
+        "fixture_reason": "Check simultaneous labels, narrow signed scores, resize bounds, depth policy, GUI reuse, recorded playback and exact packaged font provenance.",
+        "external_fixture_reason": "FeatureWorld covers HUD values through Lua and terminal play. Physical layout, GPU color and depth readback and isolated Runtime notices need a client viewport and real package. See docs/handoffs/23e-play-hud.md.",
+        "featureworld_cases": []
+      },
       {
         "id": "tools.character-presentation",
         "name": "Character profile authoring, saved-pose reload and shared viewport capture",
@@ -7593,11 +7604,21 @@
           "docs/physics-preview.md",
           "docs/physics-debug-inspection.md"
         ],
-        "fixture_reason": "Play input shares the retained operation identity and advances at fixed ticks. Actual public terminal pipes discover and exercise status/start/step/remove/query/stop and bounded physics body, ray and overlap inspection over saved project copies, independent expected geometry/filter and gravity/contact values, original receipts and source/history/file isolation. 22a verifies distinct authored and runtime revisions, authored Save during play, metadata token preservation and exact Stop replay. 22b checks timed operation replay, clock regression, pause and resume, exact script ticks and batch failure progress. 22c uses the same expected trace as the Editor and checks discovery, controls, synchronous completion, rejected requests and Stop summaries. Editor adapter and pure projection tests cover shared observations, lifecycle fencing, collider/query wire geometry and clipping; an actual WorkspacePanel/ImGui fixture exercises the controls and produced draw data. 22d runs FeatureWorld play with a dirty body and script, failed initialization, exact retries and restart. A separate two-client loopback fixture drives the Editor adapter during live prediction, snapshot delivery and recovery.",
+        "fixture_reason": "23e exposes the current and original HUD values in discovery and retained play results. Play input shares the retained operation identity and advances at fixed ticks. Actual public terminal pipes discover and exercise status/start/step/remove/query/stop and bounded physics body, ray and overlap inspection over saved project copies, independent expected geometry/filter and gravity/contact values, original receipts and source/history/file isolation. 22a verifies distinct authored and runtime revisions, authored Save during play, metadata token preservation and exact Stop replay. 22b checks timed operation replay, clock regression, pause and resume, exact script ticks and batch failure progress. 22c uses the same expected trace as the Editor and checks discovery, controls, synchronous completion, rejected requests and Stop summaries. Editor adapter and pure projection tests cover shared observations, lifecycle fencing, collider/query wire geometry and clipping; an actual WorkspacePanel/ImGui fixture exercises the controls and produced draw data. 22d runs FeatureWorld play with a dirty body and script, failed initialization, exact retries and restart. A separate two-client loopback fixture drives the Editor adapter during live prediction, snapshot delivery and recovery.",
         "featureworld_cases": ["featureworld.play-lifecycle"]
       }
     ],
     "lua_api": [
+      {
+        "id": "lua.hud.show",
+        "name": "shark.hud.show",
+        "requirement_ids": ["REQ-23", "REQ-19"],
+        "test_ids": ["shark.core.script-runtime", "shark.tools.featureworld", "shark.tools.featureworld-process", "shark.tools.authoring-editing-process", "shark.editor.physics"],
+        "test_sources": ["tests/script_runtime_tests.cpp", "tests/feature_world_tests.cpp", "tools/tests/test_feature_world_process.py", "tools/tests/test_authoring_editing_process.py", "tests/runtime_play_parity_tests.cpp"],
+        "fixtures": ["engine/core/src/lua_vm.cpp", "engine/core/src/offline_simulation.cpp", "engine_tools/src/feature_world.cpp", "docs/play-hud.md"],
+        "fixture_reason": "Client callbacks replace one HUD snapshot. Verify strict input, server and phase rejection, publication after successful contacts, partial tick faults, pause, terminal replay and fresh play.",
+        "featureworld_cases": ["featureworld.play-lifecycle"]
+      },
       {
         "id": "lua.input.action",
         "name": "shark.input.action",

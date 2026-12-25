@@ -3,6 +3,7 @@
 #include "shark/combat_rules.hpp"
 #include "shark/error.hpp"
 #include "shark/input_actions.hpp"
+#include "shark/play_hud.hpp"
 #include "shark/scene.hpp"
 
 #include <cstddef>
@@ -100,6 +101,7 @@ struct LuaCallContext {
     void (*entity_call)(void*, const EntityReference&, const LuaEntityRequest&,
                         LuaEntityReply&) noexcept {nullptr};
     const ActionFrame* actions{nullptr};
+    PlayHud* hud{nullptr};
 };
 
 class LuaVm final {

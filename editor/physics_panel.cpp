@@ -270,6 +270,19 @@ struct PhysicsPanel::Impl {
         }
         PhysicsPreviewState result;
         const auto& timing = value.at("timing");
+        const auto& hud = value.at("hud");
+        const auto& score = hud.at("score");
+        if (!score.is_null()) {
+            if (!score.is_number_integer() ||
+                (score.is_number_unsigned()
+                     ? !std::in_range<std::int32_t>(score.get<std::uint64_t>())
+                     : !std::in_range<std::int32_t>(score.get<std::int64_t>())))
+                fail("Play HUD score is outside the signed 32-bit range");
+            result.hud.score = score.get<std::int32_t>();
+        }
+        result.hud.paused = hud.at("paused").get<bool>();
+        result.hud.game_over = hud.at("game_over").get<bool>();
+        result.hud.restart = hud.at("restart").get<bool>();
         result.running = timing.at("running").get<bool>();
         result.blocked = timing.at("blocked").get<bool>();
         result.alpha = timing.at("alpha").get<double>();

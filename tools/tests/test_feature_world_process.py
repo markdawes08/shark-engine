@@ -83,6 +83,7 @@ def main():
                 if category == 'lua_api':
                     expected_case = ('featureworld.rigid-bodies' if entry['id'].startswith('lua.physics.')
                                      else 'featureworld.input-actions' if entry['id'] == 'lua.input.action'
+                                     else 'featureworld.play-lifecycle' if entry['id'] == 'lua.hud.show'
                                      else 'featureworld.script-spawning' if entry['id'] in {
                                          'lua.prefab.spawn', 'lua.entity.destroy'}
                                      else 'featureworld.components')
@@ -99,7 +100,7 @@ def main():
             'lua.physics.impulse', 'lua.physics.teleport', 'lua.physics.kinematic-target',
             'lua.physics.raycast', 'lua.physics.overlap-sphere', 'lua.physics.overlap-box',
             'lua.physics.remove-body', 'lua.physics.create-body',
-            'lua.prefab.spawn', 'lua.entity.destroy', 'lua.combat-rule', 'lua.input.action',
+            'lua.prefab.spawn', 'lua.entity.destroy', 'lua.combat-rule', 'lua.input.action', 'lua.hud.show',
         }
         assert 'lua.combat-rule' in external and 'terminal.scene.physics' in mapped
         summary['mapped_surfaces'] = mapped

@@ -30,6 +30,13 @@ class RuntimePlay final {
     [[nodiscard]] std::uint64_t completed_ticks() const noexcept {
         return simulation_ ? simulation_->completed_ticks() : actions_.next_tick();
     }
+    [[nodiscard]] PlayHud hud(bool manual_pause = false) const noexcept {
+        if (!simulation_ || stopped_)
+            return {};
+        auto value = simulation_->hud();
+        value.paused |= manual_pause;
+        return value;
+    }
     // Submit exactly one default-catalog frame per scheduled tick. Input
     // rejection is atomic. Callback or native failure requires shutdown.
     [[nodiscard]] Result<void> step(const ActionFrame& frame);
