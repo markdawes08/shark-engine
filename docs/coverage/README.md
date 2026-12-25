@@ -12,8 +12,9 @@ evidence effort; historical full-profile counts are not recurring run lists.
 and terminal method with separate runtime revisions and verified cleanup.
 [22b](../handoffs/22b-play-timing.md) shares the offline clock and tick
 receipts. [22c](../handoffs/22c-play-controls.md) checks both adapters
-against one control sequence. Full REQ-22 stays NOT_RUN pending
-[22d](../roadmap/play-mode-plan.md) and [BL-22C-UI-01](../backlog.md#deferred-items).
+against one control sequence. [22d](../handoffs/22d-play-acceptance.md) adds
+saved-world retries, teardown and [connected isolation](../play-acceptance.md).
+Full REQ-22 stays NOT_RUN pending [BL-22C-UI-01](../backlog.md#deferred-items).
 
 M06g adds [shared character authoring](../character-authoring.md), saved
 pose capture and the measured 32-actor profile. The [handoff](../handoffs/M06g-character-acceptance.md)
@@ -190,13 +191,10 @@ lifetime cases retain their evidence under the
 [REQ-13](../handoffs/13e-runtime-scenes.md) and [REQ-12](../handoffs/12e-gltf-qualification.md)
 remain complete under current-machine scope and approved amendments.
 
-FeatureWorld has eighteen native cases, four saved entity IDs and 58 exercised
-CPU surfaces. External fixtures also cover the exporter, 47 terminal methods
-including configured export, and three GPU commands including optional terminal capture.
-Real source/geometry/texture/material/
-payload cases supplement owner/cache/job paths. The manifest and independent
-executable inventories, not this prose, define the actual mappings. Lua stays
-empty until bindings exist.
+[FeatureWorld](../featureworld.md) has 22 native cases and four saved entity
+IDs. The [qualification fixture](../featureworld-qualification.md) checks
+component, command and Lua mappings against the executable catalog. External
+fixtures cover connected gameplay, terminal processes, GPU work and exports.
 
 The current qualification profile is the Windows PC and retained WSL environment
 under [ADR 0010](../architecture/0010-current-machine-scope.md). Historical unsupported

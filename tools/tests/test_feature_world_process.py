@@ -68,7 +68,7 @@ def main():
         case_ids = manifest['featureworld']['case_ids']
         assert catalog['suites'] == {'featureworld': case_ids}
         assert catalog['cases'] == ['foundation', 'intentional-failure', *case_ids]
-        assert len(set(case_ids)) == 21
+        assert len(set(case_ids)) == 22
         mapped = []
         external = []
         for category in ('components', 'commands', 'lua_api'):
@@ -98,8 +98,9 @@ def main():
             'lua.physics.impulse', 'lua.physics.teleport', 'lua.physics.kinematic-target',
             'lua.physics.raycast', 'lua.physics.overlap-sphere', 'lua.physics.overlap-box',
             'lua.physics.remove-body', 'lua.physics.create-body',
-            'lua.prefab.spawn', 'lua.entity.destroy',
+            'lua.prefab.spawn', 'lua.entity.destroy', 'lua.combat-rule',
         }
+        assert 'lua.combat-rule' in external and 'terminal.scene.physics' in mapped
         summary['mapped_surfaces'] = mapped
         summary['external_surfaces'] = external
         source_paths = [Path('FeatureWorld.sharkproject'), Path('scenes/FeatureWorld.sharkscene')]
@@ -123,7 +124,7 @@ def main():
             assert first['project_id'] == '20000000-0000-4000-8000-000000000001'
             assert first['scene_id'] == '20000000-0000-4000-8000-000000000003'
             assert [case['id'] for case in first['cases']] == case_ids
-            assert [case['final_revision']['value'] for case in first['cases']] == [4, 11, 7, 6, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+            assert [case['final_revision']['value'] for case in first['cases']] == [4, 11, 7, 6] + [4] * 18
             for case in first['cases']:
                 assert case['status'] == 'PASS' and case['failure'] is None
                 assert case['ticks_completed'] == 3 and case['assertions'] >= 10
@@ -143,6 +144,7 @@ def main():
                 assert (project / path).read_bytes() == original[path.as_posix()], 'Input fixture was modified'
             call('missing-project-option', ['--case', 'featureworld', '--workspace', str(scratch)], 2)
             call('missing-workspace-option', ['--case', 'featureworld', '--project', str(project_file)], 2)
+            call('missing-play-workspace', ['--case', 'featureworld.play-lifecycle', '--project', str(project_file)], 2)
             call('project-with-foundation', ['--project', str(project_file)], 2)
             call('workspace-with-foundation', ['--workspace', str(scratch)], 2)
             call('unknown-feature-case', ['--case', 'featureworld.future', '--project', str(project_file)], 2)
@@ -157,7 +159,8 @@ def main():
             for case_id in ('featureworld.persistence', 'featureworld.asset-identity',
                             'featureworld.asset-import', 'featureworld.asset-jobs',
                             'featureworld.asset-pipeline', 'featureworld.render-components',
-                            'featureworld.client-export', 'featureworld.prefab-workflows'):
+                            'featureworld.client-export', 'featureworld.prefab-workflows',
+                            'featureworld.play-lifecycle'):
                 assert failures[case_id]['failure']['phase'] == 'tick'
             assert failures['featureworld.gltf-source']['status'] == 'PASS'
             assert failures['featureworld.gltf-source']['failure'] is None

@@ -231,6 +231,19 @@ if(TARGET EngineStorage)
     add_test(NAME shark.server.region-process COMMAND ServerMovementTests "[server-region-process]" --rng-seed 1337)
     set_tests_properties(shark.server.region-process PROPERTIES LABELS "cpu;server;physics;script;process;integration" TIMEOUT 120)
     if(TARGET EngineTools)
+        add_executable(PlayAcceptanceTests play_acceptance_tests.cpp
+            ../editor/physics_panel.cpp ../editor/project_session.cpp ../editor/console_log.cpp)
+        target_link_libraries(PlayAcceptanceTests PRIVATE EngineTools EngineStorage
+            nlohmann_json::nlohmann_json Catch2::Catch2WithMain)
+        target_compile_definitions(PlayAcceptanceTests PRIVATE
+            SHARK_NETWORK_FIXTURE_DIRECTORY="${PROJECT_SOURCE_DIR}/tests/fixtures/network"
+            SHARK_MOVEMENT_SCRATCH="${CMAKE_CURRENT_BINARY_DIR}/play-scratch")
+        shark_configure_target(PlayAcceptanceTests)
+        shark_classify_target(PlayAcceptanceTests test)
+        add_test(NAME shark.server.play-acceptance COMMAND PlayAcceptanceTests "[play-acceptance]" --rng-seed 1337)
+        set_tests_properties(shark.server.play-acceptance PROPERTIES LABELS "cpu;editor;server;physics;integration"
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" TIMEOUT 60)
+
         add_executable(SeamlessWorldTests seamless_world_tests.cpp)
         target_link_libraries(SeamlessWorldTests PRIVATE EngineTools EngineStorage Catch2::Catch2WithMain)
         if(WIN32)

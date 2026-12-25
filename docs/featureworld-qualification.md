@@ -18,9 +18,8 @@ import/cache operations in the seventh native FeatureWorld case. 11c extends it
 to 40 CPU scene surfaces and one external GPU command with six job operations in
 the eighth native case. It exercises real private-worker imports, pending-work
 deduplication, progress, owner-side publication, cancellation before/after commit,
-retained outcomes, explicit retry and closed admission. Lua remains empty until
-real bindings land. New surfaces extend their actual cases, independent inventory
-and manifest together.
+retained outcomes, explicit retry and closed admission. New surfaces extend
+their actual cases, independent inventory and manifest together.
 
 11d adds a ninth connected asset-pipeline case while retaining those forty CPU
 surfaces. It carries one saved scene reference through asynchronous imports,
@@ -92,7 +91,13 @@ export processes and package controls. The independent audit checks that externa
 mapping separately from the 56 in-process surfaces and two GPU surfaces. It
 preserves the 17 saved cases and does not treat CPU export as GPU qualification.
 
-The fixture runs all seventeen saved-world cases through the public supervisor, then
+22d brings the audit up to date through the [play lifecycle](play-acceptance.md).
+It checks the rigid body, script, prefab and play mappings, including Lua.
+Server combat rules and connected gameplay retain separate fixtures. Disabled
+profiles still need their named CTest declarations. The play mappings require
+the Editor, terminal, saved-world and two-client checks.
+
+The fixture runs all 22 saved-world cases through the public supervisor, then
 the intentional failing assertion through the same executable/result path. It
 compares stdout with create-only published results, native results and every
 artifact's bytes/hash. Failure remains exit 1 with the original case, phase,

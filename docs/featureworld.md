@@ -1,7 +1,11 @@
 # Saved FeatureWorld
 
+22d adds `featureworld.play-lifecycle`. A scratch copy gets a scripted dynamic
+cube and an unsaved rename. See [play acceptance](play-acceptance.md) for
+the two offline sessions and the separate connected-world check.
+
 21e extends `featureworld.prefab-instances` with the production source-to-Core
-runtime value bridge. The catalog remains at 21 cases. Connected repeated
+runtime value bridge. Connected repeated
 contact/owner lifetimes and actual GPU cleanup use the separate
 [prefab acceptance](prefab-acceptance.md) fixtures.
 
@@ -88,10 +92,12 @@ owner causes explicit failure. Copy the two source files to a writable project
 root when testing from a read-only checkout. Run from any current directory by
 passing explicit paths. There is no compiled-in checkout or fixture location.
 
-`--case featureworld` selects all twenty cases in catalog order. Each concrete ID
-also selects one case. Supply `--workspace EXISTING_DIRECTORY` for the suite or
-persistence/asset-identity/asset-import/asset-jobs/asset-pipeline/render-components/client-export case. Each creates a unique child with its own
-project/scenes and remove their known files on exit. Input source bytes are
+`--case featureworld` selects all 22 cases in catalog order. Each concrete ID
+also selects one case. Supply `--workspace EXISTING_DIRECTORY` for the suite
+and for individual cases that write scratch data. These include persistence,
+asset identity, imports, jobs, the asset pipeline, render components, client
+export, prefab workflows and play lifecycle. Each creates a unique child and
+removes its own known files on exit. Input source bytes are
 preserved. A failed cleanup leaves inspectable remnants; it cannot delete the
 caller-selected parent. Generated results belong under ignored `out/` or `build/`.
 
@@ -114,16 +120,19 @@ caller-selected parent. Generated results belong under ignored `out/` or `build/
 | `featureworld.prepared-content` | Built-in cube/plane topology, prepared saved hierarchy/camera/global anchor, shared mesh ownership across deletion/reload, imported triangle/material factors and mirrored hierarchy, missing-asset and corrupt replacement rejection with unchanged authoring owner |
 | `featureworld.scene-extraction` | Revisioned prepared-scene extraction, camera projection/view, independent reflected cube bounds/normals, local origin and global anchor, perspective/orthographic culling, hidden invalid references and retained snapshots through reload |
 | `featureworld.client-export` | Startup scene/camera preparation, exact project identity, independently expected saved entities/hierarchy/global anchor, owned bytes/digest, complete built-in loading, repeatability, wrong-project/camera and stale-revision rejection with unchanged source/history/cache |
+| `featureworld.rigid-bodies` | Prepared physics settings, native gravity, filtering, sensor contacts and unchanged authored state |
 | `featureworld.prefab-instances` | Independent instance IDs and local references, simple overrides, source metadata, shared history, fresh handle generations, exact retained replay and source reopen on a separate authored owner |
 | `featureworld.script-spawning` | Explicit trusted grant, queued Lua spawn/replay, complete transform/body initialization, deferred self destruction and owned native/script lifecycle receipts |
 | `featureworld.prefab-workflows` | Shared source capture/publication, frozen ID preparation, retained instantiation/replay, one history group and independent source/Scene persistence |
+| `featureworld.play-lifecycle` | Failed script initialization, dirty edit, two fresh runtimes, frozen pause, single step, exact retries, script and body teardown, preserved source and history |
 
 Every case receives a fresh owner from the same saved baseline. Functional work
 occurs at tick zero; subsequent fixed ticks check stable identity/entity counts.
 The fixture has no input actions and performs no RNG draws. Seed/rate/tick
 context remains explicit in results; foundation cases separately exercise input
-and seeded data. At three ticks, initial revision values are 4 and final values
-are 4, 11, 7, 6, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4 and 4. Persistence and render-components
+and seeded data. At three ticks, all initial revisions are 4. Commands,
+batches-history and retries finish at 11, 7 and 6 respectively. All other
+cases finish at revision 4. Persistence and render-components
 finish with fresh incarnations. The MeshRenderer reference is
 `00000000-0000-4000-8000-000000000013`, built-in cube mesh zero, visible.
 The component case still deliberately changes it to unresolved asset

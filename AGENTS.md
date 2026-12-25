@@ -54,12 +54,17 @@ native interactive checks to [BL-20D-UI-01](docs/backlog.md#deferred-items) and
 authorized 20e; unperformed checks remain NOT_RUN and full REQ-20 stays NOT_RUN.
 Preserve prior evidence and failures.
 
-**Current handoff: [22c, offline play controls](docs/handoffs/22c-play-controls.md).**
+**Current handoff: [22d, play acceptance](docs/handoffs/22d-play-acceptance.md).**
+Follow the [acceptance procedure](docs/play-acceptance.md). Keep offline
+controls local to the play session. Connected ticks, prediction, replication
+and explicit recovery proceed independently. Full REQ-22 stays NOT_RUN for
+[BL-22C-UI-01](docs/backlog.md#deferred-items). Assignment 23 covers input
+actions and the minimal runtime HUD. Manual UI testing stays paused.
+
+The [22c handoff](docs/handoffs/22c-play-controls.md) remains applicable.
 Follow the [completion contract](docs/physics-preview.md#completion-and-recovery).
 Current status and original receipts have distinct lifetimes. Preserve the
 owner's admission signal, exact pending input and scoped Stop recovery.
-22d covers connected acceptance. Manual UI checks remain deferred under
-[BL-22C-UI-01](docs/backlog.md#deferred-items). Full REQ-22 stays NOT_RUN.
 
 The [22b handoff](docs/handoffs/22b-play-timing.md) remains applicable.
 Follow [ADR 0078](docs/architecture/0078-offline-play-timing.md). The retained
@@ -725,8 +730,8 @@ Update [requirements/API coverage](docs/coverage/README.md) with behavior. Each
 supported component, command and Lua entry maps to actual tests and FeatureWorld
 cases or a justified external fixture. Extend real cases, independent expected
 state and mappings together. Keep saved source/IDs stable; runner persistence
-uses an explicit scratch parent through ProjectFiles. Lua remains empty until its
-owner lands. Isolated network/storage/platform/GPU fixtures remain separate.
+uses an explicit scratch parent through ProjectFiles. Map actual Lua bindings
+and preserve separate network, storage, platform and GPU fixtures.
 MMOWorld in M09, not Tetris or a static scene, qualifies the MMO reference module.
 
 Follow [storage retention](docs/building.md#storage-retention). Reuse one active

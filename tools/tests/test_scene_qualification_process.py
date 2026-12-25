@@ -37,12 +37,52 @@ SCENE_SURFACES = {
     'content.mesh.prepare', 'content.scene.prepare', 'content.gltf-scene.prepare',
     'scene.render.extract', 'content.client-export',
 }
-GPU_SURFACES = {'tools.scene-runner.gpu', 'graphics.scene.render', 'terminal.scene.capture'}
+PLAY_SURFACES = {'physics.authoring-preview', 'terminal.scene.physics'}
+SCENE_CASES = {
+    'component.rigid-body': 'featureworld.rigid-bodies',
+    'command.set-rigid-body': 'featureworld.rigid-bodies',
+    'component.script': 'featureworld.components',
+    'command.set-script': 'featureworld.components',
+    'content.prefab.prepare': 'featureworld.prefab-instances',
+    'authoring.instantiate-prefab': 'featureworld.prefab-instances',
+    'tools.prefab-authoring': 'featureworld.prefab-workflows',
+    'terminal.scene.physics': 'featureworld.play-lifecycle',
+}
+SCENE_SURFACES.update(SCENE_CASES)
+LUA_CASES = {
+    **dict.fromkeys((
+        'lua.api-version', 'lua.entity.name', 'lua.entity.position', 'lua.entity.camera-near',
+        'lua.entity.set-name', 'lua.time.tick', 'lua.time.delta', 'lua.log.info', 'lua.math.clamp',
+    ), 'featureworld.components'),
+    **dict.fromkeys((
+        'lua.physics.velocity', 'lua.physics.set-velocity', 'lua.physics.force', 'lua.physics.impulse',
+        'lua.physics.teleport', 'lua.physics.kinematic-target', 'lua.physics.raycast',
+        'lua.physics.overlap-sphere', 'lua.physics.overlap-box', 'lua.physics.remove-body',
+        'lua.physics.create-body',
+    ), 'featureworld.rigid-bodies'),
+    'lua.prefab.spawn': 'featureworld.script-spawning',
+    'lua.entity.destroy': 'featureworld.script-spawning',
+}
+GAMEPLAY_SURFACES = {
+    'server.combat.reconnect': 'shark.server.gameplay-lifecycle',
+    'server.combat.active-entities': 'shark.server.gameplay-lifecycle',
+    'net.combat.client': 'shark.core.combat-client',
+    'script.contacts.owned-dispatch': 'shark.core.script-runtime',
+    'script.entity.host-lifecycle': 'shark.core.script-runtime',
+    'server.combat.submit': 'shark.server.combat',
+    'combat.rules.evaluate': 'shark.core.combat-rules',
+    'net.movement.prediction': 'shark.core.movement-prediction',
+    'net.replica.presentation': 'shark.core.net-interpolation',
+    'server.movement.submit': 'shark.server.movement',
+}
+GPU_SURFACES = {'tools.scene-runner.gpu', 'graphics.scene.render', 'terminal.scene.capture',
+                'graphics.prefab-lifetimes'}
 EXPORT_SURFACES = {'content.client-export.package'}
 TERMINAL_SURFACES = {
     'terminal.protocol.discover', 'terminal.schema.components', 'terminal.project.open',
     'terminal.project.status', 'terminal.project.close', 'terminal.scene.query',
     'terminal.scene.inspect', 'terminal.scene.continue',
+    'terminal.scene.cell.prepare', 'terminal.scene.cell.export', 'terminal.cell.inspect',
 }
 TERMINAL_EDITING_SURFACES = {
     'terminal.project.create', 'terminal.scene.preview', 'terminal.scene.mutate',
@@ -59,6 +99,7 @@ TERMINAL_IMPORT_SURFACES = {
     'terminal.asset.cache.prune', 'terminal.asset.cache.clear', 'terminal.asset.cache.recover',
     'terminal.asset.jobs.submit', 'terminal.asset.jobs.list', 'terminal.asset.jobs.cancel',
     'terminal.asset.jobs.drain', 'terminal.asset.jobs.take', 'terminal.asset.jobs.close',
+    'terminal.character.prepare',
 }
 TERMINAL_SURFACES |= TERMINAL_IMPORT_SURFACES
 TERMINAL_EXECUTION_SURFACES = {'terminal.scene.run', 'terminal.scene.export'}
@@ -84,6 +125,8 @@ FEATUREWORLD_CASES = [
     'featureworld.gltf-source', 'featureworld.gltf-geometry', 'featureworld.gltf-textures',
     'featureworld.gltf-assets', 'featureworld.render-components', 'featureworld.prepared-content',
     'featureworld.scene-extraction', 'featureworld.client-export',
+    'featureworld.rigid-bodies', 'featureworld.prefab-instances', 'featureworld.script-spawning',
+    'featureworld.prefab-workflows', 'featureworld.play-lifecycle',
 ]
 
 
@@ -106,9 +149,25 @@ def audit(manifest, cpu, gpu, registered, declared):
           and len(gpu_ids) == len(set(gpu_ids)), 'Invalid device-free GPU catalog')
     surfaces = manifest['implemented_surface']
     actual = {e['id'] for category in ('components', 'commands') for e in surfaces[category]}
-    check(actual == SCENE_SURFACES | GPU_SURFACES | EXPORT_SURFACES | TERMINAL_SURFACES,
+    check(actual == SCENE_SURFACES | GPU_SURFACES | EXPORT_SURFACES | TERMINAL_SURFACES | GAMEPLAY_SURFACES.keys(),
           'Public surface/exercised inventory drift')
-    check(not surfaces['lua_api'], 'Lua needs actual binding exercises before coverage is claimed')
+    check({e['id'] for e in surfaces['lua_api']} == LUA_CASES.keys() | {'lua.combat-rule'},
+          'Lua binding inventory drift')
+    check({e['id'] for entries in surfaces.values() for e in entries
+           if 'featureworld.play-lifecycle' in e.get('featureworld_cases', [])} == PLAY_SURFACES,
+          'Play lifecycle coverage drift')
+    # These tests share CMake target guards with the respective profile markers.
+    # A disabled target still needs its literal CTest declaration below.
+    server_tests = {'shark.server.movement', 'shark.server.combat', 'shark.server.gameplay-lifecycle'}
+    other_profile = {}
+    if 'shark.storage.store' not in registered:
+        other_profile.update(dict.fromkeys(GAMEPLAY_SURFACES, server_tests))
+        other_profile['lua.combat-rule'] = {'shark.server.combat'}
+        other_profile['terminal.scene.physics'] = {'shark.server.play-acceptance'}
+    if 'shark.editor.dependencies' not in registered:
+        other_profile.setdefault('terminal.scene.physics', set()).add('shark.editor.gui-adapter')
+    if 'shark.client.offscreen-cli' not in registered:
+        other_profile['graphics.prefab-lifetimes'] = {'shark.client.scene-render-cli'}
     rows = []
     covered = set()
     for category, entries in surfaces.items():
@@ -127,13 +186,43 @@ def audit(manifest, cpu, gpu, registered, declared):
                       and 'tools/tests/test_authoring_workflow_process.py' in entry['test_sources']
                       and 'examples/terminal_authoring.py' in entry['fixtures'],
                       'Connected terminal method mapping drift')
-            if category in ('components', 'commands'):
-                check(set(tests) <= registered, 'Public scene surface lacks tests in this profile: ' + entry['id'])
+            if category in ('components', 'commands', 'lua_api'):
+                check(set(tests) - registered <= other_profile.get(entry['id'], set()),
+                      'Public scene surface lacks tests in this profile: ' + entry['id'])
             check(set(entry.get('gpu_case_ids', [])) <= set(gpu_ids), 'Unknown native GPU case: ' + entry['id'])
             mapped = entry.get('featureworld_cases', [])
             if entry['id'] in SCENE_SURFACES:
                 check(mapped, 'Exercised surface lost its FeatureWorld mapping: ' + entry['id'])
                 covered.update(mapped)
+            if entry['id'] in SCENE_CASES:
+                check(mapped == [SCENE_CASES[entry['id']]], 'Scene case drift: ' + entry['id'])
+            if entry['id'] in PLAY_SURFACES:
+                check(mapped == ['featureworld.play-lifecycle']
+                      and {'shark.tools.featureworld', 'shark.tools.featureworld-process',
+                           'shark.server.play-acceptance', 'shark.tools.authoring-editing-process',
+                           'shark.editor.physics'} <= set(tests)
+                      and 'tools/tests/test_authoring_editing_process.py' in entry['test_sources'],
+                      'Play lifecycle fixture drift: ' + entry['id'])
+            if entry['id'] in LUA_CASES:
+                case = LUA_CASES[entry['id']]
+                owner = ('shark.core.runtime-spawning' if case == 'featureworld.script-spawning'
+                         else 'shark.core.script-runtime')
+                check(mapped == [case] and {owner, 'shark.tools.featureworld-process'} <= set(tests),
+                      'Lua binding exercise drift: ' + entry['id'])
+                covered.update(mapped)
+            if entry['id'] == 'lua.combat-rule':
+                check(not mapped and entry.get('external_fixture_reason', '').strip()
+                      and {'shark.core.combat-rules', 'shark.server.combat'} <= set(tests),
+                      'Combat Lua fixture drift')
+            if entry['id'] in GAMEPLAY_SURFACES:
+                check(not mapped and entry.get('external_fixture_reason', '').strip()
+                      and GAMEPLAY_SURFACES[entry['id']] in tests,
+                      'Gameplay fixture drift: ' + entry['id'])
+            if entry['id'] == 'graphics.prefab-lifetimes':
+                check(not mapped and not entry.get('gpu_case_ids')
+                      and entry.get('external_fixture_reason', '').strip()
+                      and {'shark.client.scene-render-cli', 'shark.tooling.scene-render-smoke'} <= set(tests),
+                      'Prefab GPU fixture drift')
             if entry['id'] == 'tools.scene-runner.gpu':
                 check(not mapped and set(entry.get('gpu_case_ids', [])) == set(gpu_ids)
                       and entry.get('external_fixture_reason', '').strip(), 'GPU external fixture drift')
@@ -256,6 +345,7 @@ def main():
         summary['external_gpu_surfaces'] = sorted(GPU_SURFACES)
         summary['external_export_surfaces'] = sorted(EXPORT_SURFACES)
         summary['external_terminal_surfaces'] = sorted(TERMINAL_SURFACES)
+        summary['external_gameplay_surfaces'] = sorted(GAMEPLAY_SURFACES)
         summary['source_sha256'] = {name: scene_runner.sha(ROOT/name) for name in (
             'docs/coverage/requirements.json', 'assets/FeatureWorld/FeatureWorld.sharkproject',
             'assets/FeatureWorld/scenes/FeatureWorld.sharkscene')}
@@ -264,8 +354,15 @@ def main():
             'stale-test': lambda m: m['implemented_surface']['commands'][1]['test_ids'].append('shark.unknown.fixture'),
             'duplicate-test': lambda m: m['implemented_surface']['commands'][1]['test_ids'].append(m['implemented_surface']['commands'][1]['test_ids'][0]),
             'missing-test': lambda m: m['implemented_surface']['commands'][1].update(test_ids=[]),
-            'stale-gpu-case': lambda m: m['implemented_surface']['commands'][0].update(gpu_case_ids=['gpu.unknown']),
-            'missing-gpu-reason': lambda m: m['implemented_surface']['commands'][0].pop('external_fixture_reason'),
+            'stale-gpu-case': lambda m: next(entry for entry in m['implemented_surface']['commands']
+                if entry['id'] == 'tools.scene-runner.gpu').update(gpu_case_ids=['gpu.unknown']),
+            'missing-gpu-reason': lambda m: next(entry for entry in m['implemented_surface']['commands']
+                if entry['id'] == 'tools.scene-runner.gpu').pop('external_fixture_reason'),
+            'missing-play-acceptance': lambda m: next(entry for entry in m['implemented_surface']['features']
+                if entry['id'] == 'physics.authoring-preview')['test_ids'].remove('shark.server.play-acceptance'),
+            'stale-play-case': lambda m: next(entry for entry in m['implemented_surface']['commands']
+                if entry['id'] == 'terminal.scene.physics').update(featureworld_cases=['featureworld.rigid-bodies']),
+            'missing-lua-binding': lambda m: m['implemented_surface']['lua_api'].pop(),
             'missing-scene-mapping': lambda m: m['implemented_surface']['components'][0].update(featureworld_cases=[]),
             'missing-fixture': lambda m: m['implemented_surface']['components'][0]['fixtures'].append('assets/FeatureWorld/missing.fixture'),
             'missing-connected-workflow': lambda m: next(

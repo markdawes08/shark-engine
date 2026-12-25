@@ -543,7 +543,7 @@
       "planned_fixture": "FeatureWorld/PlayLifecycle, PlayStopStateIsolation, PauseSingleTick and AgentPlayControls fixtures.",
       "verification": {
         "status": "NOT_RUN",
-        "reason": "22a adds a checked offline play lifecycle over the existing shared preview. Editor adapter and terminal fixtures cover fresh runtime identity, unsaved source preservation, explicit authored Save, repeated teardown and failed initialization. 22b shares one offline scheduler, sequenced pause, resume, timed polling and single stepping. 22c checks discovery, completion, a shared control sequence and lost reply recovery. Full REQ-22 remains NOT_RUN pending 22d acceptance and BL-22C-UI-01. See docs/handoffs/22c-play-controls.md."
+        "reason": "22a adds a checked offline play lifecycle over the existing shared preview. Editor adapter and terminal fixtures cover fresh runtime identity, unsaved source preservation, explicit authored Save, repeated teardown and failed initialization. 22b shares one offline scheduler, sequenced pause, resume, timed polling and single stepping. 22c checks discovery, completion, a shared control sequence and lost reply recovery. 22d connects saved FeatureWorld play to lifecycle checks and verifies ongoing server ticks, prediction, replica presentation and reconnect alongside offline controls. Full REQ-22 remains NOT_RUN pending manual Editor interaction under BL-22C-UI-01. See docs/handoffs/22d-play-acceptance.md."
       }
     },
     {
@@ -3957,6 +3957,9 @@
           "REQ-15"
         ],
         "test_ids": [
+          "shark.tools.featureworld",
+          "shark.tools.featureworld-process",
+          "shark.server.play-acceptance",
           "shark.tools.authoring-import-process",
           "shark.editor.physics",
           "shark.editor.inspector",
@@ -3965,6 +3968,9 @@
           "shark.tools.authoring-protocol-process"
         ],
         "test_sources": [
+          "tests/feature_world_tests.cpp",
+          "tools/tests/test_feature_world_process.py",
+          "tests/play_acceptance_tests.cpp",
           "tools/tests/test_authoring_import_process.py",
           "tests/editor_physics_tests.cpp",
           "tests/editor_gizmo_gui_tests.cpp",
@@ -3974,6 +3980,9 @@
           "tools/tests/test_authoring_protocol_process.py"
         ],
         "fixtures": [
+          "engine_tools/src/feature_world.cpp",
+          "tests/server_gameplay_fixture.hpp",
+          "docs/play-acceptance.md",
           "docs/architecture/0077-offline-play-lifecycle.md",
           "docs/architecture/0078-offline-play-timing.md",
           "tests/fixtures/play_controls.json",
@@ -3981,9 +3990,8 @@
           "docs/physics-acceptance.md",
           "docs/architecture/0049-editor-physics-preview.md"
         ],
-        "fixture_reason": "The retained project owner captures a fresh prepared runtime Scene with frozen client assets and bounded native physics. Portable editor adapters and real terminal pipes independently check gravity, trigger enter/removal exit, bounded queries, original operation replay, stale/expired scopes, source/history/file preservation, stop/restart and close/reopen cleanup. 22a checks VM, pose and contact reset across fresh runtime Scenes and verifies cleanup after a failed destroy callback. 22b checks blocked time, bounded catch-up, paused single step, pose continuity on resume and session-owned timing. 22c checks the shared trace, headless ImGui controls, prepublication errors and lost Start, step and Stop replies. Inspector fixtures check all body fields, atomic pose/settings edits, validation, undo/redo and saved-state restoration.",
-        "external_fixture_reason": "Preview protocol, shared offline scheduling and project writer lifetime require shared-owner/process fixtures. The existing FeatureWorld rigid-body case qualifies Core physics and source/runtime separation without a duplicate case. Both-GPU fixed readbacks and actual physics controls/body-setting terminal/native return now pass under current-machine scope; docs/handoffs/18e-editor-physics-preview.md records full REQ-18 closure, common-control reuse and exact remaining independent 16/17 native omissions. CPU passes alone are not GPU qualification.",
-        "featureworld_cases": []
+        "fixture_reason": "The retained project owner captures a fresh prepared runtime Scene with frozen client assets and bounded native physics. Portable editor adapters and real terminal pipes independently check gravity, trigger enter/removal exit, bounded queries, original operation replay, stale/expired scopes, source/history/file preservation, stop/restart and close/reopen cleanup. 22a checks VM, pose and contact reset across fresh runtime Scenes and verifies cleanup after a failed destroy callback. 22b checks blocked time, bounded catch-up, paused single step, pose continuity on resume and session-owned timing. 22c checks the shared trace, headless ImGui controls, prepublication errors and lost Start, step and Stop replies. Inspector fixtures check all body fields, atomic pose/settings edits, validation, undo/redo and saved-state restoration. 22d runs FeatureWorld play with a dirty body and script, failed initialization, exact retries and restart. A separate two-client loopback fixture drives the Editor adapter during live prediction, snapshot delivery and recovery.",
+        "featureworld_cases": ["featureworld.play-lifecycle"]
       }
     ],
     "components": [
@@ -7480,6 +7488,9 @@
           "REQ-20"
         ],
         "test_ids": [
+          "shark.tools.featureworld",
+          "shark.tools.featureworld-process",
+          "shark.server.play-acceptance",
           "shark.tools.authoring-import-process",
           "shark.tools.authoring-editing-process",
           "shark.tools.authoring-protocol-process",
@@ -7487,6 +7498,9 @@
           "shark.editor.gui-adapter"
         ],
         "test_sources": [
+          "tests/feature_world_tests.cpp",
+          "tools/tests/test_feature_world_process.py",
+          "tests/play_acceptance_tests.cpp",
           "tools/tests/test_authoring_import_process.py",
           "tools/tests/test_authoring_editing_process.py",
           "tools/tests/test_authoring_protocol_process.py",
@@ -7495,6 +7509,9 @@
           "tests/editor_gizmo_gui_tests.cpp"
         ],
         "fixtures": [
+          "engine_tools/src/feature_world.cpp",
+          "tests/server_gameplay_fixture.hpp",
+          "docs/play-acceptance.md",
           "docs/architecture/0077-offline-play-lifecycle.md",
           "docs/architecture/0078-offline-play-timing.md",
           "tests/fixtures/play_controls.json",
@@ -7502,9 +7519,8 @@
           "docs/physics-preview.md",
           "docs/physics-debug-inspection.md"
         ],
-        "fixture_reason": "Actual public terminal pipes discover and exercise status/start/step/remove/query/stop and bounded physics body, ray and overlap inspection over saved project copies, independent expected geometry/filter and gravity/contact values, original receipts and source/history/file isolation. 22a verifies distinct authored and runtime revisions, authored Save during play, metadata token preservation and exact Stop replay. 22b checks timed operation replay, clock regression, pause and resume, exact script ticks and batch failure progress. 22c uses the same expected trace as the Editor and checks discovery, controls, synchronous completion, rejected requests and Stop summaries. Editor adapter and pure projection tests cover shared observations, lifecycle fencing, collider/query wire geometry and clipping; an actual WorkspacePanel/ImGui fixture exercises the controls and produced draw data.",
-        "external_fixture_reason": "Real redirected terminal output, lost-reply reconciliation and project owner teardown require process fixtures. Existing FeatureWorld physics covers Core behavior. These process cases exercise offline play on isolated copies with client presentation Lua and a real project writer.",
-        "featureworld_cases": []
+        "fixture_reason": "Actual public terminal pipes discover and exercise status/start/step/remove/query/stop and bounded physics body, ray and overlap inspection over saved project copies, independent expected geometry/filter and gravity/contact values, original receipts and source/history/file isolation. 22a verifies distinct authored and runtime revisions, authored Save during play, metadata token preservation and exact Stop replay. 22b checks timed operation replay, clock regression, pause and resume, exact script ticks and batch failure progress. 22c uses the same expected trace as the Editor and checks discovery, controls, synchronous completion, rejected requests and Stop summaries. Editor adapter and pure projection tests cover shared observations, lifecycle fencing, collider/query wire geometry and clipping; an actual WorkspacePanel/ImGui fixture exercises the controls and produced draw data. 22d runs FeatureWorld play with a dirty body and script, failed initialization, exact retries and restart. A separate two-client loopback fixture drives the Editor adapter during live prediction, snapshot delivery and recovery.",
+        "featureworld_cases": ["featureworld.play-lifecycle"]
       }
     ],
     "lua_api": [
@@ -7595,7 +7611,8 @@
       "featureworld.rigid-bodies",
       "featureworld.prefab-instances",
       "featureworld.script-spawning",
-      "featureworld.prefab-workflows"
+      "featureworld.prefab-workflows",
+      "featureworld.play-lifecycle"
     ],
     "case_source": "engine_tools/src/feature_world.cpp"
   }

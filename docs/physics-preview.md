@@ -2,7 +2,9 @@
 
 [22a](architecture/0077-offline-play-lifecycle.md) uses this owner for
 [offline play](roadmap/play-mode-plan.md). The terminal and Editor share
-one session per open project.
+one session per open project. [22d acceptance](play-acceptance.md) checks
+restart and source preservation. The server clock, prediction and replica
+stream continue independently through local pause, step and teardown.
 
 [20d physics inspection and debug display](physics-debug-inspection.md) extends this same preview with fenced body and spatial observations.
 

@@ -112,3 +112,11 @@ their later owners.
 independently reviewed surface coverage, CTest registrations and published
 success/failure artifacts are checked together. Declarations for another profile
 do not establish execution or GPU qualification. No public API or format changes.
+
+## 22d amendment
+
+Append `featureworld.play-lifecycle` to the version 1 catalog. Running it
+requires an explicit workspace for the writable project copy. Keep the
+saved fixture and result format stable. The [connected check](../play-acceptance.md)
+links Server and Editor owners only in a test executable so the runner
+continues to work in a Tools-only build.

@@ -34,7 +34,7 @@
 namespace shark::tools {
 namespace {
 namespace fs = std::filesystem;
-constexpr std::array<std::string_view, 21> case_ids{
+constexpr std::array<std::string_view, 22> case_ids{
     "featureworld.components",       "featureworld.commands",
     "featureworld.batches-history",  "featureworld.retries",
     "featureworld.persistence",      "featureworld.asset-identity",
@@ -45,7 +45,7 @@ constexpr std::array<std::string_view, 21> case_ids{
     "featureworld.prepared-content", "featureworld.scene-extraction",
     "featureworld.client-export",    "featureworld.rigid-bodies",
     "featureworld.prefab-instances", "featureworld.script-spawning",
-    "featureworld.prefab-workflows"};
+    "featureworld.prefab-workflows", "featureworld.play-lifecycle"};
 
 // Short circuit only inside trusted native cases. Public failures remain Results
 // with their original operation/entity/path context, including sticky assertions.
@@ -431,7 +431,8 @@ struct Scratch {
              {"scenes/FeatureWorld.sharkscene", "FeatureWorld.sharkproject", "one.txt",
               "one.txt.sharkasset", "moved/renamed.txt", "moved/renamed.txt.sharkasset", "moved",
               "dependency.txt", "dependency.txt.sharkasset", ".shark-development-cache",
-              ".shark-write.lock", "beacon.sharkprefab", "beacon.sharkprefab.sharkasset", "scenes"})
+              ".shark-write.lock", "beacon.sharkprefab", "beacon.sharkprefab.sharkasset", "scenes",
+              "scripts/play.lua", "scripts"})
             fs::remove(path / name, ignored);
         fs::remove(path, ignored);
     }
@@ -2554,8 +2555,29 @@ void prefab_instances(SceneRunContext& context) {
     unchanged(context, before);
 }
 
+using Json = nlohmann::json;
+struct ProjectCalls {
+    SceneRunContext& context;
+    AuthoringProtocol& host;
+    std::uint64_t correlation{};
+
+    Json operator()(std::string_view method, const Json& parameters = Json::object(),
+                    bool expected_failure = false) {
+        const auto reply = take(host.handle(Json{
+            {"jsonrpc", "2.0"},
+            {"protocol_version", authoring_protocol_version},
+            {"id", ++correlation},
+            {"method", method},
+            {"params", parameters}}.dump()));
+        const auto envelope = Json::parse(reply.json);
+        const auto* member = expected_failure ? "error" : "result";
+        require(context, reply.failed == expected_failure && envelope.contains(member),
+                "Unexpected shared authoring protocol outcome");
+        return envelope.at(member);
+    }
+};
+
 void prefab_workflows(SceneRunContext& context, const fs::path& parent) {
-    using Json = nlohmann::json;
     const auto before = take(context.owner().capture());
     const auto path =
         fs::canonical(parent) / ("shark-featureworld-" + take(generate_stable_id()).to_string());
@@ -2573,19 +2595,7 @@ void prefab_workflows(SceneRunContext& context, const fs::path& parent) {
                                          {}));
     }
     auto host = take(AuthoringProtocol::create(path));
-    std::uint64_t correlation = 0;
-    const auto call = [&](std::string_view method, const Json& parameters) {
-        const auto reply = take(host->handle(Json{
-            {"jsonrpc", "2.0"},
-            {"protocol_version", 1},
-            {"id", ++correlation},
-            {"method", method},
-            {"params", parameters}}.dump()));
-        const auto envelope = Json::parse(reply.json);
-        require(context, !reply.failed && envelope.contains("result"),
-                "Shared prefab protocol operation failed");
-        return envelope.at("result");
-    };
+    ProjectCalls call{context, *host};
     call("project.open", {{"path", "FeatureWorld.sharkproject"}});
     const auto status = call("project.status", Json::object());
     const auto capture = call("prefab.capture", {{"entity_id", branch().value().to_string()},
@@ -2655,6 +2665,164 @@ void prefab_workflows(SceneRunContext& context, const fs::path& parent) {
                         .source.document == document.document,
                 "Scene persistence changed the independent prefab source");
     }
+    unchanged(context, before);
+}
+
+void play_lifecycle(SceneRunContext& context, const fs::path& parent) {
+    const auto before = take(context.owner().capture());
+    require(context, !parent.empty() && fs::is_directory(parent),
+            "Play lifecycle needs an existing scratch parent");
+    const auto path =
+        fs::canonical(parent) / ("shark-featureworld-" + take(generate_stable_id()).to_string());
+    require(context, fs::create_directory(path), "Cannot create play lifecycle scratch");
+    Scratch scratch{path};
+    require(context,
+            fs::create_directory(path / "scenes") && fs::create_directory(path / "scripts"),
+            "Cannot create play source directories");
+    const auto project_path = take(ProjectPath::parse("FeatureWorld.sharkproject"));
+    const auto script_path = take(ProjectPath::parse("scripts/play.lua"));
+    auto scene = before.scene;
+    auto& actor = scene.entities.back();
+    actor.rigid_body = RigidBody{};
+    actor.rigid_body->motion = BodyMotion::dynamic_body;
+    actor.script = Script{"scripts/play.lua", true};
+    auto files = take(ProjectFiles::open(path));
+    const auto project_file = take(files->write_project(project_path, before.project, {}));
+    const auto scene_file = take(files->write_scene(before.project, scene, {}));
+    files.reset();
+
+    auto host = take(AuthoringProtocol::create(path));
+    ProjectCalls call{context, *host};
+    call("project.open", {{"path", "FeatureWorld.sharkproject"}});
+    const auto actor_id = other().value().to_string();
+    const auto mutation = call("scene.mutation_status");
+    const Json rename{{"type", "set_name"}, {"entity_id", actor_id}, {"name", "Unsaved cube"}};
+    call("scene.mutate", {{"mutation_id", mutation.at("next")},
+                          {"expected_revision", mutation.at("revision")},
+                          {"operation", {{"type", "command"}, {"command", rename}}}});
+    const auto source = call("project.status");
+    const auto history = call("scene.history");
+    const auto ledger = call("scene.mutation_status");
+    const Json inspect{{"entity_id", actor_id},
+                       {"fields", {"name", "transform", "rigid_body", "script"}}};
+    const auto authored = call("scene.inspect", inspect);
+    require(context,
+            source.at("dirty") == true && history.at("undo_entries") == 1 &&
+                authored.at("entities").at(0).at("name") == "Unsaved cube",
+            "Play needs the unsaved actor and its undo group");
+
+    const auto status = [&] { return call("scene.physics", {{"op", "status"}}); };
+    const auto idle = status();
+    Json start{{"op", "start"},
+               {"owner_scope", idle.at("owner_scope")},
+               {"expected_generation", idle.at("generation")},
+               {"expected_revision", source.at("revision")},
+               {"camera", root().value().to_string()},
+               {"target", {{"id", "play-lifecycle"}, {"side", "client"}}},
+               {"now_ns", "0"}};
+    const auto bad = call("text.write", {{"path", "scripts/play.lua"},
+                                         {"text", "function on_init() error('failed init') end"},
+                                         {"expected_revision", nullptr}});
+    const auto rejected = call("scene.physics", start, true).at("data");
+    require(context,
+            rejected.at("outcome_may_have_changed") == false &&
+                rejected.at("context").at("path") == "scripts/play.lua" && status() == idle,
+            "Failed script initialization consumed play ownership");
+    constexpr auto script = R"lua(local ticks = 0
+function on_init() shark.log.info(shark.entity.name()) end
+function on_fixed_update() ticks = ticks + 1 end
+function on_destroy() shark.log.info('ticks=' .. ticks) end
+)lua";
+    call("text.write", {{"path", "scripts/play.lua"},
+                        {"text", script},
+                        {"expected_revision", bad.at("revision")}});
+
+    Json previous_session = nullptr;
+    const auto& source_instance = source.at("revision").at("scene_instance");
+    auto previous_instance = source_instance;
+    for (int run = 0; run < 2; ++run) {
+        start["expected_generation"] = status().at("generation");
+        const auto started = call("scene.physics", start);
+        const auto& session = started.at("session_id");
+        const auto& instance = started.at("runtime_revision").at("scene_instance");
+        const auto live = status();
+        require(context,
+                session != previous_session && instance != source_instance &&
+                    instance != previous_instance && live.at("bodies") == 1 &&
+                    live.at("scripts") == 1 && started.at("tick") == "0" &&
+                    started.at("script_logs").at(0).at("message") == "Unsaved cube" &&
+                    call("scene.physics", start) == started,
+                "Start failed to isolate the dirty Scene or replay its original receipt");
+        previous_session = session;
+        previous_instance = instance;
+        const auto body = [&](const Json& receipt) {
+            const auto page =
+                call("scene.physics", {{"op", "query"},
+                                       {"session_id", session},
+                                       {"expected_tick", receipt.at("tick")},
+                                       {"expected_sequence", receipt.at("next_sequence")},
+                                       {"bodies_only", true}});
+            return page.at("entities").at(0).at("physics_body");
+        };
+        const auto initial = body(started);
+        require(context,
+                initial.at("pose").at("translation") == Json::array({-4, 0, 0}) &&
+                    initial.at("velocity").at("linear") == Json::array({0, 0, 0}),
+                "Start retained a simulated pose or velocity");
+        const auto paused = call("scene.physics", {{"op", "pause"},
+                                                   {"session_id", session},
+                                                   {"sequence", "1"},
+                                                   {"expected_tick", "0"},
+                                                   {"now_ns", "10000000"}});
+        const auto frozen = call("scene.physics", {{"op", "poll"},
+                                                   {"session_id", session},
+                                                   {"sequence", "2"},
+                                                   {"expected_tick", "0"},
+                                                   {"now_ns", "5000000000"},
+                                                   {"blocked", false}});
+        require(context,
+                paused.at("play_state") == "paused" && frozen.at("tick") == "0" &&
+                    frozen.at("executed") == 0 && body(frozen) == initial,
+                "Paused time changed the runtime body");
+        const Json single{{"op", "single_step"},
+                          {"session_id", session},
+                          {"sequence", "3"},
+                          {"expected_tick", "0"},
+                          {"now_ns", "6000000000"}};
+        const auto stepped = call("scene.physics", single);
+        require(context,
+                stepped.at("success") == true && stepped.at("executed") == 1 &&
+                    stepped.at("tick") == "1" && stepped.at("play_state") == "paused" &&
+                    call("scene.physics", single) == stepped &&
+                    body(stepped).at("pose").at("translation").at(1).get<double>() < 0,
+                "Paused single step or its replay failed to advance exactly once");
+        const Json stop{{"op", "stop"}, {"session_id", session}};
+        const auto stopped = call("scene.physics", stop);
+        const auto end = status();
+        require(context,
+                stopped.at("success") == true && stopped.at("tick") == "1" &&
+                    stopped.at("script_logs").at(0).at("message") == "ticks=1" &&
+                    stopped.at("script_errors").empty() &&
+                    stopped.at("teardown").at("error").is_null() &&
+                    call("scene.physics", stop) == stopped && end.at("active") == false &&
+                    end.at("bodies") == 0 && end.at("scripts") == 0 &&
+                    end.at("entity_count") == 0 && end.at("runtime_revision").is_null(),
+                "Stop lost the script teardown receipt or retained runtime owners");
+        require(context,
+                call("project.status") == source && call("scene.history") == history &&
+                    call("scene.mutation_status") == ledger &&
+                    call("scene.inspect", inspect) == authored,
+                "Play changed the authored Scene, dirty state, history or mutation ledger");
+    }
+    call("project.close", {{"unsaved", "discard"}, {"expected_revision", source.at("revision")}});
+    host.reset();
+    files = take(ProjectFiles::open(path));
+    require(context,
+            take(files->read_project(project_path)).revision == project_file.revision &&
+                take(files->read_scene(before.project, scene.scene)).revision ==
+                    scene_file.revision &&
+                take(files->read_text(script_path)).text == script,
+            "Play changed saved source bytes");
     unchanged(context, before);
 }
 } // namespace
@@ -2742,6 +2910,9 @@ std::vector<SceneRunCase> feature_world_cases(const fs::path& scratch_parent) {
                         break;
                     case 20:
                         prefab_workflows(context, scratch_parent);
+                        break;
+                    case 21:
+                        play_lifecycle(context, scratch_parent);
                         break;
                     default:
                         break;
