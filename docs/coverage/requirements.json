@@ -577,7 +577,7 @@
       "planned_fixture": "FeatureWorld/AudioSpatial, FeatureWorld/ScriptAudio, OfflineAudioMix, AudioVoiceLifetime and RealAudioDevice platform fixtures; offline success does not establish hardware playback.",
       "verification": {
         "status": "NOT_RUN",
-        "reason": "Audio integration is not implemented and real playback is unverified; owner assignment 24."
+        "reason": "24a checks WAV and Ogg Vorbis import, prepared PCM, loops and device-free reads. Mixing, spatial components, Lua, replicated events, actual endpoint playback and FeatureWorld remain open under docs/roadmap/audio-plan.md."
       }
     },
     {
@@ -1012,6 +1012,17 @@
   ],
   "implemented_surface": {
     "features": [
+      {
+        "id": "audio.prepared-clips",
+        "name": "Client WAV and Vorbis import, checked PCM and device-free miniaudio reads",
+        "requirement_ids": ["REQ-24"],
+        "test_ids": ["shark.tools.audio-asset", "shark.client.audio-buffer", "shark.tools.authoring-import-process", "shark.editor.assets", "shark.tooling.runtime-package"],
+        "test_sources": ["tests/audio_asset_tests.cpp", "tests/client_audio_buffer_tests.cpp", "tools/tests/test_authoring_import_process.py", "tests/editor_asset_panel_tests.cpp", "tools/tests/test_runtime_package.py"],
+        "fixtures": ["engine/core/src/audio_clip.cpp", "engine_tools/src/audio_decode.cpp", "engine_tools/src/audio_asset.cpp", "engine/client/src/audio_buffer.cpp", "tests/fixtures/audio/burst.ogg", "tests/fixtures/audio/provenance.json", "tests/fixtures/audio/LICENSE", "docs/audio-clips.md"],
+        "fixture_reason": "Check source and payload bounds, channel order, frame loops, independent cursors, cache preservation and Runtime notices.",
+        "external_fixture_reason": "Importer fixtures use a synthetic noise burst and malformed byte streams. FeatureWorld spatial and script playback follow in 24g.",
+        "featureworld_cases": []
+      },
       {
         "id": "client.play-hud",
         "name": "Resize-aware score, pause, game over and restart labels in Editor play and Runtime",

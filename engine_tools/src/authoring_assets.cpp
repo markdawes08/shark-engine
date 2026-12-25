@@ -4,6 +4,7 @@
 #include "authoring_asset_wire.hpp"
 #include "export_content_stage.hpp"
 #include "project_path_overlap.hpp"
+#include "shark/tools/audio_asset.hpp"
 #include "shark/tools/gltf_character.hpp"
 #include "shark/tools/prepared_content.hpp"
 
@@ -87,6 +88,7 @@ struct AuthoringAssets::Impl {
     GltfResourceImporter resource;
     GltfAssetImporter gltf;
     GltfCharacterImporter character;
+    AudioAssetImporter audio;
     const std::vector<AssetImporterInfo> descriptors;
     std::unique_ptr<AssetCatalog> catalog;
     // Reverse destruction joins the worker before catalog or importer release.
@@ -100,12 +102,13 @@ struct AuthoringAssets::Impl {
 
     Impl(ProjectFiles& owner, const ProjectDocument& document, const ProjectPath& path)
         : files(owner), project(document), project_path(path),
-          descriptors{bytes.info(), resource.info(), gltf.info(), character.info()},
+          descriptors{bytes.info(), resource.info(), gltf.info(), character.info(), audio.info()},
           catalog(take(AssetCatalog::create(files, project.project))) {}
 
     AssetImports& cache() {
         if (!imports) {
-            const std::array<AssetImporter*, 4> registry{&bytes, &resource, &gltf, &character};
+            const std::array<AssetImporter*, 5> registry{&bytes, &resource, &gltf, &character,
+                                                         &audio};
             auto candidate = take(AssetImports::open(files, *catalog, project.project, registry));
             if (jobs_closed)
                 accept(candidate->close_jobs());

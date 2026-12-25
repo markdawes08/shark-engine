@@ -8,6 +8,10 @@ evidence effort; historical full-profile counts are not recurring run lists.
 
 ## Current state
 
+[24a](../handoffs/24a-audio-clips.md) adds client [WAV and Ogg Vorbis import](../audio-clips.md)
+and device-free PCM reads. Full REQ-24 stays NOT_RUN pending the
+[remaining audio checkpoints](../roadmap/audio-plan.md).
+
 [23a](../handoffs/23a-input-actions.md) adds [named actions](../input-actions.md)
 and a FeatureWorld replay case. [23b](../handoffs/23b-play-input.md) connects
 focused play and terminal input to client Lua. [23c](../handoffs/23c-client-script-packages.md)

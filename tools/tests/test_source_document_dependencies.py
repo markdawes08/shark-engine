@@ -58,6 +58,7 @@ class SourceDocumentDependencyTests(unittest.TestCase):
                        f"-DSHARK_JSON_ARCHIVE={OPTIONS.json_archive}",
                        f"-DSHARK_CGLTF_ARCHIVE={OPTIONS.cgltf_archive}",
                        f"-DSHARK_IMAGE_ARCHIVE={OPTIONS.image_archive}",
+                       f"-DSHARK_AUDIO_ARCHIVES={OPTIONS.audio_archives}",
                        *([f"-DSHARK_SQLITE_ARCHIVE={OPTIONS.sqlite_archive}"] if OPTIONS.sqlite_archive else []), *extra]
             result = subprocess.run(command, text=True, capture_output=True, timeout=120)
             output = result.stdout + result.stderr
@@ -73,7 +74,9 @@ class SourceDocumentDependencyTests(unittest.TestCase):
             if tools:
                 expected_dependencies.add("json-src")
                 expected_dependencies.add("cgltf-src")
-                expected_dependencies.add("stb_image-src")
+                expected_dependencies.update(("stb_image-src", "dr_wav-src", "libogg-src", "libvorbis-src"))
+            if client:
+                expected_dependencies.add("miniaudio-src")
             if OPTIONS.sqlite_archive:
                 expected_dependencies.add("sqlite-src")
             self.assertEqual(dependencies, expected_dependencies)
@@ -83,6 +86,8 @@ class SourceDocumentDependencyTests(unittest.TestCase):
             graph_path = next(build.glob("shark-target-graph-*.cmake"))
             graph = graph_path.read_text(encoding="utf-8")
             commands = json.loads((build / "compile_commands.json").read_text(encoding="utf-8"))
+            self.assertEqual([Path(item["file"]) for item in commands if Path(item["file"]).name == "sharedbook.c"],
+                             [build / "shark-audio-patches/sharedbook.c"] if tools else [])
             tool_commands = []
             json_cli_sources = {
                 ROOT / "engine_tools/src/client_export_main.cpp": "ExportContent",
@@ -120,6 +125,13 @@ class SourceDocumentDependencyTests(unittest.TestCase):
                 else:
                     self.assertNotIn("json-src", command_text)
                     self.assertNotIn("JSON_USE_IMPLICIT_CONVERSIONS", command_text)
+                codec_source = "CMakeFiles/SharkAudioCodecs.dir/" in command_text
+                client_source = any("CMakeFiles/" + target + ".dir/" in command_text
+                                    for target in ("SharkMiniaudio", "EngineClient"))
+                self.assertEqual("miniaudio-src" in command_text, client_source, command_text)
+                self.assertEqual("MA_NO_DECODING" in command_text, client_source, command_text)
+                for dependency in ("dr_wav-src", "libogg-src", "libvorbis-src", "DR_WAV_NO_STDIO"):
+                    self.assertEqual(dependency in command_text, tools_library or codec_source, command_text)
                 for dependency in ("cgltf-src", "stb_image-src"):
                     if tools_library:
                         self.assertRegex(command_text, system_flag + r'"?' +
@@ -130,6 +142,7 @@ class SourceDocumentDependencyTests(unittest.TestCase):
             expected_sources = {
                 ROOT / "engine_tools/src/build_info.cpp",
                 ROOT / "engine_tools/src/source_document.cpp",
+                ROOT / "engine_tools/src/prefab_instance.cpp",
                 ROOT / "engine_tools/src/authored_scene.cpp",
                 ROOT / "engine_tools/src/transform_manipulation.cpp",
                 ROOT / "engine_tools/src/project_files.cpp",
@@ -137,15 +150,20 @@ class SourceDocumentDependencyTests(unittest.TestCase):
                 ROOT / "engine_tools/src/asset_catalog.cpp",
                 ROOT / "engine_tools/src/asset_cache_format.cpp",
                 ROOT / "engine_tools/src/asset_import.cpp",
+                ROOT / "engine_tools/src/audio_asset.cpp",
+                ROOT / "engine_tools/src/audio_decode.cpp",
                 ROOT / "engine_tools/src/gltf_source.cpp",
                 ROOT / "engine_tools/src/gltf_image_decoder.cpp",
                 ROOT / "engine_tools/src/gltf_asset.cpp",
+                ROOT / "engine_tools/src/character_presentation.cpp",
                 ROOT / "engine_tools/src/scene_runner.cpp",
                 ROOT / "engine_tools/src/feature_world.cpp",
                 ROOT / "engine_tools/src/prepared_content.cpp",
                 ROOT / "engine_tools/src/client_export.cpp",
                 ROOT / "engine_tools/src/authoring_protocol.cpp",
                 ROOT / "engine_tools/src/authoring_physics.cpp",
+                ROOT / "engine_tools/src/authoring_prefabs.cpp",
+                ROOT / "engine_tools/src/authoring_world_cells.cpp",
                 ROOT / "engine_tools/src/authoring_wire.cpp",
                 ROOT / "engine_tools/src/authoring_assets.cpp",
                 ROOT / "engine_tools/src/authoring_asset_wire.cpp",
@@ -186,6 +204,8 @@ class SourceDocumentDependencyTests(unittest.TestCase):
         self.configure([], drift=True)
 
     def test_editor_consumer_does_not_inherit_json(self):
+        if not OPTIONS.client_audio:
+            self.skipTest("Editor graph needs the locked Client input")
         self.configure([], client=True, editor=True)
 
     def test_core_server_and_runtime_ignore_unneeded_json_inputs(self):
@@ -196,7 +216,7 @@ class SourceDocumentDependencyTests(unittest.TestCase):
                         "-DSHARK_CGLTF_ARCHIVE=missing-cgltf-archive",
                         "-DSHARK_IMAGE_ARCHIVE=missing-image-archive",
                         f"-DFETCHCONTENT_SOURCE_DIR_STB_IMAGE={ROOT}",
-                        f"-DFETCHCONTENT_SOURCE_DIR_CGLTF={ROOT}"], tools=False, client=True)
+                        f"-DFETCHCONTENT_SOURCE_DIR_CGLTF={ROOT}"], tools=False, client=OPTIONS.client_audio)
 
     def test_editor_requires_tools_before_dependency_population(self):
         self.configure([], "SHARK_BUILD_EDITOR requires SHARK_BUILD_TOOLS=ON",
@@ -223,6 +243,8 @@ if __name__ == "__main__":
         parser.add_argument("--" + option, type=Path, required=True)
     parser.add_argument("--scratch-parent", type=Path, required=True)
     parser.add_argument("--sqlite-archive", type=Path)
+    parser.add_argument("--audio-archives", type=Path)
+    parser.add_argument("--client-audio", action="store_true")
     OPTIONS, remaining = parser.parse_known_args()
     OPTIONS.scratch_parent.mkdir(parents=True, exist_ok=True)
     unittest.main(argv=[__file__, *remaining])

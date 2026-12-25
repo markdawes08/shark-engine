@@ -7,6 +7,7 @@ all must outlive it, with importer instances exclusively borrowed. Public operat
 run on the creating offline authoring thread. Runtime/Server exclude EngineTools.
 11c adds [bounded background jobs](asset-import-jobs.md) through the same preparation/
 publication path; terminal/editor adapters keep 15/16. Source/metadata schemas remain 1.
+[Audio clips](audio-clips.md) use this path to cache client PCM with checked loop settings.
 
 12d adds [typed glTF resources and engine payloads](gltf-assets.md). Dependency
 callback views additionally expose the captured child's importer/kind/versions

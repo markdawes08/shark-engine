@@ -484,8 +484,8 @@ writing; a new token does not prove whether an earlier write ran.
 
 The adapter reuses [native metadata/catalog](asset-identity.md),
 [cache](asset-import-cache.md) and [job](asset-import-jobs.md) services under the
-retained project owner. It registers the byte, glTF resource, static mesh and
-[client character](character-assets.md) importers.
+retained project owner. It registers the byte, glTF resource, static mesh,
+[client character](character-assets.md) and [audio clip](audio-clips.md) importers.
 `asset.importers` returns their actual `id`, integer `version`, `kind`,
 integer `payload_version` and `settings_schema`. Declaring an importer in metadata
 does not install it. These CPU operations do not modify the active scene, dirty

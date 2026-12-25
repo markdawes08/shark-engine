@@ -54,13 +54,21 @@ native interactive checks to [BL-20D-UI-01](docs/backlog.md#deferred-items) and
 authorized 20e; unperformed checks remain NOT_RUN and full REQ-20 stays NOT_RUN.
 Preserve prior evidence and failures.
 
-**Current handoff: [23f, input and HUD acceptance](docs/handoffs/23f-input-hud-acceptance.md).**
+**Current handoff: [24a, audio clips](docs/handoffs/24a-audio-clips.md).**
+Follow the [audio plan](docs/roadmap/audio-plan.md), [clip contract](docs/audio-clips.md)
+and [ADR 0084](docs/architecture/0084-audio-clips.md). Keep source decoders
+private to Tools. Client consumes checked PCM. Server resolves no audio
+dependencies. Preserve source-frame loop points and the last valid cache
+entry. 24b adds an offline mixer, bounded voices and a command queue.
+Keep allocation, file access and Scene mutation off the callback.
+Full REQ-24 stays NOT_RUN. Manual UI testing remains paused.
+
+The [23f handoff](docs/handoffs/23f-input-hud-acceptance.md) remains applicable.
 Automated acceptance passed across Editor play, Runtime and the terminal
 protocol. Keep named input and HUD state local to each play session.
 The native scene smoke takes an independent expected display DPI. At 150%
 use `--dpi 144`. Manual interaction stays deferred under BL-23B-UI-01,
 BL-23D-UI-01 and BL-23E-UI-01. Full REQ-23 stays NOT_RUN.
-Assignment 24, audio components and script control, is next in manifest order.
 
 The [23e handoff](docs/handoffs/23e-play-hud.md) remains applicable.
 Follow [ADR 0083](docs/architecture/0083-play-hud.md) and the

@@ -81,7 +81,9 @@ add_executable(Tests
 target_link_libraries(Tests PRIVATE EngineCore Catch2::Catch2WithMain)
 target_include_directories(Tests PRIVATE "${PROJECT_SOURCE_DIR}/engine/core/src")
 if(TARGET EngineClient)
-    target_sources(Tests PRIVATE gui_draw_tests.cpp)
+    target_sources(Tests PRIVATE gui_draw_tests.cpp client_audio_buffer_tests.cpp)
+    add_test(NAME shark.client.audio-buffer COMMAND Tests "[audio-buffer]" --rng-seed 1337)
+    set_tests_properties(shark.client.audio-buffer PROPERTIES LABELS "cpu;client;unit" TIMEOUT 15)
     add_executable(RuntimeSceneLifecycle runtime_scene_lifecycle.cpp)
     target_link_libraries(RuntimeSceneLifecycle PRIVATE EngineClient)
     target_include_directories(RuntimeSceneLifecycle PRIVATE "${PROJECT_SOURCE_DIR}")
@@ -486,6 +488,15 @@ if(TARGET EngineTools)
     shark_classify_target(GltfCharacterTests test)
     add_test(NAME shark.tools.gltf-character COMMAND GltfCharacterTests "[gltf-character]" --rng-seed 1337)
     set_tests_properties(shark.tools.gltf-character PROPERTIES LABELS "cpu;unit;tooling;integration" TIMEOUT 90)
+
+    add_executable(AudioAssetTests audio_asset_tests.cpp)
+    target_link_libraries(AudioAssetTests PRIVATE EngineTools Catch2::Catch2WithMain)
+    target_compile_definitions(AudioAssetTests PRIVATE
+        SHARK_AUDIO_FIXTURE_DIR="${PROJECT_SOURCE_DIR}/tests/fixtures/audio")
+    shark_configure_target(AudioAssetTests)
+    shark_classify_target(AudioAssetTests test)
+    add_test(NAME shark.tools.audio-asset COMMAND AudioAssetTests "[audio-asset]" --rng-seed 1337)
+    set_tests_properties(shark.tools.audio-asset PROPERTIES LABELS "cpu;unit;tooling" TIMEOUT 30)
 
     add_executable(GltfImportTests gltf_import_tests.cpp)
     target_link_libraries(GltfImportTests PRIVATE EngineTools Catch2::Catch2WithMain)
@@ -1344,6 +1355,14 @@ add_test(NAME shark.tooling.graphics-evidence
 set_tests_properties(shark.tooling.graphics-evidence PROPERTIES LABELS "cpu;tooling" TIMEOUT 15
     WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 
+# Nested disconnected configures may use only their parent graph's inputs.
+set(shark_audio_fixture_args)
+if(TARGET SharkMiniaudio OR TARGET SharkAudioCodecs)
+    list(APPEND shark_audio_fixture_args --audio-archives "${SHARK_AUDIO_ARCHIVE_DIR}")
+endif()
+if(TARGET SharkMiniaudio)
+    list(APPEND shark_audio_fixture_args --client-audio)
+endif()
 set(shark_storage_fixture_args)
 if(TARGET EngineStorage)
     list(APPEND shark_storage_fixture_args --sqlite-archive "${SHARK_SQLITE_ARCHIVE_INPUT}")
@@ -1361,7 +1380,7 @@ if(TARGET EngineStorage)
             --jolt-archive "${SHARK_JOLT_ARCHIVE_INPUT}"
             --lua-archive "${SHARK_LUA_ARCHIVE_INPUT}"
             --sqlite-archive "${SHARK_SQLITE_ARCHIVE_INPUT}"
-            ${shark_storage_json_fixture_args} -v)
+            ${shark_storage_json_fixture_args} ${shark_audio_fixture_args} -v)
     set_tests_properties(shark.tooling.storage-dependencies PROPERTIES
         LABELS "cpu;tooling;boundary;server" TIMEOUT 240 WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 endif()
@@ -1372,7 +1391,8 @@ add_test(NAME shark.tooling.graphics-dependencies
         --compiler "${CMAKE_CXX_COMPILER}" --entt-archive "${SHARK_EnTT_ARCHIVE}"
         --glm-archive "${SHARK_GLM_ARCHIVE_INPUT}" --c-compiler "${CMAKE_C_COMPILER}"
         --mbedtls-archive "${SHARK_MbedTLS_ARCHIVE_INPUT}"
-        --jolt-archive "${SHARK_JOLT_ARCHIVE_INPUT}" --lua-archive "${SHARK_LUA_ARCHIVE_INPUT}" ${shark_storage_fixture_args} -v)
+        --jolt-archive "${SHARK_JOLT_ARCHIVE_INPUT}" --lua-archive "${SHARK_LUA_ARCHIVE_INPUT}"
+        ${shark_storage_fixture_args} ${shark_audio_fixture_args} -v)
 set_tests_properties(shark.tooling.graphics-dependencies PROPERTIES LABELS "cpu;tooling;boundary" TIMEOUT 240
     WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 
@@ -1410,7 +1430,7 @@ if(TARGET EngineTools)
             --cgltf-archive "${SHARK_CGLTF_ARCHIVE_INPUT}"
             --image-archive "${SHARK_IMAGE_ARCHIVE_INPUT}"
             --scratch-parent "${CMAKE_BINARY_DIR}/tooling-scratch"
-            ${shark_storage_fixture_args} -v)
+            ${shark_storage_fixture_args} ${shark_audio_fixture_args} -v)
     set_tests_properties(shark.tooling.source-document-dependencies PROPERTIES
         LABELS "cpu;tooling;boundary" TIMEOUT 240 WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 endif()

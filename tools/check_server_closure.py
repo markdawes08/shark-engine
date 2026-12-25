@@ -53,7 +53,7 @@ PACKAGE_FILES = {"bin/Server", "licenses/EnTT/LICENSE", "licenses/GLM/copying.tx
 CORE_CRYPTO_INPUTS = {"engine/core/src/crypto_runtime.cpp", "engine/core/src/crypto_runtime.hpp"}
 FORBIDDEN = re.compile(
     r"(?:^|[/\\\s;:=_-])(?:engineclient|engine_tools|editor|runtime|catch2|"
-    r"glfw|vulkan|nvrhi|imgui|imguizmo|cgltf|stb|dr_wav|miniaudio|openal|"
+    r"glfw|vulkan|nvrhi|imgui|imguizmo|cgltf|stb|dr_wav|libogg|libvorbis|shark-audio-patches|miniaudio|openal|"
     r"sdl2?|sdl3|shaderc|glslang|spirv-tools|x11|wayland|pulse|asound)(?:$|[/\\\s;:._-])",
     re.IGNORECASE,
 )

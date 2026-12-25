@@ -32,8 +32,13 @@ the pinned static GLFW dependency. All Core builds now require a C compiler for
 M02a's private TLS graph. 05a also defaults
 `SHARK_NATIVE_GRAPHICS=ON` for these Windows clients, privately adding the locked
 Vulkan loader/headers and NVRHI. Set both native options OFF for a device-free
-client build; graphics requires native windows. Server-only and WSL CPU
-configurations leave both OFF and never fetch presentation dependencies.
+client build. Graphics requires native windows. Server-only and WSL CPU
+configurations leave both OFF and never fetch native graphics or window packages.
+
+24a adds [private audio dependencies](dependencies/audio.md). For offline
+builds, point `SHARK_AUDIO_ARCHIVES` at the directory of locked archives.
+Client uses miniaudio for prepared PCM, including in device-free builds.
+Tools imports WAV and Ogg Vorbis. Server-only builds need neither input set.
 
 18a adds private CPU Jolt in every Core configuration. Use `SHARK_JOLT_ARCHIVE`
 for its exact locked archive; the canonical local cache under

@@ -257,6 +257,9 @@ Catch2 v3 integrates with CMake/CTest. Other upstream projects may use their own
 
 ## Audio import and runtime boundary
 
+[ADR 0084](0084-audio-clips.md) records the initial PCM profile and
+[locked audio dependencies](../dependencies/audio.md).
+
 Keep miniaudio for runtime device I/O, mixing and spatialization, fed through engine-owned PCM data sources. Compile its sole implementation with `MA_NO_DECODING` and `MA_NO_ENCODING`; configure all miniaudio consumers consistently. It must not pull a source decoder into Runtime through a resource-manager convenience path. These switches disable the documented decoder/encoder interfaces; assignment 24 must verify the selected playback configuration with cooked PCM. [miniaudio build configuration](https://raw.githubusercontent.com/mackron/miniaudio/master/miniaudio.h).
 
 EngineTools imports WAV through standalone dr_wav and Ogg Vorbis through Xiph libvorbisfile/libvorbis with its libogg dependency. These are private offline importer targets, pinned in 24 under the same immutable-input policy. dr_wav supplies memory/callback decoding; Vorbisfile supports application-controlled I/O callbacks and explicit setup/teardown. Decode through bounded input and output buffers, validate channel/rate/frame counts and checked decoded sizes, reject malformed/truncated streams, and publish engine-owned PCM only after complete validation. No source codec or container is needed by exported Runtime. [dr_wav API](https://raw.githubusercontent.com/mackron/dr_libs/master/dr_wav.h), [Vorbisfile callback API](https://xiph.org/vorbis/doc/vorbisfile/ov_open_callbacks.html), [Xiph Vorbis](https://github.com/xiph/vorbis), [Xiph Ogg](https://github.com/xiph/ogg).

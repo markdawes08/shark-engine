@@ -93,8 +93,8 @@ class GraphicsDependencyTests(unittest.TestCase):
              if os.name == "nt" else "SHARK_NATIVE_WINDOW is supported only on Windows"),
         )
 
-    def test_device_free_configurations_need_no_client_dependencies(self):
-        for client in (False, True):
+    def test_device_free_configurations_need_no_graphics_or_window_dependencies(self):
+        for client in ((False, True) if OPTIONS.client_audio else (False,)):
             with self.subTest(client=client), tempfile.TemporaryDirectory(
                 prefix="shark-device-free-dependencies-"
             ) as temporary:
@@ -117,12 +117,13 @@ class GraphicsDependencyTests(unittest.TestCase):
                     f"-DSHARK_LUA_ARCHIVE={OPTIONS.lua_archive}",
                 ]
                 if client:
-                    command.append("-DSHARK_NATIVE_WINDOW=OFF")
+                    command.extend(["-DSHARK_NATIVE_WINDOW=OFF", f"-DSHARK_AUDIO_ARCHIVES={OPTIONS.audio_archives}"])
                 result = subprocess.run(command, text=True, capture_output=True, timeout=120)
                 output = result.stdout + result.stderr
                 self.assertEqual(result.returncode, 0, output)
                 self.assertEqual({path.name for path in (build / "_deps").iterdir()},
                                  {"entt-src", "entt-build", "entt-subbuild", "glm-src", "glm-build", "glm-subbuild", "mbedtls-src", "mbedtls-build", "jolt-src", "jolt-build", "lua-src"} |
+                                 ({"miniaudio-src"} if client else set()) |
                                  ({"sqlite-src"} if OPTIONS.sqlite_archive else set()))
                 cache = (build / "CMakeCache.txt").read_text(encoding="utf-8")
                 self.assertIn("SHARK_NATIVE_WINDOW:BOOL=OFF", cache)
@@ -141,5 +142,7 @@ if __name__ == "__main__":
     parser.add_argument("--entt-archive", type=Path, required=True)
     parser.add_argument("--glm-archive", type=Path, required=True)
     parser.add_argument("--sqlite-archive", type=Path)
+    parser.add_argument("--audio-archives", type=Path)
+    parser.add_argument("--client-audio", action="store_true")
     OPTIONS, remaining = parser.parse_known_args()
     unittest.main(argv=[__file__, *remaining])

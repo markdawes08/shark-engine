@@ -146,7 +146,7 @@ class AuthoringImportProcessTests(unittest.TestCase):
             importers = client.result("asset.importers")["importers"]
             self.assertEqual({row["id"] for row in importers},
                              {"shark.bytes", "shark.gltf", "shark.gltf-resource",
-                              "shark.gltf-character"})
+                              "shark.gltf-character", "shark.audio"})
             self.assertTrue(all(row["version"] == row["payload_version"] == 1 for row in importers))
             mutation = client.result("scene.mutation_status")
             edited = client.result("scene.mutate", {
@@ -316,6 +316,32 @@ class AuthoringImportProcessTests(unittest.TestCase):
                 self.assertEqual(self.cache_path.read_bytes(), cached_bytes)
             finally:
                 project.write_bytes(self.original["FeatureWorld.sharkproject"])
+            client.finish()
+
+    def test_audio_job_preserves_last_valid_pcm_after_source_damage(self):
+        source = (FIXTURES.parent / "audio/burst.ogg").read_bytes()
+        with self.client() as client:
+            self.add_asset(client, 1, "burst.ogg", source, kind="audio", audience="client",
+                           settings={"loop": {"begin_frame": 512, "end_frame": 1536}})
+            self.refresh(client)
+            key = self.import_asset(client)["summary"]["root_key"]
+            artifact = self.inspect(client, key)
+            self.assertEqual(artifact["importer"], "shark.audio")
+            self.assertEqual(artifact["source_digest"], hashlib.sha256(source).hexdigest())
+            self.assertEqual(artifact["payload_bytes"], 64 + 2048 * 4)
+            client.finish()
+        with self.client() as client:
+            self.refresh(client)
+            self.assertEqual(self.query(client)["state"], "fresh")
+            self.assertEqual(self.inspect(client, key), artifact)
+            cached = self.cache_path.read_bytes()
+            (self.root / "assets/burst.ogg").write_bytes(source[:-1])
+            job = self.submit(client)
+            self.ready(client, job)
+            failed = self.drain(client, job, "failed")
+            self.assertEqual(client.result("asset.jobs.take", {"job_id": job}), failed)
+            self.assertEqual(self.query(client)["last_valid_key"], key)
+            self.assertEqual(self.cache_path.read_bytes(), cached)
             client.finish()
 
     def test_character_import_through_retained_jobs(self):

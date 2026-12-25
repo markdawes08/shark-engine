@@ -34,6 +34,7 @@ from shader_pipeline import (bundle_payload, canonical, inspect_bundle, inspect_
                              verify as verify_shaders)
 from core_dependencies import archive_files as core_archive_files, entry as core_dependency_entry
 from physics_dependency import archive_files as physics_archive_files
+from audio_dependencies import archive_files as audio_archive_files
 
 RUNTIME_CRT_NAMES = CRT_NAMES | {"msvcp140_2.dll"}
 BINARIES = {"bin/Runtime.exe", "bin/vulkan-1.dll", *("bin/" + name for name in RUNTIME_CRT_NAMES)}
@@ -453,7 +454,7 @@ def hud_font_notices(package: Path | None = None) -> dict[str, bytes]:
 def scene_license_paths() -> set[str]:
     lock = read_json(ROOT / "dependencies.lock.json")
     paths = {f"licenses/{name}/{path}"
-             for name in ("EnTT", "GLM", "MbedTLS", "Jolt", "Lua", "GLFW", "NVRHI", "VulkanHeaders", "VulkanLoader")
+             for name in ("EnTT", "GLM", "MbedTLS", "Jolt", "Lua", "miniaudio", "GLFW", "NVRHI", "VulkanHeaders", "VulkanLoader")
              for path in lock["dependencies"][name]["license_files"]}
     paths.update("licenses/MicrosoftVC/" + row["destination"]
                  for row in lock["graphics_distribution"]["WindowsCRT"]["license_files"])
@@ -485,13 +486,16 @@ def cache_values(build: Path) -> dict[str, str]:
         raise ValueError("Runtime build belongs to a different source checkout")
     if (build / "_deps/sqlite-src").exists() or values.get("SHARK_SQLITE_SOURCE_DIR"):
         raise ValueError("Runtime build must not contain Server SQLite population")
+    if any((build / f"_deps/{name}-src").exists() or values.get(f"SHARK_{name.upper()}_SOURCE_DIR")
+           for name in ("dr_wav", "libogg", "libvorbis")):
+        raise ValueError("Runtime build must not contain Tools audio decoders")
     return values
 
 
 def production_notices(build: Path, lock: dict) -> tuple[dict[str, bytes], dict]:
     payload, records = {}, {}
     cache = cache_values(build)
-    for name in ("EnTT", "GLM", "MbedTLS", "Jolt", "Lua", "GLFW", "NVRHI", "VulkanHeaders", "VulkanLoader"):
+    for name in ("EnTT", "GLM", "MbedTLS", "Jolt", "Lua", "miniaudio", "GLFW", "NVRHI", "VulkanHeaders", "VulkanLoader"):
         entry = lock["dependencies"][name]
         lower = name.lower()
         archive = build / f"_deps/{lower}-subbuild/{lower}-populate-prefix/src" / entry["url"].rsplit("/", 1)[-1]
@@ -500,7 +504,10 @@ def production_notices(build: Path, lock: dict) -> tuple[dict[str, bytes], dict]
                          "MbedTLS": "SHARK_MbedTLS_ARCHIVE_INPUT", "Jolt": "SHARK_JOLT_ARCHIVE_INPUT",
                          "Lua": "SHARK_LUA_ARCHIVE_INPUT"}[name]
             archive = Path(cache.get(cache_key, str(archive)))
-        if name in ("MbedTLS", "Lua"):
+        if name == "miniaudio":
+            verified = audio_archive_files(Path(cache["SHARK_MINIAUDIO_ARCHIVE_INPUT"]), entry)
+            notices = {path: verified[path] for path in entry["license_files"]}
+        elif name in ("MbedTLS", "Lua"):
             # Use each Core dependency owner's exact-file verifier, not the
             # graphics tar reader or the mutable populated build tree.
             verified = core_archive_files(archive, entry, name)
@@ -520,7 +527,7 @@ def production_notices(build: Path, lock: dict) -> tuple[dict[str, bytes], dict]
 
 def required_core_notices() -> dict[str, tuple[str, ...]]:
     return {"EnTT": ("LICENSE",), "GLM": ("copying.txt",), "Jolt": ("LICENSE",), "Lua": ("doc/readme.html",),
-            "MbedTLS": tuple(core_dependency_entry(ROOT, "MbedTLS")["license_files"])}
+            "miniaudio": ("LICENSE",), "MbedTLS": tuple(core_dependency_entry(ROOT, "MbedTLS")["license_files"])}
 
 
 def runtime_crt_manifest(manifest: dict) -> dict:
@@ -665,6 +672,9 @@ def inspect_package(directory: Path, expected_manifest: str) -> dict:
     files = manifest["files"]
     if any(name.casefold().startswith("licenses/sqlite/") for name in files):
         raise ValueError("Server SQLite notice must not enter the Runtime package")
+    if any(name.casefold().startswith(("licenses/dr_wav/", "licenses/libogg/", "licenses/libvorbis/"))
+           for name in files):
+        raise ValueError("Unexpected Tools audio codec notice in Runtime package")
     if not 1 <= len(files) <= MAX_FILES:
         raise ValueError("Invalid package file count")
     actual = set()
@@ -721,7 +731,7 @@ def inspect_package(directory: Path, expected_manifest: str) -> dict:
         expected = {f"licenses/{name}/{path}" for path in required}
         if not expected <= files.keys():
             raise ValueError(f"Package lacks {name} license notices: {sorted(expected - files.keys())}")
-        if name in {"MbedTLS", "Jolt", "Lua"} and {path for path in files if path.startswith(f"licenses/{name}/")} != expected:
+        if name in {"MbedTLS", "Jolt", "Lua", "miniaudio"} and {path for path in files if path.startswith(f"licenses/{name}/")} != expected:
             raise ValueError(f"Unexpected {name} notice or source payload")
     for name in ("EnTT", "GLM", "Jolt", "GLFW", "NVRHI", "VulkanHeaders", "VulkanLoader", "MicrosoftVC"):
         if not any(path.startswith(f"licenses/{name}/") for path in files):

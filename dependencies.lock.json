@@ -1,6 +1,182 @@
 {
   "schema_version": 1,
   "dependencies": {
+      "miniaudio": {
+        "version": "0.11.26",
+        "upstream": "https://github.com/mackron/miniaudio",
+        "commit": "877ea4a7c2601c7b0f2a44e83dfac42e6470fea6",
+        "url": "https://codeload.github.com/mackron/miniaudio/tar.gz/877ea4a7c2601c7b0f2a44e83dfac42e6470fea6",
+        "sha256": "b142cefa199ec27cfe77c5da7514d4a82fdc208444dd0abef947efeada14b60d",
+        "archive_bytes": 4572588,
+        "archive_prefix": "miniaudio-877ea4a7c2601c7b0f2a44e83dfac42e6470fea6",
+        "license": "MIT-0",
+        "license_files": [
+          "LICENSE"
+        ],
+        "owner_target": "EngineClient (private SharkMiniaudio)",
+        "assignment": "24",
+        "patches": [],
+        "transitive_dependencies": [],
+        "compile_definitions": [
+          "MA_NO_DECODING",
+          "MA_NO_ENCODING",
+          "MA_NO_DEVICE_IO",
+          "MA_NO_RESOURCE_MANAGER",
+          "MA_NO_WAV",
+          "MA_NO_FLAC",
+          "MA_NO_MP3",
+          "MA_NO_GENERATION"
+        ],
+        "options": {
+          "upstream_cmake": false,
+          "linkage": "static",
+          "include": "SYSTEM"
+        },
+        "source_sha256": {
+          "LICENSE": "457f1b500e0adf6bc059edddfa78a2f62012e7c3bb43476c20e0bd23b25ba0eb",
+          "miniaudio.c": "ab1984bb9804ffd7b0303813595d0b345a8a86c34da1daffc353a14b34102a65",
+          "miniaudio.h": "6b376c7fbb1352ba1e0e432ab66069b335ea9405e45cb6c30b97ef0f3c9c3e0e"
+        }
+      },
+      "dr_wav": {
+        "version": "0.14.6",
+        "upstream": "https://github.com/mackron/dr_libs",
+        "commit": "35b5c392cc15456736c440a68dbe073178bbffe0",
+        "url": "https://codeload.github.com/mackron/dr_libs/tar.gz/35b5c392cc15456736c440a68dbe073178bbffe0",
+        "sha256": "d46fa0a831a65b16fcf2b169e6b739c66536437ee78049893788582eb93e39de",
+        "archive_bytes": 326034,
+        "archive_prefix": "dr_libs-35b5c392cc15456736c440a68dbe073178bbffe0",
+        "license": "MIT-0",
+        "license_files": [
+          "LICENSE"
+        ],
+        "owner_target": "EngineTools (private SharkAudioCodecs)",
+        "assignment": "24",
+        "patches": [],
+        "transitive_dependencies": [],
+        "compile_definitions": [
+          "DR_WAV_NO_STDIO"
+        ],
+        "options": {
+          "upstream_cmake": false,
+          "linkage": "static",
+          "include": "SYSTEM",
+          "implementation": "engine_tools/src/dr_wav_impl.c"
+        },
+        "source_sha256": {
+          "LICENSE": "dd1c647e6f767f8ff4b2dfae0fed314726600a01e0cf1ef556afddd5fa96ff15",
+          "dr_wav.h": "fad60f1e360d6de726efc1b9a7985610c89c551719e3f110e8b992f0e1f308cd"
+        }
+      },
+      "libogg": {
+        "version": "1.3.6",
+        "upstream": "https://github.com/xiph/ogg",
+        "commit": "be05b13e98b048f0b5a0f5fa8ce514d56db5f822",
+        "url": "https://codeload.github.com/xiph/ogg/tar.gz/be05b13e98b048f0b5a0f5fa8ce514d56db5f822",
+        "sha256": "b2ff5c003e5697507169f7d614d64dc4e8bf030c85ad081bec75c164566f8246",
+        "archive_bytes": 254382,
+        "archive_prefix": "ogg-be05b13e98b048f0b5a0f5fa8ce514d56db5f822",
+        "license": "BSD-3-Clause",
+        "license_files": [
+          "COPYING"
+        ],
+        "owner_target": "EngineTools (private SharkAudioCodecs)",
+        "assignment": "24",
+        "patches": [],
+        "transitive_dependencies": [],
+        "compile_definitions": [],
+        "options": {
+          "upstream_cmake": false,
+          "linkage": "static",
+          "include": "SYSTEM",
+          "config_types.h": "stdint.h fixed-width integers"
+        },
+        "source_sha256": {
+          "COPYING": "d2ab5758336489da61c12cc5bb757da5339c4ae9001f9bb0562b4370249af814",
+          "include/ogg/config_types.h.in": "11523f85a371cfeef5f6945df9eabc9a2d845b9434c108e8b2411f868d0c6022",
+          "include/ogg/ogg.h": "aad86109c1fdb377738675a63e0b19859e06ada25ae5c59c290ca7263d1dc4ca",
+          "include/ogg/os_types.h": "3bbab6a5d31e3c25c6080252b042afb87028e3ffff100e3e0285648b250b70f4",
+          "src/bitwise.c": "753d2ace9337bcb8c9ef23f42d630186f55f75a0d962ee79b3e7d87a614c147c",
+          "src/crctable.h": "bbeb9f7e2ef15925400943a16ea9e3ce6aaf2f84a1e74b69b33e53a5c4693023",
+          "src/framing.c": "04373c7f155e0f6d8a5f355108b2908002a6ffe3895da89796619090a3313bdc"
+        }
+      },
+      "libvorbis": {
+        "version": "1.3.7",
+        "upstream": "https://github.com/xiph/vorbis",
+        "commit": "0657aee69dec8508a0011f47f3b69d7538e9d262",
+        "url": "https://codeload.github.com/xiph/vorbis/tar.gz/0657aee69dec8508a0011f47f3b69d7538e9d262",
+        "sha256": "6ccc3fa4cfd3072f9a772025cc8fd712098d081c00171b09b6627ffced7faa88",
+        "archive_bytes": 1235008,
+        "archive_prefix": "vorbis-0657aee69dec8508a0011f47f3b69d7538e9d262",
+        "license": "BSD-3-Clause",
+        "license_files": [
+          "COPYING"
+        ],
+        "owner_target": "EngineTools (private SharkAudioCodecs)",
+        "assignment": "24",
+        "patches": [
+          {
+            "file": "lib/sharedbook.c",
+            "reason": "Shift an unsigned 32-bit word when constructing the Vorbis codebook search table.",
+            "result_sha256": "a8cbecc3bdd0a18d27fd31d342bfb32f9789cbad960d0cf6547e0bee865fce23"
+          }
+        ],
+        "transitive_dependencies": [
+          "libogg"
+        ],
+        "compile_definitions": [],
+        "options": {
+          "upstream_cmake": false,
+          "linkage": "static",
+          "include": "SYSTEM"
+        },
+        "source_sha256": {
+          "COPYING": "ec1815db59fcd302846df949d7424876cb2e2dc5ed1606c5fb0b36787b1cf43a",
+          "include/vorbis/codec.h": "1d031e3cbae7defe966426e33802450a56388a1323eec1ec629e6d4095c676c5",
+          "include/vorbis/vorbisfile.h": "7d98264e57b0190ef0a2701a0bea5f982e82fc1bedd93cd9408a2fff7790f803",
+          "lib/analysis.c": "cf75d75c762f27ee9f50e9be794e47551d86cbdfb00fbce962ba3280a9516e4d",
+          "lib/backends.h": "1253a0cf54a10b46591bf1dac1717b3bd76abe89188217cd7fbfaa8f50745df5",
+          "lib/bitrate.c": "fd8940a065820c247e0e115b9a10af82c09ed419f8c9a6b88eddaaed221f52b3",
+          "lib/bitrate.h": "06bd012d67f97a5dc1de135371060a0c879a83b01c69d2cceee4ddc7cbef2676",
+          "lib/block.c": "7f65c7031c2b94405d2c1b5f0a73cc19efe9506e95736ba0b38d86bd42170a7e",
+          "lib/codebook.c": "662728ef6190968fd717af62b19578006357090814b15b2f03ddc7a98871b345",
+          "lib/codebook.h": "1a0bf4ebc17645910080155a83bd39b810c7e73703e97c65c5e7ccfdcb89ec55",
+          "lib/codec_internal.h": "3f32ac0e4e94cb0dde4800b243e1239cda9e4df1d277acf334fb48a648a08f8b",
+          "lib/envelope.c": "ae9f845d39776f7b6072543368a18037f778c56385a5cb6377dac388f44b3b51",
+          "lib/envelope.h": "4bc533e8455ad005fca72274ce10e8c7cff69251f0641d98a8a71922be0ba0ce",
+          "lib/floor0.c": "20185fa3bff19f7c162a113f8fb969f3961079454b3ffd2019e9e555b0bbc61c",
+          "lib/floor1.c": "fd4f403b56bf5538d1cc33fcf9236bca230553c143273fe17f5846ed928b6a64",
+          "lib/highlevel.h": "22758888e37c71831d2dca16848f03443ed5b5308247c727a58c83f23294716c",
+          "lib/info.c": "03af6059fe7e50d0b37a0370707139227e6cd4cc74be56473cd22f0300739fca",
+          "lib/lookup.c": "4b169c62256e13a6575aaf38eb49514d8e7825c0df2429a669768b5a6d6716fa",
+          "lib/lookup.h": "1efc9bdd275e812a7cca384e0880ddc85ea94c4c845bcd41a4fe5a557b32ac86",
+          "lib/lookup_data.h": "cd14d76eb3380d091bbcdda5bc361e5f2f31803e71e3a2287ac4d1435ed57bd5",
+          "lib/lpc.c": "e782bd2780f354fcb0156855260c082ccdeed76dc1152ba7a6ae45b98520dfeb",
+          "lib/lpc.h": "90b11956f6fe25980613e1fce79d13a49e1109ad76e87c1f11891940df4f78f5",
+          "lib/lsp.c": "cf618a3be06feb94e39eb7a06ad0db4fd8462f8edac93faf4765b28516a9f5ef",
+          "lib/lsp.h": "588111726561c1caa8a22278eb63b7b4fa84dfbeea14d99a1d9d46b77aacda0c",
+          "lib/mapping0.c": "d3f26fa42c4345f36885e93650ee6da07861b37ea816b131e5fafb7a7c6d19e2",
+          "lib/masking.h": "627fdc3683edda9800edffe0360807d782c1236ba4ad5d05f013517c104b9147",
+          "lib/mdct.c": "e32b379d7a3d9253524abae3c41c5ac2486bf166cf65996efc4e68db1b164993",
+          "lib/mdct.h": "f8ac37e630cd3c0b8790d4de79134e1015dff3a9136beab7835ff8b2e489fe0f",
+          "lib/misc.h": "f83ebd3e0327e6b12cfe11239826691a9fad3f4870b7f8444d7ba54ace289e4a",
+          "lib/os.h": "b9e31c7a0f46d43f6788670fd63f8f3db1584a8915f696e664ec8cf0c8fe81be",
+          "lib/psy.c": "e8ccec1fba7d00961d5c67fec30b488c912f0ad7842ec7b1aeab987b97744b6e",
+          "lib/psy.h": "99d1f493b63185d702868d8f6616ab69bb546ffb61afb3f47a0f637c3ff5b391",
+          "lib/registry.c": "4259a70a4de23ab48a0af4ff08e0f68102052c6c7d3535c06bd7d7e2fdb82a65",
+          "lib/registry.h": "29a25a4e34b3d41458b7a7e1757da9c63cea24322c39616b7fe16b3bf51ab55a",
+          "lib/res0.c": "0d3daf9327dbe14460d9b11df1ea0d9de709e3326d70b607d65720323d0caf62",
+          "lib/scales.h": "455637c2955912086613c0acf0451091dd22707bf1560ac9f964b975998fb545",
+          "lib/sharedbook.c": "a883767bf16552f5cf8686b58b86e55819dcb63487c5307fee5d45820b836a40",
+          "lib/smallft.c": "21b4cd38bc6d50991f4abca4d2619fe1fa27ee74a22bd935804f4cd62b77472a",
+          "lib/smallft.h": "6df874852a7247f181e9a8e7ead541a40893cc50c0a17f1f3e799db25c5a9e61",
+          "lib/synthesis.c": "d5f92aaed1e7b59f3c01e0405813009cda29a61a0e6155d60980907d93c1eeb3",
+          "lib/vorbisfile.c": "557752159e4c96e4ca339d28a4454c9d7edbf6b2bca6cbe4e8a5f8c44ef9196f",
+          "lib/window.c": "bea202730509aa12bc5f0da703be1a04a7e7dd04b2ee7a2b3a6f8b133edaacbc",
+          "lib/window.h": "9bb736d228deae67699012cc38f81d379e0b077432f162f2dcd1087f7669dc98"
+        }
+      },
       "Lua": {
         "version": "5.5.1",
         "upstream": "https://www.lua.org/",

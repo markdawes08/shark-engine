@@ -95,9 +95,12 @@ if(SHARK_BUILD_EDITOR AND SHARK_NATIVE_GRAPHICS)
     include(EditorDependencies)
     shark_validate_editor_inputs()
 endif()
-# Private TLS/crypto compiles C in every Core configuration. Client C libraries
-# remain separately gated by the native window/graphics options.
+# Private TLS/crypto compiles C in every Core configuration.
 enable_language(C)
+if(SHARK_BUILD_CLIENT OR SHARK_BUILD_TOOLS)
+    include(AudioDependencies)
+    shark_setup_audio_dependencies()
+endif()
 if(SHARK_NATIVE_WINDOW)
     shark_setup_window_dependencies()
 endif()

@@ -180,6 +180,7 @@ construction result retains `qualification: NOT_RUN`.
 | `bin/assets/scene-vs.spv`, `bin/assets/scene-ps.spv` | Verified scene-unlit vertex and pixel shaders |
 | `licenses/Content/attribution.json` | Used import and script asset/key/origin/license attribution |
 | `licenses/SharkFive/` | Built-in HUD font provenance and MIT notice |
+| `licenses/miniaudio/LICENSE` | Locked client PCM library notice |
 | `licenses/Content/notices.json` | Full declared asset notices, sorted by license identifier with byte counts and hashes |
 | `licenses/`, `provenance/` | Existing locked redistribution notices, actual binary closure, toolchain/CRT records and scene-shader provenance |
 

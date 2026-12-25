@@ -59,7 +59,7 @@ class RuntimePackageTests(unittest.TestCase):
     def test_production_notices_include_core_headers_and_bundled_tls_from_verified_caches(self):
         lock = {"dependencies": {name: {"url": f"https://example.invalid/{name}.tar.gz",
                                        "sha256": name, "license": "MIT"}
-                                  for name in ("EnTT", "GLM", "MbedTLS", "Jolt", "Lua", "GLFW", "NVRHI", "VulkanHeaders", "VulkanLoader")}}
+                                  for name in ("EnTT", "GLM", "MbedTLS", "Jolt", "Lua", "miniaudio", "GLFW", "NVRHI", "VulkanHeaders", "VulkanLoader")}}
         tls_notices = {name: b"tls license " + name.encode("utf-8")
                        for name in package.required_core_notices()["MbedTLS"]}
         lock["dependencies"]["MbedTLS"]["license_files"] = list(tls_notices)
@@ -70,11 +70,16 @@ class RuntimePackageTests(unittest.TestCase):
         tls_archive = Path("local cache/mbedtls-4.1.1.tar.bz2")
         jolt_archive = Path("local cache/jolt.tar.gz")
         lua_archive = Path("local cache/lua.tar.gz")
+        audio_archive = Path("local cache/miniaudio.tar.gz")
+        lock["dependencies"]["miniaudio"]["license_files"] = ["LICENSE"]
         with patch.object(package, "cache_values", return_value={"SHARK_EnTT_ARCHIVE": str(local_archive),
                                                                 "SHARK_GLM_ARCHIVE_INPUT": str(glm_archive),
                                                                 "SHARK_MbedTLS_ARCHIVE_INPUT": str(tls_archive),
                                                                 "SHARK_JOLT_ARCHIVE_INPUT": str(jolt_archive),
+                                                                "SHARK_MINIAUDIO_ARCHIVE_INPUT": str(audio_archive),
                                                                 "SHARK_LUA_ARCHIVE_INPUT": str(lua_archive)}), \
+                patch.object(package, "audio_archive_files", return_value={
+                    "LICENSE": b"miniaudio notice", "miniaudio.h": b"private header"}) as audio_files, \
                 patch.object(package, "archive_notices", side_effect=lambda archive, entry: {
                     "copying.txt" if entry["sha256"] == "GLM" else "LICENSE": b"license"}) as notices, \
                 patch.object(package, "core_archive_files", side_effect=lambda archive, entry, name:
@@ -83,6 +88,9 @@ class RuntimePackageTests(unittest.TestCase):
                 patch.object(package, "physics_archive_files", return_value={
                     "LICENSE": b"Jolt MIT notice", "Samples/Sample.cpp": b"must not be packaged"}) as jolt_files:
             payload, records = package.production_notices(Path("build"), lock)
+        audio_files.assert_called_once_with(audio_archive, lock["dependencies"]["miniaudio"])
+        self.assertEqual(payload["licenses/miniaudio/LICENSE"], b"miniaudio notice")
+        self.assertNotIn("licenses/miniaudio/miniaudio.h", payload)
         self.assertIn("licenses/EnTT/LICENSE", payload)
         self.assertEqual(records["EnTT"]["archive_sha256"], "EnTT")
         self.assertEqual(notices.call_args_list[0].args[0], local_archive)
@@ -220,7 +228,7 @@ class RuntimePackageTests(unittest.TestCase):
     def test_manifested_tls_shared_libraries_and_test_credentials_are_rejected(self):
         for name in ("bin/mbedtls.dll", "bin/tfpsacrypto.dll", "tests/test-server.key",
                      "licenses/MbedTLS/test-server.key", "bin/Jolt.dll", "licenses/Jolt/Jolt.h",
-                     "licenses/Lua/src/lua.c"):
+                     "licenses/Lua/src/lua.c", "licenses/miniaudio/miniaudio.h", "licenses/libvorbis/COPYING"):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:
                 output = Path(temporary) / "package"
                 files = self.payload()

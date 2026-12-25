@@ -57,6 +57,7 @@ environment reconciliation. Missing prerequisites and empty selections are not P
 | Tools source documents | `SHARK_JSON_ARCHIVE`; `tools/source_document_dependency.py` |
 | Tools glTF | `SHARK_CGLTF_ARCHIVE`; `tools/gltf_dependency.py` |
 | Tools images | `SHARK_IMAGE_ARCHIVE`; `tools/image_dependency.py` |
+| Client PCM and Tools audio import | [Audio archives](../../../docs/dependencies/audio.md) in `SHARK_AUDIO_ARCHIVES`, verified by `tools/audio_dependencies.py` |
 
 Use exact locked inputs, not floating replacements. Core/Server require matching
 pinned C/C++ compiler families for private TLS/SQLite. Only `gltf_source.cpp` uses

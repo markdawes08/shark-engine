@@ -1,0 +1,8 @@
+{
+  "source": "burst.ogg",
+  "sha256": "d330ebda87480c489987e90128622511085839a70bcc2d67832c74393cce9aab",
+  "origin": "Original synthetic test signal by Shark contributors, 2026",
+  "license": "MIT",
+  "signal": "2048 mono PCM16 frames at 16000 Hz, initialized to zero. For frames 512 through 1535, start x at 1, update x = (1103515245*x + 12345) mod 2^31 and emit floor(x/2^17) - 8192.",
+  "encoder": "libsndfile 1.2.2, default Ogg Vorbis settings, from SoundFile 0.13.1 win_amd64. The checked-in bytes fix the stream serial. No encoder is needed to run tests."
+}

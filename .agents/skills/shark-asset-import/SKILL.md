@@ -66,6 +66,13 @@ bounded readers and existing 2 MiB artifact / 16 MiB closure limits. A pure
 conversion can exceed the cache limit and then reject publication without losing
 last-valid output.
 
+## Audio
+
+Keep the [source codecs](../../../docs/dependencies/audio.md) private to
+EngineTools. Import WAV and Ogg Vorbis from bounded captured bytes, validate
+the prepared PCM, and check the original frame count and loop limits on reload.
+Client receives prepared audio only. Core and Server never initialize a device.
+
 ## Fixtures, adapters and verification
 
 Keep fixtures offline and licensed with origin/license metadata. Test meaningful

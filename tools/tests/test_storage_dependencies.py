@@ -62,6 +62,7 @@ class StorageDependencyTests(unittest.TestCase):
                        f"-DSHARK_JOLT_ARCHIVE={OPTIONS.jolt_archive}",
                        f"-DSHARK_LUA_ARCHIVE={OPTIONS.lua_archive}",
                        f"-DSHARK_SQLITE_ARCHIVE={OPTIONS.sqlite_archive}",
+                       *([f"-DSHARK_AUDIO_ARCHIVES={OPTIONS.audio_archives}"] if authoring or client else []),
                        *([f"-DSHARK_JSON_ARCHIVE={OPTIONS.json_archive}",
                           f"-DSHARK_CGLTF_ARCHIVE={OPTIONS.cgltf_archive}",
                           f"-DSHARK_IMAGE_ARCHIVE={OPTIONS.image_archive}"] if authoring else []), *extra]
@@ -80,7 +81,9 @@ class StorageDependencyTests(unittest.TestCase):
             if authoring:
                 populations.add("json-src")
                 populations.add("cgltf-src")
-                populations.add("stb_image-src")
+                populations.update(("stb_image-src", "dr_wav-src", "libogg-src", "libvorbis-src"))
+            if client:
+                populations.add("miniaudio-src")
             self.assertEqual({path.name for path in (build / "_deps").iterdir()}, populations)
             graph = next(build.glob("shark-target-graph-*.cmake"))
             result = subprocess.run([OPTIONS.cmake, "-DSHARK_GRAPH=" + str(graph), "-P",
@@ -123,7 +126,10 @@ class StorageDependencyTests(unittest.TestCase):
 
     def test_runtime_and_tools_ignore_unneeded_storage_inputs(self):
         extra = ["-DSHARK_SQLITE_ARCHIVE=missing-sqlite", f"-DFETCHCONTENT_SOURCE_DIR_SQLITE={ROOT}"]
-        self.configure(extra, server=False, client=True)
+        if OPTIONS.client_audio:
+            self.configure(extra, server=False, client=True)
+        else:
+            self.configure(extra, server=False)
         if OPTIONS.json_archive:
             self.configure(extra, server=False, authoring=True)
 
@@ -147,6 +153,8 @@ if __name__ == "__main__":
     parser.add_argument("--json-archive", type=Path)
     parser.add_argument("--cgltf-archive", type=Path)
     parser.add_argument("--image-archive", type=Path)
+    parser.add_argument("--audio-archives", type=Path)
+    parser.add_argument("--client-audio", action="store_true")
     OPTIONS, remaining = parser.parse_known_args()
     if OPTIONS.json_archive and (not OPTIONS.cgltf_archive or not OPTIONS.image_archive):
         parser.error("--json-archive requires --cgltf-archive and --image-archive for the authoring fixture")

@@ -1,0 +1,23 @@
+# Assignment 24. Audio components and script control
+
+Start with [offline play](play-mode-plan.md), the [asset cache](../asset-import-cache.md)
+and [REQ-24](../coverage/requirements.json). Use one client playback model for
+Editor play, terminal automation and Runtime. Keep sound presentation local
+under the [MMORPG plan](mmorpg-plan.md).
+
+| Checkpoint | Scope and evidence |
+| --- | --- |
+| [24a](../handoffs/24a-audio-clips.md) | Import bounded WAV and Ogg Vorbis clips in Tools. Check prepared PCM, loops, cache replacement and device-free miniaudio reads. Keep source codecs out of Runtime and audio libraries out of Server. |
+| 24b | Offline mixer and bounded voices. Exercise play, pause, stop, looping, volume, rate conversion, queue pressure, stale handles and cleanup through the same render path a device will use. |
+| 24c | AudioSource and AudioListener components. Preserve references and settings through scene round trips. Define listener selection, origin-relative 3D attenuation, source removal and scene teardown. |
+| 24d | Share editing, validation and play observations between Editor and terminal. Add client Lua controls and package the referenced clips with their attribution. Check offline play against Runtime. |
+| 24e | Map committed replicated events to bounded client sounds. Cover duplicates, prediction correction, late delivery, reconnect and region handoff. Server retains gameplay authority and never opens a device. |
+| 24f | Windows output. Connect the mixer to the available endpoint and verify startup, shutdown, lost or changed devices and recovery. Record simulated faults separately from audible playback. |
+| 24g | Assemble spatial and script-driven FeatureWorld examples. Check repeated play, scene unload, export and the end-to-end audible result. Reuse earlier evidence under the [testing policy](../testing-policy.md). |
+
+Prepare resources and submit bounded commands outside the callback. The
+callback must never wait on file I/O, allocate voices, enter Lua or mutate
+the Scene. Keep offline observations available even when sound output is
+unavailable. Follow the [human and terminal plan](human-agent-plan.md).
+Manual UI testing remains paused. Full REQ-24 stays NOT_RUN until all
+required evidence is available.

@@ -180,6 +180,13 @@ timeouts and 120-second configure deadlines, accounting for fresh exact TLS
 source population; these are tooling limits, not transport budgets.
 No fixture downloads dependencies during CTest.
 
+24a extends the nested disconnected configurations to check the
+[audio dependency split](dependencies/audio.md). A combined build exercises
+the Client and Tools graphs separately and together. Independent builds
+only pass archives for enabled owners. The headless Server job requires no
+audio archive. The protected Runtime carries the miniaudio notice and
+excludes the Tools codecs.
+
 The headless closure checks compare the three Core dependency source inventories
 and the Server-only SQLite inventory with their pinned archives and verify their
 installed notices. Runtime package
