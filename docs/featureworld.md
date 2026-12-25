@@ -1,5 +1,8 @@
 # Saved FeatureWorld
 
+23a adds [named input](input-actions.md). The case records and replays four
+fixed ticks against a prepared copy of the saved scene.
+
 22d adds `featureworld.play-lifecycle`. A scratch copy gets a scripted dynamic
 cube and an unsaved rename. See [play acceptance](play-acceptance.md) for
 the two offline sessions and the separate connected-world check.
@@ -92,7 +95,7 @@ owner causes explicit failure. Copy the two source files to a writable project
 root when testing from a read-only checkout. Run from any current directory by
 passing explicit paths. There is no compiled-in checkout or fixture location.
 
-`--case featureworld` selects all 22 cases in catalog order. Each concrete ID
+`--case featureworld` selects all 23 cases in catalog order. Each concrete ID
 also selects one case. Supply `--workspace EXISTING_DIRECTORY` for the suite
 and for individual cases that write scratch data. These include persistence,
 asset identity, imports, jobs, the asset pipeline, render components, client
@@ -125,12 +128,14 @@ caller-selected parent. Generated results belong under ignored `out/` or `build/
 | `featureworld.script-spawning` | Explicit trusted grant, queued Lua spawn/replay, complete transform/body initialization, deferred self destruction and owned native/script lifecycle receipts |
 | `featureworld.prefab-workflows` | Shared source capture/publication, frozen ID preparation, retained instantiation/replay, one history group and independent source/Scene persistence |
 | `featureworld.play-lifecycle` | Failed script initialization, dirty edit, two fresh runtimes, frozen pause, single step, exact retries, script and body teardown, preserved source and history |
+| `featureworld.input-actions` | Press, hold, repeat and release move the prepared cube to X values -3, -2, -1 and -1. The next tick has no edges and authored state stays unchanged. |
 
 Every case receives a fresh owner from the same saved baseline. Functional work
 occurs at tick zero; subsequent fixed ticks check stable identity/entity counts.
-The fixture has no input actions and performs no RNG draws. Seed/rate/tick
-context remains explicit in results; foundation cases separately exercise input
-and seeded data. At three ticks, all initial revisions are 4. Commands,
+The suite accepts no external input actions and performs no RNG draws.
+The input case runs its own recording at outer tick zero. Seed, rate and tick
+context remain explicit in results. Foundation cases separately exercise
+external input and seeded data. At three ticks, all initial revisions are 4. Commands,
 batches-history and retries finish at 11, 7 and 6 respectively. All other
 cases finish at revision 4. Persistence and render-components
 finish with fresh incarnations. The MeshRenderer reference is

@@ -5,6 +5,7 @@ add_library(EngineCore STATIC
     src/combat_rules.cpp
     src/crypto_runtime.cpp
     src/error.cpp
+    src/input_actions.cpp
     src/log.cpp
     src/lua_vm.cpp
     src/name.cpp

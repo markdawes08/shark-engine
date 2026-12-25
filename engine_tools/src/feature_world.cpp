@@ -1,5 +1,6 @@
 #include "shark/tools/feature_world.hpp"
 
+#include "shark/input_actions.hpp"
 #include "shark/physics.hpp"
 #include "shark/runtime_prefab.hpp"
 #include "shark/scene_render.hpp"
@@ -34,7 +35,7 @@
 namespace shark::tools {
 namespace {
 namespace fs = std::filesystem;
-constexpr std::array<std::string_view, 22> case_ids{
+constexpr std::array<std::string_view, 23> case_ids{
     "featureworld.components",       "featureworld.commands",
     "featureworld.batches-history",  "featureworld.retries",
     "featureworld.persistence",      "featureworld.asset-identity",
@@ -45,7 +46,8 @@ constexpr std::array<std::string_view, 22> case_ids{
     "featureworld.prepared-content", "featureworld.scene-extraction",
     "featureworld.client-export",    "featureworld.rigid-bodies",
     "featureworld.prefab-instances", "featureworld.script-spawning",
-    "featureworld.prefab-workflows", "featureworld.play-lifecycle"};
+    "featureworld.prefab-workflows", "featureworld.play-lifecycle",
+    "featureworld.input-actions"};
 
 // Short circuit only inside trusted native cases. Public failures remain Results
 // with their original operation/entity/path context, including sticky assertions.
@@ -2825,6 +2827,46 @@ function on_destroy() shark.log.info('ticks=' .. ticks) end
             "Play changed saved source bytes");
     unchanged(context, before);
 }
+
+void input_actions(SceneRunContext& context) {
+    const auto before = take(context.owner().capture());
+    constexpr std::array<std::string_view, 1> names{"right"};
+    auto source = take(InputActions::create(names));
+    const std::array recording{
+        take(source.inject(0, std::array{ActionEvent{"right", ActionEdge::press}})),
+        take(source.inject(1)),
+        take(source.inject(2, std::array{ActionEvent{"right", ActionEdge::repeat}})),
+        take(source.inject(3, std::array{ActionEvent{"right", ActionEdge::release}}))};
+
+    auto playback = take(InputActions::create(names));
+    auto loaded = take(LoadedPreparedScene::load(
+        take(prepare_scene(context.owner(), before.revision)), take(PreparedAssets::create())));
+    auto& scene = loaded->scene();
+    const auto cube = take(scene.find(EntityIdentity{other()}));
+    constexpr std::array expected_x{-3.0, -2.0, -1.0, -1.0};
+    for (std::size_t tick = 0; tick < recording.size(); ++tick) {
+        const auto& frame = recording[tick];
+        take(playback.replay(frame));
+        const auto right = frame.find("right");
+        require(context,
+                frame.tick() == tick && right && right->held == (tick < 3) &&
+                    right->pressed == (tick == 0) && right->repeated == (tick == 2) &&
+                    right->released == (tick == 3),
+                "Recorded action lost a held state or one-shot edge");
+        if (right->held) {
+            auto pose = take(scene.entity_state(cube)).local_transform;
+            pose.translation.x += 1;
+            take(scene.set_transform(cube, pose));
+        }
+        require(context,
+                take(scene.entity_state(cube)).local_transform.translation.x == expected_x[tick],
+                "Replayed action moved the runtime cube incorrectly", other());
+    }
+    const auto next = take(playback.inject(recording.size()));
+    const auto idle = next.find("right");
+    require(context, idle && !idle->held && !idle->released, "Release leaked into the next tick");
+    unchanged(context, before);
+}
 } // namespace
 
 std::span<const std::string_view> feature_world_case_ids() noexcept {
@@ -2913,6 +2955,9 @@ std::vector<SceneRunCase> feature_world_cases(const fs::path& scratch_parent) {
                         break;
                     case 21:
                         play_lifecycle(context, scratch_parent);
+                        break;
+                    case 22:
+                        input_actions(context);
                         break;
                     default:
                         break;

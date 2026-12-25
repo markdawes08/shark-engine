@@ -560,7 +560,7 @@
       "planned_fixture": "FeatureWorld/InputActions, FeatureWorld/RuntimeHud, RecordedInputParity, InputFocusIsolation, HudResize and ExportedHud fixtures.",
       "verification": {
         "status": "NOT_RUN",
-        "reason": "Gameplay actions/runtime HUD are not implemented; owner assignment 23."
+        "reason": "23a adds local named digital actions, keyboard and mouse bindings, atomic tick injection and checked in-memory playback. FeatureWorld drives a prepared cube. Full REQ-23 stays NOT_RUN pending Editor and Lua routing, script export and Runtime execution, HUD and connected acceptance. See docs/roadmap/input-hud-plan.md."
       }
     },
     {
@@ -2613,6 +2613,30 @@
         "fixture_reason": "Device-free tests inject startup failures, rollback, native mapping, focus/minimize release, dimensions/DPI and bounded diagnostics. Explicit native Windows smoke exercises owned HWND lifecycle, targeted synthetic Win32 callbacks, current-monitor DPI, repeated teardown and the shared offline frame pump; it is not physical input or rendering evidence. Core/Server and WSL CPU-only configurations exclude GLFW. FeatureWorld begins in10."
       },
       {
+        "id": "client.action-bindings",
+        "name": "Map keyboard and mouse controls to named actions for a fixed tick",
+        "requirement_ids": [
+          "REQ-23",
+          "REQ-04"
+        ],
+        "test_ids": [
+          "shark.client.input",
+          "shark.client.frame"
+        ],
+        "test_sources": [
+          "tests/client_input_tests.cpp",
+          "tests/client_frame_tests.cpp"
+        ],
+        "fixtures": [
+          "engine/client/include/shark/client/action_bindings.hpp",
+          "engine/client/src/action_bindings.cpp",
+          "docs/input-actions.md"
+        ],
+        "fixture_reason": "The existing raw input and offline frame owners feed the action map. Check alternative bindings, invalid replacements, held control suppression, focus loss and regain, quick taps, zero or multiple ticks and stepping during pause.",
+        "external_fixture_reason": "Physical controls stay in EngineClient. The headless FeatureWorld case consumes the same Core frames without a window or Client dependency.",
+        "featureworld_cases": []
+      },
+      {
         "id": "client.raw-input",
         "name": "Injectable bounded raw client input with owned snapshots and focus cancellation",
         "requirement_ids": [
@@ -4642,6 +4666,33 @@
           "gpu.offscreen-cube",
           "gpu.window-cube"
         ]
+      },
+      {
+        "id": "input.actions.inject",
+        "name": "Inject ordered named action changes and replay owned local tick frames",
+        "requirement_ids": [
+          "REQ-23"
+        ],
+        "test_ids": [
+          "shark.core.input-actions",
+          "shark.tools.featureworld",
+          "shark.tools.featureworld-process",
+          "shark.tools.scene-qualification"
+        ],
+        "test_sources": [
+          "tests/core_input_action_tests.cpp",
+          "tests/feature_world_tests.cpp",
+          "tools/tests/test_feature_world_process.py",
+          "tools/tests/test_scene_qualification_process.py"
+        ],
+        "fixtures": [
+          "engine/core/include/shark/input_actions.hpp",
+          "engine/core/src/input_actions.cpp",
+          "engine_tools/src/feature_world.cpp",
+          "docs/input-actions.md"
+        ],
+        "fixture_reason": "Bounded catalogs and batches, tick fences, ordered coalescing, owned recordings, compatible playback and rejection with unchanged prior state. FeatureWorld replays four frames onto a prepared Scene and checks cube positions against independent values.",
+        "featureworld_cases": ["featureworld.input-actions"]
       },
       {
         "id": "tools.scene-runner.catalog",
@@ -7612,7 +7663,8 @@
       "featureworld.prefab-instances",
       "featureworld.script-spawning",
       "featureworld.prefab-workflows",
-      "featureworld.play-lifecycle"
+      "featureworld.play-lifecycle",
+      "featureworld.input-actions"
     ],
     "case_source": "engine_tools/src/feature_world.cpp"
   }

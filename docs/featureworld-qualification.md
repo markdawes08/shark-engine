@@ -97,7 +97,9 @@ Server combat rules and connected gameplay retain separate fixtures. Disabled
 profiles still need their named CTest declarations. The play mappings require
 the Editor, terminal, saved-world and two-client checks.
 
-The fixture runs all 22 saved-world cases through the public supervisor, then
+23a maps Core action injection and replay to `featureworld.input-actions`.
+Client binding tests remain separate so the runner stays device independent.
+The fixture runs all 23 saved-world cases through the public supervisor, then
 the intentional failing assertion through the same executable/result path. It
 compares stdout with create-only published results, native results and every
 artifact's bytes/hash. Failure remains exit 1 with the original case, phase,

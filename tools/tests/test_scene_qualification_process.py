@@ -47,6 +47,7 @@ SCENE_CASES = {
     'authoring.instantiate-prefab': 'featureworld.prefab-instances',
     'tools.prefab-authoring': 'featureworld.prefab-workflows',
     'terminal.scene.physics': 'featureworld.play-lifecycle',
+    'input.actions.inject': 'featureworld.input-actions',
 }
 SCENE_SURFACES.update(SCENE_CASES)
 LUA_CASES = {
@@ -126,7 +127,7 @@ FEATUREWORLD_CASES = [
     'featureworld.gltf-assets', 'featureworld.render-components', 'featureworld.prepared-content',
     'featureworld.scene-extraction', 'featureworld.client-export',
     'featureworld.rigid-bodies', 'featureworld.prefab-instances', 'featureworld.script-spawning',
-    'featureworld.prefab-workflows', 'featureworld.play-lifecycle',
+    'featureworld.prefab-workflows', 'featureworld.play-lifecycle', 'featureworld.input-actions',
 ]
 
 

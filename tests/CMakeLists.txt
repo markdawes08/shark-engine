@@ -46,6 +46,7 @@ add_executable(Tests
     core_digest_tests.cpp
     core_error_tests.cpp
     core_identity_tests.cpp
+    core_input_action_tests.cpp
     core_hierarchy_tests.cpp
     core_path_tests.cpp
     core_render_component_tests.cpp
@@ -701,6 +702,8 @@ set_tests_properties(shark.core.content-digest PROPERTIES LABELS "cpu;unit;serve
 set_tests_properties(shark.core.contracts PROPERTIES LABELS "cpu;unit" TIMEOUT 15)
 add_test(NAME shark.core.lifecycle COMMAND Tests "[lifecycle]" --rng-seed 1337)
 set_tests_properties(shark.core.lifecycle PROPERTIES LABELS "cpu;unit;server" TIMEOUT 15)
+add_test(NAME shark.core.input-actions COMMAND Tests "[input-actions]" --rng-seed 1337)
+set_tests_properties(shark.core.input-actions PROPERTIES LABELS "cpu;unit" TIMEOUT 15)
 add_test(NAME shark.core.timing COMMAND Tests "[timing]" --rng-seed 1337)
 set_tests_properties(shark.core.timing PROPERTIES LABELS "cpu;unit;server" TIMEOUT 20)
 add_test(NAME shark.core.work COMMAND Tests "[work]" --rng-seed 1337)

@@ -1,3 +1,5 @@
+#include <shark/client/action_bindings.hpp>
+#include <shark/client/frame_loop.hpp>
 #include <shark/client/input.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -10,6 +12,7 @@
 #include <set>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace {
 
@@ -676,3 +679,129 @@ TEST_CASE("mouse edge geometry cancels ambiguity focus and unknown press positio
         CHECK(edges.press == shark::client::CursorPosition{30, 40, true});
     }
 }
+
+namespace {
+using shark::ActionFrame;
+using shark::ActionState;
+using shark::client::ActionBinding;
+using shark::client::ActionBindings;
+
+constexpr std::array<std::string_view, 2> actions{"move.forward", "use"};
+constexpr std::array bindings{ActionBinding{"move.forward", Key::w},
+                              ActionBinding{"move.forward", Key::up},
+                              ActionBinding{"use", MouseButton::left}};
+
+TEST_CASE("Action bindings share holds, retain quick edges and cancel on focus loss", "[input]") {
+    InputState input;
+    focus(input);
+    auto map = ActionBindings::create(actions, bindings);
+    REQUIRE(map);
+    const auto sample = [&](std::uint64_t tick) {
+        auto frame = map.value().resolve(tick, input.capture());
+        REQUIRE(frame);
+        return std::move(frame).value();
+    };
+    REQUIRE(input.on_key(Key::w, ButtonAction::press) == InputEventResult::accepted);
+    CHECK(sample(0).find("move.forward") == ActionState{true, true});
+    REQUIRE(input.on_key(Key::up, ButtonAction::press) == InputEventResult::accepted);
+    CHECK(sample(1).find("move.forward") == ActionState{true});
+    REQUIRE(input.on_key(Key::w, ButtonAction::release) == InputEventResult::accepted);
+    REQUIRE(input.on_key(Key::up, ButtonAction::repeat) == InputEventResult::accepted);
+    CHECK(sample(2).find("move.forward") == ActionState{true, false, false, true});
+
+    REQUIRE(input.on_key(Key::up, ButtonAction::release) == InputEventResult::accepted);
+    REQUIRE(input.on_key(Key::w, ButtonAction::press) == InputEventResult::accepted);
+    CHECK(sample(3).find("move.forward") == ActionState{true});
+    REQUIRE(input.on_key(Key::w, ButtonAction::release) == InputEventResult::accepted);
+    REQUIRE(input.on_key(Key::w, ButtonAction::press) == InputEventResult::accepted);
+    CHECK(sample(4).find("move.forward") == ActionState{true, true, true});
+
+    REQUIRE(input.on_mouse_button(MouseButton::left, ButtonAction::press) ==
+            InputEventResult::accepted);
+    REQUIRE(input.on_focus(false) == InputEventResult::accepted);
+    REQUIRE(input.on_focus(true) == InputEventResult::accepted);
+    REQUIRE(input.on_key(Key::up, ButtonAction::press) == InputEventResult::accepted);
+    const auto regained = sample(5);
+    CHECK(regained.find("use") == ActionState{});
+    CHECK(regained.find("move.forward") == ActionState{true, true, true});
+    REQUIRE(input.on_focus(false) == InputEventResult::accepted);
+    CHECK(sample(6).find("move.forward") == ActionState{false, false, true});
+    CHECK(sample(7).find("move.forward") == ActionState{});
+}
+
+TEST_CASE("Rebinding is atomic and does not transfer a held key to another action", "[input]") {
+    InputState input;
+    focus(input);
+    auto created = ActionBindings::create(actions, bindings, 7);
+    REQUIRE(created);
+    auto& map = created.value();
+    REQUIRE(input.on_key(Key::w, ButtonAction::press) == InputEventResult::accepted);
+    REQUIRE(map.resolve(7, input.capture()));
+    for (const auto bad :
+         {ActionBinding{"use", Key::w}, ActionBinding{"use", Key::unknown},
+          ActionBinding{"move.forward", MouseButton::count}, ActionBinding{"missing", Key::q}}) {
+        CHECK_FALSE(map.rebind(std::array{bindings[0], bad}));
+        CHECK(map.action_for(Key::w) == "move.forward");
+        CHECK(map.action_for(MouseButton::left) == "use");
+    }
+    REQUIRE(map.rebind(std::array{ActionBinding{"use", Key::w}}));
+    CHECK_FALSE(map.action_for(Key::up));
+    CHECK_FALSE(map.action_for(Key::unknown));
+    CHECK(map.action_for(Key::w) == "use");
+    REQUIRE(input.on_key(Key::w, ButtonAction::repeat) == InputEventResult::accepted);
+    CHECK_FALSE(map.resolve(9, InputSnapshot{}));
+    const auto changed = map.resolve(8, input.capture());
+    REQUIRE(changed);
+    CHECK(changed.value().find("move.forward") == ActionState{false, false, true});
+    CHECK(changed.value().find("use") == ActionState{});
+    REQUIRE(input.on_key(Key::w, ButtonAction::release) == InputEventResult::accepted);
+    REQUIRE(input.on_key(Key::w, ButtonAction::press) == InputEventResult::accepted);
+    const auto fresh = map.resolve(9, input.capture());
+    REQUIRE(fresh);
+    CHECK(fresh.value().find("use") == ActionState{true, true});
+    REQUIRE(map.rebind({}));
+    const auto empty = map.resolve(10, input.capture());
+    REQUIRE(empty);
+    CHECK(empty.value().find("use") == ActionState{false, false, true});
+}
+
+TEST_CASE("Fixed tick action frames record zero-tick taps, catch-up and paused holds", "[input]") {
+    using namespace std::chrono_literals;
+    InputState input;
+    focus(input);
+    auto loop = shark::client::OfflineFrameLoop::create(0ns);
+    auto map = ActionBindings::create(actions, bindings);
+    REQUIRE(loop);
+    REQUIRE(map);
+    std::vector<ActionFrame> frames;
+    const auto tick = [&](std::uint64_t index, const InputSnapshot& raw) -> shark::Result<void> {
+        auto frame = map.value().resolve(index, raw);
+        if (!frame)
+            return frame.error();
+        frames.push_back(std::move(frame).value());
+        return {};
+    };
+    REQUIRE(input.on_mouse_button(MouseButton::left, ButtonAction::press) ==
+            InputEventResult::accepted);
+    REQUIRE(loop.value()->advance(1ms, input.capture(), {}, tick));
+    REQUIRE(input.on_mouse_button(MouseButton::left, ButtonAction::release) ==
+            InputEventResult::accepted);
+    REQUIRE(loop.value()->advance(10ms, input.capture(), {}, tick));
+    REQUIRE(frames.empty());
+    REQUIRE(loop.value()->advance(34ms, input.capture(), {}, tick));
+    REQUIRE(frames.size() == 2);
+    CHECK(frames[0].find("use") == ActionState{false, true, true});
+    CHECK(frames[1].find("use") == ActionState{});
+    REQUIRE(input.on_key(Key::up, ButtonAction::press) == InputEventResult::accepted);
+    REQUIRE(loop.value()->advance(35ms, input.capture(), {.paused = true}, tick));
+    REQUIRE(
+        loop.value()->advance(36ms, input.capture(), {.paused = true, .single_step = true}, tick));
+    REQUIRE(frames.size() == 3);
+    CHECK(frames[2].find("move.forward") == ActionState{true});
+    auto playback = shark::InputActions::create(actions);
+    REQUIRE(playback);
+    for (const auto& frame : frames)
+        REQUIRE(playback.value().replay(frame));
+    CHECK(playback.value().held("move.forward") == true);
+}
+} // namespace

@@ -8,6 +8,11 @@ evidence effort; historical full-profile counts are not recurring run lists.
 
 ## Current state
 
+[23a](../handoffs/23a-input-actions.md) adds [named actions](../input-actions.md)
+and a FeatureWorld replay case. Editor routing, Lua access, scripted Runtime
+and HUD work follow the [23 checkpoints](../roadmap/input-hud-plan.md).
+Full REQ-23 stays NOT_RUN.
+
 [22a](../handoffs/22a-play-lifecycle.md) extends the existing physics preview
 and terminal method with separate runtime revisions and verified cleanup.
 [22b](../handoffs/22b-play-timing.md) shares the offline clock and tick
@@ -191,7 +196,7 @@ lifetime cases retain their evidence under the
 [REQ-13](../handoffs/13e-runtime-scenes.md) and [REQ-12](../handoffs/12e-gltf-qualification.md)
 remain complete under current-machine scope and approved amendments.
 
-[FeatureWorld](../featureworld.md) has 22 native cases and four saved entity
+[FeatureWorld](../featureworld.md) has 23 native cases and four saved entity
 IDs. The [qualification fixture](../featureworld-qualification.md) checks
 component, command and Lua mappings against the executable catalog. External
 fixtures cover connected gameplay, terminal processes, GPU work and exports.

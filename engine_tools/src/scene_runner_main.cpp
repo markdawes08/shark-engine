@@ -118,7 +118,7 @@ Result<Options> options(std::span<const std::string> args) {
     if (feature && result.project.empty())
         return cli_error("FeatureWorld requires --project FILE");
     if (feature && !result.config.inputs.empty())
-        return cli_error("FeatureWorld cases have no input actions; offset belongs to foundation");
+        return cli_error("FeatureWorld cases supply their own inputs and reject --input");
     if ((suite || result.case_id == "featureworld.persistence" ||
          result.case_id == "featureworld.asset-identity" ||
          result.case_id == "featureworld.asset-import" ||

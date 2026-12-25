@@ -131,6 +131,7 @@ not establish file or gameplay-wire formats.
 | [0076](0076-character-authoring-and-crowds.md) | Saved character presentation, shared preview and offscreen resource reuse |
 | [0077](0077-offline-play-lifecycle.md) | Offline play session ownership, source isolation and checked teardown |
 | [0078](0078-offline-play-timing.md) | Shared offline clock, play controls, completion and recovery |
+| [0079](0079-input-actions.md) | Named fixed tick actions, physical binding changes and deterministic replay |
 
 The [machine-readable requirements](../coverage/requirements.json) assign
 implementation and verification ownership. A later assignment may refine an

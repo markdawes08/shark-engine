@@ -68,6 +68,10 @@ valid controls through status. Both adapters can recover lost receipts.
 [22d](../play-acceptance.md) checks a dirty saved project across restarts
 and runs offline controls alongside two connected clients.
 
+[Assignment 23](input-hud-plan.md) uses the same [action frames](../input-actions.md)
+for physical input and headless replay. The retained play owner will route
+those actions into Lua in 23b.
+
 11a adds [shared CPU asset metadata/catalog services](../asset-identity.md),
 qualified in the [identity handoff](../handoffs/11a-asset-identity.md). Both
 audiences use the same typed validation, exact file revisions, bounded query

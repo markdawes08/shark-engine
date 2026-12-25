@@ -1,5 +1,8 @@
 # Raw client input contracts
 
+[23a](input-actions.md) maps keyboard and mouse state from a consumed
+tick snapshot to local named actions. Raw callbacks stay unchanged.
+
 04a adds device-free input state in EngineClient. The
 [04 checkpoint plan](roadmap/window-input-plan.md) separates these CPU contracts
 from native GLFW integration in 04b and frame-loop consumption in 04c. Core and
