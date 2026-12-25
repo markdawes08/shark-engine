@@ -702,8 +702,9 @@ needs one complete notice. Use `text.write` and `asset.metadata.write` for
 [client script inputs](standalone-export.md#client-scripts). The exporter
 derives the adjacent metadata path. `shark.lua` identifies the export
 profile and does not register a cache importer. Both source and metadata
-revisions are checked again before publication. Scripted exports currently
-support CPU inspection only. The command reuses the existing
+revisions are checked again before publication. Use `--check-package` for inert
+inspection or [launch the package](runtime-scenes.md#packaged-play) for
+offline client play. The command reuses the existing
 [standalone exporter](standalone-export.md), dependency checks and package format.
 Its private helper receives immutable staged content and requests validation from
 the still-live owner before publication. It never opens a second source writer or

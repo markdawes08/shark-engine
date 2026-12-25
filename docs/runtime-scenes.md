@@ -33,6 +33,45 @@ the same files; failed reads/validation retain the last valid scene. A successfu
 replacement gets a fresh Scene incarnation. F6/F7 retain offline pause/step; these
 controls never affect a server or grant gameplay authority.
 
+## Packaged play
+
+From a trusted export directory run `bin\Runtime.exe` or pass
+`--package bin\startup.sharkstart`. Use `--check-package bin\startup.sharkstart`
+to [inspect the bundle](standalone-export.md#client-scripts) without compiling
+or executing Lua. Loose `--scene` files containing any Script component
+reject. Packages without enabled scripts keep their static presentation,
+even with RigidBody components.
+
+[RuntimePlay](../engine/client/include/shark/client/runtime_play.hpp) opens the
+validated startup file on the creating thread. With enabled scripts it starts
+the same [offline simulation](architecture/0082-packaged-runtime-play.md) as
+Editor and terminal play. Each 60 Hz tick runs update, fixed update with
+[named actions](input-actions.md#packaged-runtime), one physics step and
+contact dispatch. Client scripts can read actions in the fixed callback and
+observe physics. They have no server authority.
+
+F6 toggles pause. F7 steps once while paused. F5 reads a new package and
+prepares its initial scene before replacement. A read, initialization or
+extraction error leaves the previous game running. Successful reload starts
+at tick zero with fresh VMs and bodies, preserves manual pause and suppresses
+held controls until release. A simulation fault, failed graphics installation
+or teardown error ends the run.
+
+For headless playback call `RuntimePlay::open`, then `step` with consecutive
+default-catalog action frames starting at zero. A wrong tick, catalog or
+prior held state rejects before callbacks. After callbacks begin a fault
+requires shutdown. `completed_ticks()` includes a committed physics step
+whose contact callback failed. Drain `take_logs()` after opening, after
+each scheduler pass and after `stop()`. Repeated stop preserves the first
+cleanup result. Logs drain once. The windowed host keeps script logs out
+of the CLI output.
+
+## Presentation and capture
+
+Runtime displays the latest committed pose. A changed scene is extracted
+once after the scheduled ticks, including when multiple ticks run in a
+single poll. A pending change waits for a drawable framebuffer.
+
 `set_presentation_scene` owns the packed request, drains previous submitted work
 before replacement and preserves failed-completion retention. It is exclusive of
 the fixed cube draw. Scene geometry shares the offscreen implementation while

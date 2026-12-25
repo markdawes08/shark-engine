@@ -14,6 +14,12 @@ project owner. `scene.run` remains static integrity checking. Preview implements
 fixed-step rigid-body simulation and, from 19d, client-presentation Lua.
 It does not execute server gameplay.
 
+[23d](architecture/0082-packaged-runtime-play.md) moves the prepared scene,
+physics and client Lua lifecycle into Core's `OfflineSimulation`. Preview
+retains the project, frozen source revisions, action catalog, clock, debug
+queries and operation receipts. [Packaged Runtime](runtime-scenes.md#packaged-play)
+creates a separate simulation from the validated startup bundle.
+
 ## Source and runtime ownership
 
 Start requires the project's declared startup Scene, an exact source revision,

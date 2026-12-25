@@ -2,7 +2,7 @@
 
 #include "authoring_asset_wire.hpp"
 #include "authoring_wire.hpp"
-#include "shark/input_actions.hpp"
+#include "shark/offline_simulation.hpp"
 #include "shark/physics.hpp"
 #include "shark/prepared_scene.hpp"
 #include "shark/script_runtime.hpp"
@@ -12,7 +12,6 @@
 #include <charconv>
 #include <cmath>
 #include <limits>
-#include <map>
 #include <optional>
 #include <utility>
 
@@ -136,38 +135,13 @@ Json script_logs_json(const std::vector<ScriptLogEntry>& logs) {
     }
     return result;
 }
-constexpr double script_delta = 1.0 / 60.0;
 constexpr std::size_t maximum_ticks = 8;
-constexpr std::size_t maximum_events_per_tick = 128;
-// Retain values only. A lost Stop reply can be reconstructed even if encoding
-// failed after the last native owner was released.
-struct PlayTeardown {
-    ScriptStopReport scripts;
-    std::vector<ScriptLogEntry> logs;
-    bool scripts_closed{};
-    bool physics_closed{};
-    bool scene_closed{};
-    std::optional<Error> error;
-
-    // Each owner must still be released when an earlier stage failed.
-    template <class F> bool attempt(F&& release) noexcept {
-        try {
-            return release();
-        } catch (Failure& failure) {
-            if (!error)
-                error = std::move(failure.error);
-        } catch (...) {
-            // A false stage flag still identifies an interrupted release.
-        }
-        return false;
-    }
-};
 
 struct StoppedPlay {
     StableId session;
     SceneRevision revision;
     std::uint64_t tick;
-    PlayTeardown teardown{};
+    OfflineStopReport teardown{};
 
     // Status keeps a bounded Stop summary. Exact Stop replay supplies the
     // complete teardown diagnostics without duplicating them in every read.
@@ -297,12 +271,7 @@ struct PlaySession {
     const SceneRevision source;
     const AuthoredEntityId camera;
     const AssetTargetProfile target;
-    std::unique_ptr<LoadedPreparedScene> loaded;
-    std::vector<AuthoredEntityId> entities;
-    std::map<AuthoredEntityId, PhysicsBodyHandle> bodies;
-    std::unique_ptr<PhysicsWorld> world;
-    std::unique_ptr<ScriptRuntime> scripts;
-    std::uint64_t tick{0};
+    std::unique_ptr<OfflineSimulation> simulation;
     std::uint64_t next_sequence{1};
     bool faulted{false};
 
@@ -371,7 +340,7 @@ struct PlaySession {
     }
 
     SceneRevision revision() const {
-        const auto state = take(loaded->scene().stats());
+        const auto state = take(simulation->content().scene().stats());
         return {state.instance, state.revision};
     }
 
@@ -383,89 +352,11 @@ struct PlaySession {
         for (const auto& mesh : candidate.meshes())
             inputs.push_back({mesh.asset, mesh.payload});
         const auto prepared = take(PreparedAssets::create(inputs));
-        loaded = take(LoadedPreparedScene::load(candidate.scene_payload(), prepared));
-        PhysicsWorldConfig config;
-        config.max_bodies = 128;
-        config.max_body_pairs = 512;
-        config.max_contact_constraints = 256;
-        config.max_contact_pairs = 64;
-        config.max_queued_events = 128;
-        world = take(PhysicsWorld::create(config));
-        auto& scene = loaded->scene();
-        const auto state = take(scene.stats());
-        if (state.instance == source.scene_instance || state.pending_mutations)
-            reject("Play requires a fresh runtime Scene at a mutation boundary");
-        entities.reserve(state.live_entities);
-        take(scene.visit_entities([&](const EntityReference& entity) -> Result<void> {
-            const auto entity_state = scene.entity_state(entity.handle);
-            if (!entity_state)
-                return entity_state.error();
-            const auto entity_id = std::get<AuthoredEntityId>(entity.identity);
-            entities.push_back(entity_id);
-            if (entity_state.value().rigid_body) {
-                auto body = world->create_body(scene, entity.handle);
-                if (!body)
-                    return body.error();
-                bodies.emplace(entity_id, body.value());
-            }
-            return {};
-        }));
-        take(world->begin_simulation(scene));
-        const auto sources = take(capture_scripts(scene));
-        scripts = take(ScriptRuntime::create(scene, sources));
-        take(scripts->start(scene, *world));
-        const auto simulation = take(world->stats());
-        const auto lua = take(scripts->stats());
-        if (!simulation.simulating || simulation.faulted || simulation.completed_ticks ||
-            simulation.bodies != bodies.size() || !lua.started || lua.faulted ||
-            lua.initialized != lua.scripts || lua.initial_revision != revision() ||
-            lua.profile != ScriptProfile::client_presentation)
-            reject("Offline play did not initialize a complete runtime",
-                   ErrorCode::execution_failed);
-    }
-
-    void discard(PlayTeardown& result) noexcept {
-        if (scripts) {
-            result.scripts_closed = result.attempt([&] {
-                auto stopped = scripts->stop(loaded->scene(), *world);
-                if (stopped) {
-                    result.scripts = std::move(stopped).value();
-                } else {
-                    result.scripts.discarded = take(scripts->close());
-                    result.scripts.errors.push_back(std::move(stopped).error());
-                }
-                result.logs = take(scripts->take_logs());
-                const auto state = take(scripts->stats());
-                return state.closed && state.initialized == 0;
-            });
-            scripts.reset();
-        }
-        if (world) {
-            result.physics_closed = result.attempt([&] {
-                take(world->close());
-                const auto state = take(world->stats());
-                return state.closed && !state.simulating && state.bodies == 0 &&
-                       state.pending_events == 0 && state.active_contact_pairs == 0;
-            });
-            world.reset();
-        }
-        if (loaded) {
-            result.scene_closed = result.attempt([&] {
-                auto& scene = loaded->scene();
-                take(scene.close());
-                const auto state = take(scene.stats());
-                return state.closed && state.live_entities == 0 && state.pending_mutations == 0;
-            });
-            loaded.reset();
-        }
-    }
-
-    ~PlaySession() {
-        // Failed admission, project close and EOF have no Stop caller.
-        if (loaded) {
-            PlayTeardown ignored;
-            discard(ignored);
-        }
+        auto loaded = take(LoadedPreparedScene::load(candidate.scene_payload(), prepared));
+        if (take(loaded->scene().stats()).instance == source.scene_instance)
+            reject("Play requires a fresh runtime Scene");
+        const auto sources = take(capture_scripts(loaded->scene()));
+        simulation = take(OfflineSimulation::start(std::move(loaded), sources));
     }
 };
 } // namespace
@@ -540,12 +431,12 @@ struct AuthoringPhysics::Impl {
                  runtime ? authoring_wire::revision_json(runtime->source) : Json(nullptr)},
                 {"runtime_revision",
                  runtime ? authoring_wire::revision_json(runtime->revision()) : Json(nullptr)},
-                {"scripts", runtime ? take(runtime->scripts->stats()).initialized : 0},
-                {"tick", std::to_string(runtime ? runtime->tick : 0)},
+                {"scripts", runtime ? take(runtime->simulation->script_stats()).initialized : 0},
+                {"tick", std::to_string(runtime ? runtime->simulation->completed_ticks() : 0)},
                 {"next_sequence", std::to_string(runtime ? runtime->next_sequence : 1)},
                 {"faulted", runtime && runtime->faulted},
-                {"bodies", runtime ? runtime->bodies.size() : 0},
-                {"entity_count", runtime ? runtime->entities.size() : 0},
+                {"bodies", runtime ? runtime->simulation->bodies().size() : 0},
+                {"entity_count", runtime ? runtime->simulation->entities().size() : 0},
                 {"limits",
                  {{"tick_hz", 60},
                   {"bodies", 128},
@@ -601,7 +492,7 @@ struct AuthoringPhysics::Impl {
         const auto candidate = assets.prepare_current_export(owner, camera, expected, target);
         auto next = std::make_unique<PlaySession>(candidate.request(), origin, std::move(actions));
         next->initialize(candidate, capture_scripts);
-        const auto logs = take(next->scripts->take_logs());
+        const auto logs = take(next->simulation->take_logs());
         take(assets.validate_export(candidate, owner));
         take(validate_source());
         take(validate_scripts());
@@ -651,7 +542,8 @@ struct AuthoringPhysics::Impl {
             return operation_json();
         }
         if (value.faulted || sequence != value.next_sequence ||
-            sequence == std::numeric_limits<std::uint64_t>::max() || expected != value.tick)
+            sequence == std::numeric_limits<std::uint64_t>::max() ||
+            expected != value.simulation->completed_ticks())
             reject("Physics operation is stale, expired, out of sequence or faulted; reconcile "
                    "status");
         std::optional<AuthoredEntityId> entity;
@@ -671,7 +563,7 @@ struct AuthoringPhysics::Impl {
             value.session,
             sequence,
             parameters,
-            value.tick,
+            value.simulation->completed_ticks(),
             {},
             {},
             Error{ErrorCode::execution_failed,
@@ -682,7 +574,7 @@ struct AuthoringPhysics::Impl {
             capacity = maximum_ticks;
         // Reserve before admission and reuse the expired receipt's storage
         // across display frames, including polls that execute no ticks.
-        const auto event_limit = capacity * maximum_events_per_tick;
+        const auto event_limit = capacity * OfflineSimulation::maximum_events_per_tick;
         if (last_operation && last_operation->events.capacity() >= event_limit) {
             operation.events.swap(last_operation->events);
             operation.events.clear();
@@ -693,43 +585,29 @@ struct AuthoringPhysics::Impl {
         value.actions = std::move(input);
         ++value.next_sequence;
         changed = true;
-        bool native_changed = false;
+        auto& simulation = *value.simulation;
         try {
-            // Preserve consumed native observations even if an already-invoked
-            // callback faults. Exact operation replay must not dispatch twice.
-            const auto deliver_contacts = [&] {
-                auto report = take(value.scripts->dispatch_contacts(
-                    value.loaded->scene(), *value.world, maximum_events_per_tick));
+            // Keep the completed native tick and consumed events even if
+            // contact delivery fails. An exact retry returns this receipt.
+            const auto record = [&](Result<ScriptContactReport> result) {
+                last_operation->tick = simulation.completed_ticks();
+                auto report = take(std::move(result));
                 last_operation->events.insert(last_operation->events.end(), report.events.begin(),
                                               report.events.end());
                 if (report.error)
                     throw Failure{std::move(*report.error)};
             };
             if (entity) {
-                const auto found = value.bodies.find(*entity);
-                if (found == value.bodies.end())
-                    reject("Entity has no active runtime RigidBody", ErrorCode::invalid_id);
-                take(value.world->remove_body(value.loaded->scene(), found->second));
-                native_changed = true;
-                value.bodies.erase(found);
-                deliver_contacts();
+                record(simulation.remove_body(*entity));
             } else {
                 last_operation->report =
                     value.advance(*pass, [&](std::uint64_t tick) -> Result<void> {
                         try {
-                            if (tick != value.tick)
-                                reject("Offline schedule and runtime tick differ",
-                                       ErrorCode::execution_failed);
-                            auto& scene = value.loaded->scene();
-                            take(value.scripts->update(scene, *value.world, script_delta));
                             const auto frame = take(value.actions.inject(tick));
-                            take(value.scripts->fixed_update(scene, *value.world, frame,
-                                                             script_delta));
-                            take(value.world->step(scene));
-                            // Contact delivery can fail after the native tick committed.
-                            last_operation->tick = ++value.tick;
-                            ++last_operation->executed;
-                            deliver_contacts();
+                            auto report = simulation.step(frame);
+                            if (simulation.completed_ticks() > last_operation->tick)
+                                ++last_operation->executed;
+                            record(std::move(report));
                             return {};
                         } catch (Failure& failure) {
                             return std::move(failure.error);
@@ -739,12 +617,11 @@ struct AuthoringPhysics::Impl {
             last_operation->error.reset();
         } catch (Failure& failure) {
             last_operation->error = std::move(failure.error);
-            const auto state = value.world->stats();
-            value.faulted = pass.has_value() || native_changed || !state || state.value().faulted;
+            value.faulted = pass.has_value() || simulation.faulted();
         } catch (...) {
             value.faulted = true;
         }
-        auto logs = value.scripts->take_logs();
+        auto logs = simulation.take_logs();
         if (!logs) {
             value.faulted = true;
             last_operation->error = std::move(logs).error();
@@ -763,7 +640,7 @@ struct AuthoringPhysics::Impl {
         fields(parameters, {"op", "session_id", "expected_tick", "expected_sequence", "offset",
                             "limit", "bodies_only"});
         auto& value = current(parameters);
-        if (decimal(required(parameters, "expected_tick")) != value.tick)
+        if (decimal(required(parameters, "expected_tick")) != value.simulation->completed_ticks())
             reject("Physics query tick is stale");
         bool bodies_only = false;
         if (parameters.contains("bodies_only")) {
@@ -777,13 +654,13 @@ struct AuthoringPhysics::Impl {
         }
         std::vector<AuthoredEntityId> bodies;
         if (bodies_only) {
-            bodies.reserve(value.bodies.size());
-            for (const auto& [entity, unused] : value.bodies) {
+            bodies.reserve(value.simulation->bodies().size());
+            for (const auto& [entity, unused] : value.simulation->bodies()) {
                 (void)unused;
                 bodies.push_back(entity);
             }
         }
-        const auto& selected_entities = bodies_only ? bodies : value.entities;
+        const auto& selected_entities = bodies_only ? bodies : value.simulation->entities();
         const auto offset = parameters.contains("offset")
                                 ? index(parameters.at("offset"), selected_entities.size())
                                 : 0;
@@ -792,7 +669,7 @@ struct AuthoringPhysics::Impl {
             reject("Physics query limit must be 1..128", ErrorCode::invalid_argument);
         const auto end = std::min(selected_entities.size(), offset + limit);
         Json entities = Json::array();
-        auto& scene = value.loaded->scene();
+        auto& scene = value.simulation->content().scene();
         const SceneQueryFields selected{true, true, true, true, true, true};
         for (auto position = offset; position < end; ++position) {
             const auto entity_id = selected_entities[position];
@@ -801,13 +678,15 @@ struct AuthoringPhysics::Impl {
             auto encoded = take(authoring_wire::page_json(scene, page, selected));
             auto row = std::move(encoded.at("entities").at(0));
             if (bodies_only) {
-                const auto found = value.bodies.find(entity_id);
-                if (found == value.bodies.end())
+                const auto found = value.simulation->bodies().find(entity_id);
+                if (found == value.simulation->bodies().end())
                     reject("Physics body inventory changed during observation");
-                const auto body = take(value.world->body_state(scene, found->second));
+                const auto body =
+                    take(value.simulation->physics().body_state(scene, found->second));
                 Json velocity = nullptr;
                 if (body.motion == BodyMotion::dynamic_body) {
-                    const auto observed = take(value.world->velocity(scene, found->second));
+                    const auto observed =
+                        take(value.simulation->physics().velocity(scene, found->second));
                     velocity = {{"linear", vector_json(observed.linear)},
                                 {"angular", vector_json(observed.angular)}};
                 }
@@ -819,7 +698,7 @@ struct AuthoringPhysics::Impl {
             entities.push_back(std::move(row));
         }
         return {{"session_id", value.session.to_string()},
-                {"tick", std::to_string(value.tick)},
+                {"tick", std::to_string(value.simulation->completed_ticks())},
                 {"next_sequence", std::to_string(value.next_sequence)},
                 {"entities", std::move(entities)},
                 {"next_offset", end < selected_entities.size() ? Json(end) : Json(nullptr)},
@@ -839,7 +718,7 @@ struct AuthoringPhysics::Impl {
                                 "half_extents", "layer", "mask", "include_triggers",
                                 "ignore_entity_id", "max_hits"});
         auto& value = current(parameters);
-        if (decimal(required(parameters, "expected_tick")) != value.tick ||
+        if (decimal(required(parameters, "expected_tick")) != value.simulation->completed_ticks() ||
             decimal(required(parameters, "expected_sequence")) != value.next_sequence)
             reject("Physics query tick or operation sequence is stale");
         PhysicsQueryFilter filter;
@@ -850,9 +729,9 @@ struct AuthoringPhysics::Impl {
             reject("include_triggers must be a boolean", ErrorCode::invalid_argument);
         filter.include_triggers = triggers.get<bool>();
         if (parameters.contains("ignore_entity_id")) {
-            const auto ignored =
-                value.bodies.find(AuthoredEntityId{id(parameters.at("ignore_entity_id"))});
-            if (ignored == value.bodies.end())
+            const auto ignored = value.simulation->bodies().find(
+                AuthoredEntityId{id(parameters.at("ignore_entity_id"))});
+            if (ignored == value.simulation->bodies().end())
                 reject("Ignored entity has no active physics body", ErrorCode::invalid_id);
             filter.ignore = ignored->second;
         }
@@ -860,12 +739,12 @@ struct AuthoringPhysics::Impl {
             parameters.contains("max_hits") ? index(parameters.at("max_hits"), 128) : 64;
         if (maximum == 0)
             reject("Physics hit limit must be 1..128", ErrorCode::invalid_argument);
-        auto& scene = value.loaded->scene();
+        auto& scene = value.simulation->content().scene();
         Json hits = Json::array();
         if (op == "raycast") {
-            const auto result =
-                take(value.world->raycast(scene, vector3(required(parameters, "from")),
-                                          vector3(required(parameters, "to")), filter, maximum));
+            const auto result = take(value.simulation->physics().raycast(
+                scene, vector3(required(parameters, "from")), vector3(required(parameters, "to")),
+                filter, maximum));
             for (const auto& hit : result.hits)
                 hits.push_back(
                     {{"entity_id",
@@ -878,11 +757,11 @@ struct AuthoringPhysics::Impl {
             const auto center = vector3(required(parameters, "center"));
             const auto result =
                 op == "overlap_sphere"
-                    ? take(value.world->overlap_sphere(
+                    ? take(value.simulation->physics().overlap_sphere(
                           scene, center, scalar(required(parameters, "radius")), filter, maximum))
-                    : take(value.world->overlap_box(scene, center,
-                                                    vector3(required(parameters, "half_extents")),
-                                                    filter, maximum));
+                    : take(value.simulation->physics().overlap_box(
+                          scene, center, vector3(required(parameters, "half_extents")), filter,
+                          maximum));
             for (const auto& hit : result.hits)
                 hits.push_back(
                     {{"entity_id",
@@ -890,7 +769,7 @@ struct AuthoringPhysics::Impl {
                      {"is_trigger", hit.is_trigger}});
         }
         return {{"session_id", value.session.to_string()},
-                {"tick", std::to_string(value.tick)},
+                {"tick", std::to_string(value.simulation->completed_ticks())},
                 {"next_sequence", std::to_string(value.next_sequence)},
                 {"hits", std::move(hits)}};
     }
@@ -936,10 +815,10 @@ Result<Json> AuthoringPhysics::dispatch(
                 return impl_->last_stop->receipt();
             }
             auto& current = impl_->current(parameters);
-            auto& stopped =
-                impl_->last_stop.emplace(StoppedPlay{session, current.revision(), current.tick});
+            auto& stopped = impl_->last_stop.emplace(
+                StoppedPlay{session, current.revision(), current.simulation->completed_ticks()});
             changed = true;
-            current.discard(stopped.teardown);
+            stopped.teardown = current.simulation->stop();
             impl_->runtime.reset();
             return stopped.receipt();
         }
@@ -968,19 +847,19 @@ Result<RenderScene> AuthoringPhysics::snapshot(const AuthoringViewportRequest& r
             reject("Viewport request does not match its frozen physics source");
         if (value.faulted)
             reject("Physics preview is faulted; stop and reconcile");
-        const auto& scene = value.loaded->scene();
+        const auto& scene = value.simulation->content().scene();
         const auto state = take(scene.stats());
-        auto poses = take(value.world->render_poses(scene, request.physics_alpha));
-        return extract_render_scene(
-            scene, *value.loaded->assets(),
-            {take(scene.find(value.camera)),
-             {state.instance, state.revision},
-             request.viewport,
-             {request.local_origin, request.origin_generation, value.loaded->world_origin()},
-             true,
-             request.view_camera,
-             std::nullopt,
-             std::move(poses)});
+        auto poses = take(value.simulation->physics().render_poses(scene, request.physics_alpha));
+        return extract_render_scene(scene, *value.simulation->content().assets(),
+                                    {take(scene.find(value.camera)),
+                                     {state.instance, state.revision},
+                                     request.viewport,
+                                     {request.local_origin, request.origin_generation,
+                                      value.simulation->content().world_origin()},
+                                     true,
+                                     request.view_camera,
+                                     std::nullopt,
+                                     std::move(poses)});
     } catch (Failure& failure) {
         return std::move(failure.error);
     } catch (...) {

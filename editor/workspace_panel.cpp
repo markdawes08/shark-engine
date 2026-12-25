@@ -25,12 +25,6 @@
 namespace shark::editor {
 namespace {
 using namespace client;
-constexpr std::array play_keys{
-    ActionBinding{"move.forward", Key::w},       ActionBinding{"move.backward", Key::s},
-    ActionBinding{"move.left", Key::a},          ActionBinding{"move.right", Key::d},
-    ActionBinding{"jump", Key::space},           ActionBinding{"interact", Key::e},
-    ActionBinding{"primary", MouseButton::left}, ActionBinding{"restart", Key::r}};
-
 bool inside(const ViewportRectangle& image, CursorPosition point) noexcept {
     return point.valid && std::isfinite(point.x) && std::isfinite(point.y) && point.x >= image.x &&
            point.y >= image.y && point.x - image.x < image.width &&
@@ -1397,15 +1391,9 @@ struct WorkspacePanel::Impl {
             return gameplay->sample(input);
         if (!input.mouse_button(MouseButton::left).pressed)
             return std::vector<ActionEvent>{};
-        // Consume the focus click and any keys already down without generating actions.
-        // Rebinding the seeded map suppresses each of them until a fresh press.
-        auto bindings = ActionBindings::create(default_play_actions, {});
+        auto bindings = ActionBindings::for_play(input);
         if (!bindings)
             return bindings.error();
-        if (auto seeded = bindings.value().sample(input); !seeded)
-            return seeded.error();
-        if (auto mapped = bindings.value().rebind(play_keys); !mapped)
-            return mapped.error();
         gameplay = std::move(bindings).value();
         return std::vector<ActionEvent>{};
     }

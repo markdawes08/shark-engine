@@ -1,5 +1,9 @@
+#include "window_loop.hpp"
+#include <shark/client/action_bindings.hpp>
 #include <shark/client/prepared_package.hpp>
+#include <shark/client/runtime_play.hpp>
 #include <shark/client/scene_launch.hpp>
+#include <sstream>
 
 #include "gpu_shader_fixture.hpp"
 
@@ -82,6 +86,15 @@ struct Package {
         startup.scene_file = identity(scene_bytes);
         write(root / prepared_startup_scene_path, scene_bytes);
     }
+    void publish_script(std::string text) {
+        const PreparedScript script{id<AssetId>('6'), {"scripts/package.lua", std::move(text)}};
+        scene.entities[1].script = Script{script.source.path, true};
+        publish_scene();
+        const auto bytes = take(encode_prepared_scripts(startup, std::array{script}));
+        startup.scripts = identity(bytes);
+        write(root / prepared_startup_scripts_path, bytes);
+        publish_startup();
+    }
     void publish_startup() {
         write(path, take(encode_prepared_startup(startup)));
     }
@@ -115,7 +128,7 @@ TEST_CASE("Package loader owns checked scene shader and identity snapshots witho
     CHECK(located.filename() == prepared_startup_filename);
 }
 
-TEST_CASE("Package inspection preserves Script metadata but Runtime refuses unsupported execution",
+TEST_CASE("Package inspection is inert and loose scenes still require a script closure",
           "[prepared-package]") {
     const PreparedScript script{id<AssetId>('6'), {"scripts/package.lua", "error('never run')"}};
     for (const bool enabled : {true, false}) {
@@ -143,17 +156,131 @@ TEST_CASE("Package inspection preserves Script metadata but Runtime refuses unsu
             CHECK(inspected.scripts.front().source.text == script.source.text);
         } else
             CHECK(inspected.scripts.empty());
-#if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
+        if (enabled) {
+            const auto failed = RuntimePlay::open(package.path);
+            REQUIRE_FALSE(failed);
+            CHECK(failed.error().context.path == expected.source);
+        } else {
+            auto inert = take(RuntimePlay::open(package.path));
+            take(inert->stop());
+        }
         SceneLaunchOptions options;
-        options.package = package.path;
+        options.content.scene = package.root / prepared_startup_scene_path;
+        options.camera = package.startup.camera;
         const auto launched = run_scene("test", options);
         REQUIRE_FALSE(launched);
         CHECK(launched.error().code == ErrorCode::capability_unavailable);
         CHECK(launched.error().context.operation == "client.scene.run");
         CHECK(launched.error().context.path == expected.source);
         CHECK(launched.error().context.entity_id == id<AuthoredEntityId>('5').value().to_string());
-#endif
     }
+}
+
+TEST_CASE("Packaged ticks consume window edges once, pause and restart with fresh bindings",
+          "[prepared-package]") {
+    using namespace std::chrono_literals;
+    Package package;
+    package.publish_script(R"(
+        local n = 0
+        function on_fixed_update()
+            local jump = shark.input.action("jump")
+            assert(shark.time.tick() == n)
+            shark.log.info(jump.pressed and "pressed" or jump.released and "released" or
+                           jump.held and "held" or "up")
+            n = n + 1
+        end
+        function on_destroy() shark.log.info("stopped " .. n) end
+    )");
+    auto play = take(RuntimePlay::open(package.path));
+    auto loop = take(OfflineFrameLoop::create(0ns));
+    auto bindings = take(ActionBindings::for_play());
+    bool paused = false;
+    std::ostringstream errors;
+    Logger logger{errors};
+    InputState device;
+    REQUIRE(device.on_focus(true) == InputEventResult::accepted);
+    const auto press = [&](Key key) {
+        REQUIRE(device.on_key(key, ButtonAction::press) == InputEventResult::accepted);
+    };
+    const auto poll = [&](MonotonicTime now) {
+        GraphicsWindowFrame window;
+        window.input = device.capture();
+        const auto report = take(shark::client::detail::advance_offline_window(
+            window, *loop, now, paused,
+            [&](std::uint64_t tick, const InputSnapshot& input) {
+                return play->step(take(bindings.resolve(tick, input)));
+            },
+            logger));
+        REQUIRE(report);
+        std::vector<std::string> messages;
+        for (auto& entry : take(play->take_logs()))
+            messages.push_back(entry.message);
+        return messages;
+    };
+    press(Key::space);
+    CHECK(poll(1ms).empty());
+    CHECK(poll(50ms) == std::vector<std::string>{"pressed", "held", "held"});
+    press(Key::f6);
+    CHECK(poll(100ms).empty());
+    CHECK(paused);
+    REQUIRE(device.on_focus(false) == InputEventResult::accepted);
+    CHECK(poll(200ms).empty());
+    REQUIRE(device.on_focus(true) == InputEventResult::accepted);
+    press(Key::f7);
+    CHECK(poll(300ms) == std::vector<std::string>{"released"});
+    CHECK(play->completed_ticks() == 4);
+    press(Key::space);
+    auto next = take(RuntimePlay::open(package.path));
+    CHECK(take(next->content().scene().stats()).instance !=
+          take(play->content().scene().stats()).instance);
+    auto rebound = take(ActionBindings::for_play(device.capture()));
+    take(next->step(take(rebound.resolve(0, device.capture()))));
+    REQUIRE(take(next->take_logs()).at(0).message == "up");
+    take(play->stop());
+    take(play->stop());
+    REQUIRE(take(play->take_logs()).at(0).message == "stopped 4");
+    CHECK(take(play->take_logs()).empty());
+    CHECK(take(play->content().scene().stats()).closed);
+    take(next->stop());
+    REQUIRE(take(next->take_logs()).at(0).message == "stopped 1");
+}
+
+TEST_CASE("Package replacement and tick failures preserve the original owner and stop once",
+          "[prepared-package]") {
+    Package package;
+    package.publish_script(R"(
+        function on_fixed_update()
+            if shark.time.tick() == 1 then error("fixed failed") end
+        end
+        function on_destroy() shark.log.info("destroy") error("destroy failed") end
+    )");
+    auto play = take(RuntimePlay::open(package.path));
+    package.publish_script("function on_init() error('replacement failed') end");
+    const auto failed = RuntimePlay::open(package.path);
+    REQUIRE_FALSE(failed);
+    CHECK(failed.error().context.path == "scripts/package.lua");
+    auto actions = take(InputActions::create(default_play_actions));
+    const auto first = take(actions.inject(0, std::array{ActionEvent{"jump", ActionEdge::press}}));
+    bool rejected = false;
+    std::jthread other([&] { rejected = !play->step(first) && !play->stop(); });
+    other.join();
+    REQUIRE(rejected);
+    take(play->step(first));
+    CHECK_FALSE(play->step(first));
+    auto wrong = take(InputActions::create(default_play_actions, 1));
+    CHECK_FALSE(play->step(take(wrong.inject(1))));
+    const auto fault = play->step(take(actions.inject(1)));
+    REQUIRE_FALSE(fault);
+    CHECK(fault.error().context.path == "scripts/package.lua");
+    CHECK(play->completed_ticks() == 1);
+    CHECK_FALSE(play->step(take(actions.inject(2))));
+    const auto stopped = play->stop();
+    REQUIRE_FALSE(stopped);
+    CHECK(stopped.error().context.path == "scripts/package.lua");
+    CHECK(take(play->content().scene().stats()).closed);
+    CHECK_FALSE(play->stop());
+    REQUIRE(take(play->take_logs()).size() == 1);
+    CHECK(take(play->take_logs()).empty());
 }
 
 TEST_CASE("Package script snapshots survive missing, corrupt and mismatched replacement bundles",

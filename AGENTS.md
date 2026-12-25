@@ -54,14 +54,22 @@ native interactive checks to [BL-20D-UI-01](docs/backlog.md#deferred-items) and
 authorized 20e; unperformed checks remain NOT_RUN and full REQ-20 stays NOT_RUN.
 Preserve prior evidence and failures.
 
-**Current handoff: [23c, client script packages](docs/handoffs/23c-client-script-packages.md).**
+**Current handoff: [23d, packaged Runtime play](docs/handoffs/23d-packaged-runtime-play.md).**
+Follow [ADR 0082](docs/architecture/0082-packaged-runtime-play.md) and the
+[Runtime contract](docs/runtime-scenes.md#packaged-play). Use the shared
+Core offline simulation for preview and packaged client scripts. Keep
+inspection inert, loose scripted scenes rejected and v1 packages static.
+Preserve tick admission, last-valid reload and reverse teardown. Next is
+23e, the minimal HUD for Runtime, scripts and terminal authors. Keep font
+provenance and notices. Manual UI stays paused under BL-23B-UI-01 and
+BL-23D-UI-01. Full REQ-23 stays NOT_RUN.
+
+The [23c handoff](docs/handoffs/23c-client-script-packages.md) remains applicable.
 Follow [ADR 0081](docs/architecture/0081-client-script-packages.md) and the
 [export contract](docs/standalone-export.md#client-scripts). Keep the saved
 and retained staging paths shared. Require explicit client metadata and exact
 source and sidecar revisions. Validate the bundle against enabled references
-and retain owned snapshots without opening project files in Runtime. Next is
-23d, packaged execution and input parity. Preserve inspection without execution
-and refuse bare scripted scenes. Manual UI stays paused. REQ-23 stays NOT_RUN.
+and retain owned snapshots without opening project files in Runtime.
 
 The [23b handoff](docs/handoffs/23b-play-input.md) remains applicable.
 Follow [ADR 0080](docs/architecture/0080-play-input.md). Stage named input with
@@ -405,8 +413,8 @@ Editor Scripts tab uses exact text tokens, separate source drafts and explicit
 write/reconciliation. Core's ScriptRuntime retains exclusive weak Scene ownership,
 checked generations, role/phase authority and existing Scene/physics write leases.
 Region metadata alone does not grant authority. Lua instruction limits do not bound
-native library work. 23c adds packaged client script inspection. Runtime launch
-still rejects Script-bearing scenes pending 23d.
+native library work. 23c adds packaged client script inspection and 23d runs the
+validated client bundle in offline play.
 The completed physics work is recorded in [18e](docs/handoffs/18e-editor-physics-preview.md).
 Follow [ADR 0045](docs/architecture/0045-physics-foundation.md) and the
 [physics-world contract](docs/physics-world.md): Jolt is a private locked Core

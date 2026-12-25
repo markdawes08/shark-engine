@@ -9,6 +9,7 @@ add_library(EngineCore STATIC
     src/log.cpp
     src/lua_vm.cpp
     src/name.cpp
+    src/offline_simulation.cpp
     src/physics.cpp
     src/physics_components.cpp
     src/character_animation.cpp

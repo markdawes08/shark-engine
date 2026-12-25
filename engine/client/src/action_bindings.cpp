@@ -45,6 +45,18 @@ Result<ActionBindings> ActionBindings::create(std::span<const std::string_view> 
     return result;
 }
 
+Result<ActionBindings> ActionBindings::for_play(const InputSnapshot& entry) {
+    auto map = create(default_play_actions, {});
+    if (!map)
+        return map.error();
+    // Observe levels while unbound so rebind suppresses controls already down.
+    std::array<ActionEvent, maximum_action_events> unused{};
+    map.value().collect(entry, unused);
+    if (auto bound = map.value().rebind(default_play_bindings); !bound)
+        return bound.error();
+    return map;
+}
+
 Result<void> ActionBindings::rebind(std::span<const ActionBinding> bindings) {
     const auto names = actions_.names();
     if (names.empty() || bindings.size() > controls)

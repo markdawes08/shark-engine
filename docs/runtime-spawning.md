@@ -106,4 +106,4 @@ Private structural writes check both live Script and Physics leases. Ordinary
 Scene writes and authoring retain their guards. Core gains no source decoder,
 Tools service, native handle exposure or scheduler. [Client script export](standalone-export.md#client-scripts)
 covers only startup scene dependencies. It grants no runtime spawning authority.
-Scripted launch still rejects.
+[Packaged play](runtime-scenes.md#packaged-play) runs client scripts without a spawn grant.

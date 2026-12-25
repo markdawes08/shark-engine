@@ -104,6 +104,16 @@ to them. [Terminal play](physics-preview.md#play-input) uses the same
 defaults or an explicit catalog, with deterministic changes on polls and
 steps. See [ADR 0080](architecture/0080-play-input.md).
 
+## Packaged Runtime
+
+[Runtime play](runtime-scenes.md#packaged-play) uses the same table.
+`ActionBindings::for_play(entry)` starts from the controls already down
+in the entry snapshot and suppresses them until release. Editor samples
+changes for the retained play operation. Runtime resolves the same bindings
+once per consumed tick. Only a new press can start an action held across
+a package reload. F5 reloads the package, F6 toggles pause and F7 steps
+while paused. R is a script input and has no built-in reload behavior.
+
 ## Scope
 
 `featureworld.input-actions` uses a four-tick recording on a prepared scene.

@@ -10,8 +10,8 @@ bounded source snapshots for enabled Script references in an existing Scene.
 Core does no file I/O: the caller must establish ProjectFiles containment,
 typed-path exclusion and source freshness before constructing snapshots. There
 is no player script-upload endpoint or new scheduler. [Packaged snapshots](standalone-export.md#client-scripts)
-are available to CPU inspection. Runtime still rejects scripted launch pending
-23d. The terminal `scene.run` remains a static integrity runner. The shared
+support inert CPU inspection and [offline Runtime play](runtime-scenes.md#packaged-play).
+The terminal `scene.run` remains a static integrity runner. The shared
 [preview](physics-preview.md) runs client-presentation scripts for Editor and
 terminal authors from captured project source.
 

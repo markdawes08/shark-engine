@@ -15,7 +15,8 @@ scope; see the [19d handoff](../handoffs/19d-script-preview.md). These checkpoin
 the original Runtime and export restrictions. The [19c handoff](../handoffs/19c-script-runtime.md)
 records the Core lifecycle and checked server/client API. The [19d handoff](../handoffs/19d-script-preview.md) records scoped source
 capture, connected preview and recovery. [23c](../handoffs/23c-client-script-packages.md)
-adds client script export and inspection. Packaged execution follows in 23d.
+adds client script export and inspection. [23d](../handoffs/23d-packaged-runtime-play.md)
+runs the validated bundle through the same offline simulation as preview.
 
 Physics-specific scripting, queries and contact callbacks belong to assignment 20.
 No player connection gains script upload or arbitrary server execution authority;

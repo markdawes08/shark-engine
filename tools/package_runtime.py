@@ -361,21 +361,19 @@ def assemble_scene_package(payload: dict[str, bytes], manifest: dict, content_di
     result = {**payload, **content, CONTENT_ATTRIBUTION: content_attribution(content_record),
               CONTENT_NOTICES: notice_payload,
               SCENE_SHADER_MANIFEST: canonical(provenance)}
-    # Disabled components also use prepared scene v4. Their scripts have no
-    # packaged source, but Runtime still rejects launching those scenes.
-    scripted = STARTUP_SCRIPTS in content or content[STARTUP_SCENE].startswith(b"SHKSCNE1\x04\0\0\0")
-    instructions = (
-        "This Runtime can inspect scenes with Script components but cannot launch them.\n"
-        "From this directory run bin\\Runtime.exe --check-package bin\\startup.sharkstart\n"
-    ) if scripted else (
-        "Run bin\\Runtime.exe from any working directory. Its adjacent startup.sharkstart\n"
-        "selects this package's prepared scene, camera, meshes and offline scene shaders.\n"
-        "Requires this Windows 11 PC, an interactive desktop and installed vendor Vulkan driver.\n"
-        "No Python, Editor, compiler, Vulkan SDK or source checkout is required at launch.\n"
-    )
+    script_help = (
+        "Launching this package runs the scene's enabled Lua scripts.\n"
+        "F6 pauses or resumes play. F7 advances one tick while paused.\n"
+    ) if STARTUP_SCRIPTS in content else ""
     result["README.txt"] = (
         "Shark early standalone Windows x64 scene export\n\n"
-        f"{instructions}"
+        "Open bin\\Runtime.exe to launch the scene selected by startup.sharkstart.\n"
+        f"{script_help}"
+        "To inspect the package without running scripts or opening a window,\n"
+        "run this command from the package directory.\n"
+        "  bin\\Runtime.exe --check-package bin\\startup.sharkstart\n\n"
+        "Requires this Windows 11 PC, an interactive desktop and installed vendor Vulkan driver.\n"
+        "No Python, Editor, compiler, Vulkan SDK or source checkout is required at launch.\n"
         "Content is temporary opaque unlit development data, not final cooked content.\n"
         "This unsigned client scene export is not a dedicated server or MMO release.\n"
         "Engine/library and used-source attributions are under licenses/.\n"

@@ -117,10 +117,11 @@ cannot repeat or collide with mesh or built-in IDs.
 The packager checks identities, attribution and bounds. Runtime CPU inspection
 also checks that the bundle covers every enabled path and no others. It uses
 owned snapshots without opening any logical source path. This check neither
-compiles nor runs Lua. **Launching a scene with any Script component still
-fails**, including disabled-only scenes. Use `--check-package` for these
-exports until [23d](roadmap/input-hud-plan.md). The isolated graphical
-checker below still needs a launchable scene.
+compiles nor runs Lua. A package can pass inspection and fail to initialize
+its scripts. Launching the package, including during graphical deployment
+checks, starts [offline play](runtime-scenes.md#packaged-play) for enabled
+scripts. Only launch trusted packages. The Lua limits do not guarantee
+bounded native library work. Disabled-only packages remain static.
 
 ## Publication and structured results
 

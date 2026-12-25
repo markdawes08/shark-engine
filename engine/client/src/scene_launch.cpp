@@ -1,4 +1,5 @@
-#include <shark/client/prepared_package.hpp>
+#include <shark/client/action_bindings.hpp>
+#include <shark/client/runtime_play.hpp>
 #include <shark/client/scene_launch.hpp>
 
 #include "shader_path.hpp"
@@ -93,17 +94,41 @@ Result<void> write_bytes(const std::filesystem::path& path, const char* data, st
     return {};
 }
 struct SceneCandidate {
-    std::unique_ptr<LoadedPreparedScene> content;
+    std::unique_ptr<LoadedPreparedScene> loose;
     AuthoredEntityId camera;
     ShaderArtifact vertex;
     ShaderArtifact pixel;
-    std::optional<PreparedStartup> startup;
+    std::unique_ptr<RuntimePlay> play;
+    std::optional<ActionBindings> bindings{};
+
+    Result<SceneViewportRequest> request(WindowExtent extent, RenderExtractionStats& stats) const {
+        if (play)
+            return frame_request(play->content(), camera, extent, play->vertex_shader(),
+                                 play->pixel_shader(), stats);
+        return frame_request(*loose, camera, extent, vertex, pixel, stats);
+    }
+    Result<void> step(std::uint64_t tick, const InputSnapshot& input) {
+        if (!bindings)
+            return {};
+        auto actions = bindings->resolve(tick, input);
+        if (!actions)
+            return std::move(actions).error();
+        return play->step(actions.value());
+    }
+    Result<void> drain_logs() {
+        // Keep successful CLI output machine readable. Headless hosts can
+        // observe the same bounded logs directly through RuntimePlay.
+        if (bindings) {
+            if (auto logs = play->take_logs(); !logs)
+                return std::move(logs).error();
+        }
+        return {};
+    }
 };
 
-// Prepared metadata is useful to the Editor and inspection, but the Runtime
-// cannot execute Script components until its script lifecycle owner lands.
-// Read every bounded, revision-fenced page before activating a candidate.
-Result<void> require_runtime_script_support(const Scene& scene) {
+// Loose scene files have no declared client closure. Check all pages before
+// device creation or installation of an F5 replacement.
+Result<void> require_unscripted_scene(const Scene& scene) {
     auto stats = scene.stats();
     if (!stats)
         return stats.error();
@@ -119,7 +144,7 @@ Result<void> require_runtime_script_support(const Scene& scene) {
                         std::get_if<AuthoredEntityId>(&entity.reference.identity))
                     entity_id = authored->value().to_string();
                 return Error{ErrorCode::capability_unavailable,
-                             "Runtime script execution is not implemented for this scene",
+                             "Script components require a validated client package",
                              {.operation = "client.scene.run",
                               .path = entity.script->source,
                               .entity_id = std::move(entity_id)}};
@@ -134,22 +159,27 @@ Result<void> require_runtime_script_support(const Scene& scene) {
 }
 
 Result<SceneCandidate> load_candidate(const SceneLaunchOptions& options,
-                                      const SceneCandidate* current = nullptr) {
+                                      const SceneCandidate* current = nullptr,
+                                      const InputSnapshot& entry = {}) {
     if (!options.package.empty()) {
-        auto package = load_prepared_package(options.package);
-        if (!package)
-            return package.error();
-        auto value = std::move(package).value();
-        if (auto supported = require_runtime_script_support(value.content->scene()); !supported)
-            return std::move(supported).error();
-        return SceneCandidate{std::move(value.content), value.startup.camera,
-                              std::move(value.vertex_shader), std::move(value.pixel_shader),
-                              std::move(value.startup)};
+        auto play = RuntimePlay::open(options.package);
+        if (!play)
+            return std::move(play).error();
+        SceneCandidate result{{}, play.value()->startup().camera, {}, {}, std::move(play).value()};
+        if (result.play->startup().scripts) {
+            auto bindings = ActionBindings::for_play(entry);
+            if (!bindings)
+                return std::move(bindings).error();
+            result.bindings = std::move(bindings).value();
+            if (auto drained = result.drain_logs(); !drained)
+                return std::move(drained).error();
+        }
+        return result;
     }
     auto loaded = load_scene_content(options.content);
     if (!loaded)
         return loaded.error();
-    if (auto supported = require_runtime_script_support(loaded.value()->scene()); !supported)
+    if (auto supported = require_unscripted_scene(loaded.value()->scene()); !supported)
         return std::move(supported).error();
     if (current)
         return SceneCandidate{
@@ -275,8 +305,7 @@ Result<void> run_scene(std::string_view title, const SceneLaunchOptions& options
             return loaded.error();
         auto active = std::move(loaded).value();
         RenderExtractionStats extraction;
-        auto initial = frame_request(*active.content, active.camera, options.extent, active.vertex,
-                                     active.pixel, extraction);
+        auto initial = active.request(options.extent, extraction);
         if (!initial)
             return initial.error();
         const bool capture = !options.capture_directory.empty();
@@ -291,7 +320,7 @@ Result<void> run_scene(std::string_view title, const SceneLaunchOptions& options
                              {.operation = "client.scene.capture", .path = valid.value()}};
         }
         GraphicsConfig config;
-        config.window.title = active.startup ? active.startup->name.value : std::string{title};
+        config.window.title = active.play ? active.play->startup().name.value : std::string{title};
         config.window.content = options.extent;
         config.adapter_uuid = options.adapter_uuid;
         config.validation = options.validation;
@@ -309,9 +338,10 @@ Result<void> run_scene(std::string_view title, const SceneLaunchOptions& options
         auto loop = std::move(made_loop).value();
         Logger diagnostics{std::cerr};
         bool manual_pause = false;
+        bool changed = false;
         std::uint64_t frames = 0;
-        const OfflineInputCallback tick = [](std::uint64_t, const InputSnapshot&) -> Result<void> {
-            return {};
+        const OfflineInputCallback tick = [&](std::uint64_t index, const InputSnapshot& input) {
+            return active.step(index, input);
         };
         const auto deadline = options.duration.value_or(std::chrono::milliseconds{60000});
         while (true) {
@@ -323,7 +353,11 @@ Result<void> run_scene(std::string_view title, const SceneLaunchOptions& options
             if (!snapshot)
                 return snapshot.error();
             const auto state = snapshot.value().state;
-            const bool reload = snapshot.value().input.key(Key::f5).pressed;
+            const bool reload =
+                snapshot.value().input.focused && snapshot.value().input.key(Key::f5).pressed;
+            std::optional<InputSnapshot> entry;
+            if (reload)
+                entry = snapshot.value().input;
             const bool prior_pause = manual_pause;
             auto frame = detail::advance_offline_window(std::move(snapshot).value(), *loop, now,
                                                         manual_pause, tick, diagnostics);
@@ -335,36 +369,52 @@ Result<void> run_scene(std::string_view title, const SceneLaunchOptions& options
                     prior_pause, manual_pause, *frame.value(), loop->next_tick(), std::cout);
                 !written)
                 return written.error();
-            if (!state.iconified && state.framebuffer.width != 0 && state.framebuffer.height != 0) {
-                if (reload || state.framebuffer != current.extent) {
-                    std::optional<SceneCandidate> candidate;
-                    if (reload) {
-                        auto replacement = load_candidate(options, &active);
-                        if (replacement)
-                            candidate = std::move(replacement).value();
-                        else if (!diagnostics.write(LogLevel::error, replacement.error()))
-                            return replacement.error();
-                    }
-                    RenderExtractionStats next_extraction;
-                    const auto& source = candidate ? *candidate : active;
-                    auto next = frame_request(*source.content, source.camera, state.framebuffer,
-                                              source.vertex, source.pixel, next_extraction);
-                    if (!next && candidate) {
-                        if (!diagnostics.write(LogLevel::error, next.error()))
-                            return next.error();
-                        candidate.reset();
-                        next = frame_request(*active.content, active.camera, state.framebuffer,
-                                             active.vertex, active.pixel, next_extraction);
-                    }
-                    if (!next)
+            if (active.bindings && frame.value()->timing.executed) {
+                if (auto drained = active.drain_logs(); !drained)
+                    return drained.error();
+                const auto stats = active.play->content().scene().stats();
+                if (!stats)
+                    return stats.error();
+                changed = stats.value().revision != current.scene_revision.revision;
+            }
+            if (!state.iconified && state.framebuffer.width && state.framebuffer.height &&
+                (reload || changed || state.framebuffer != current.extent)) {
+                std::optional<SceneCandidate> candidate;
+                if (reload) {
+                    auto replacement = load_candidate(options, &active, *entry);
+                    if (replacement)
+                        candidate = std::move(replacement).value();
+                    else if (!diagnostics.write(LogLevel::error, replacement.error()))
+                        return replacement.error();
+                }
+                RenderExtractionStats next_extraction;
+                auto next =
+                    (candidate ? *candidate : active).request(state.framebuffer, next_extraction);
+                if (!next && candidate) {
+                    if (!diagnostics.write(LogLevel::error, next.error()))
                         return next.error();
-                    if (auto installed = graphics->set_presentation_scene(next.value(), capture);
-                        !installed)
-                        return installed.error();
-                    current = std::move(next).value();
-                    extraction = next_extraction;
-                    if (candidate)
-                        active = std::move(*candidate);
+                    candidate.reset();
+                    next = active.request(state.framebuffer, next_extraction);
+                }
+                if (!next)
+                    return next.error();
+                if (auto installed = graphics->set_presentation_scene(next.value(), capture);
+                    !installed)
+                    return installed.error();
+                current = std::move(next).value();
+                extraction = next_extraction;
+                changed = false;
+                if (candidate) {
+                    if (active.play) {
+                        if (auto stopped = active.play->stop(); !stopped)
+                            return stopped.error();
+                        // A new generation has no pending edges or elapsed ticks.
+                        auto fresh = OfflineFrameLoop::create(clock.now());
+                        if (!fresh)
+                            return fresh.error();
+                        loop = std::move(fresh).value();
+                    }
+                    active = std::move(*candidate);
                 }
             }
             auto presented = graphics->present();
@@ -387,6 +437,10 @@ Result<void> run_scene(std::string_view title, const SceneLaunchOptions& options
             if (!pixels)
                 return pixels.error();
             readback = std::move(pixels).value();
+        }
+        if (active.play) {
+            if (auto stopped = active.play->stop(); !stopped)
+                return stopped.error();
         }
         if (auto closed = graphics->close(); !closed)
             return closed.error();

@@ -14,6 +14,12 @@ struct ActionBinding {
     ActionControl control;
 };
 
+inline constexpr std::array default_play_bindings{
+    ActionBinding{"move.forward", Key::w},       ActionBinding{"move.backward", Key::s},
+    ActionBinding{"move.left", Key::a},          ActionBinding{"move.right", Key::d},
+    ActionBinding{"jump", Key::space},           ActionBinding{"interact", Key::e},
+    ActionBinding{"primary", MouseButton::left}, ActionBinding{"restart", Key::r}};
+
 // Use either fixed-tick resolution or capture sampling per owner. A control
 // belongs to at most one action. Several controls may share an action.
 class ActionBindings final {
@@ -21,6 +27,10 @@ class ActionBindings final {
     [[nodiscard]] static Result<ActionBindings> create(std::span<const std::string_view> names,
                                                        std::span<const ActionBinding> bindings,
                                                        std::uint64_t first_tick = 0);
+
+    // Start either a capture or a fixed map. Suppress controls held on
+    // focus entry or scene replacement until a fresh press.
+    [[nodiscard]] static Result<ActionBindings> for_play(const InputSnapshot& entry = {});
 
     // Atomic full replacement between ticks. Changed controls already down
     // stay suppressed until released. An empty table unbinds everything.

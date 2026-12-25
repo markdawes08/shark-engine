@@ -4,7 +4,7 @@ add_library(EngineClient STATIC
     src/graphics.cpp src/gpu_resources.cpp src/gui_draw.cpp src/shader_bundle.cpp src/cube_sample.cpp src/scene_viewport.cpp
     src/character_lod.cpp src/character_lod_mesh.cpp
     src/presentation.cpp src/presentation_launch.cpp src/scene_content.cpp src/scene_launch.cpp
-    src/executable_path.cpp src/prepared_package.cpp)
+    src/executable_path.cpp src/prepared_package.cpp src/runtime_play.cpp)
 if(WIN32)
     target_sources(EngineClient PRIVATE src/graphics_queue_waiter_win32.cpp)
 endif()
