@@ -658,7 +658,7 @@ struct WorkspacePanel::Impl {
         ImGui::TextUnformatted("SCENE VIEWPORT");
         ImGui::SameLine();
         ImGui::TextDisabled("%s", camera ? camera_name.c_str() : "No camera selected");
-        ImGui::BeginDisabled(physics.state().active);
+        ImGui::BeginDisabled(physics.state().active || physics.state().uncertain);
         if (ImGui::CollapsingHeader("Viewport resources")) {
             ImGui::SetNextItemWidth(-1);
             if (ImGui::InputText("Import target", target.data(), target.size())) {
@@ -706,7 +706,8 @@ struct WorkspacePanel::Impl {
             invalidate_view(true);
         }
         ImGui::EndDisabled();
-        gizmo.controls(blocked || character || physics.state().active || !hierarchy.current() ||
+        gizmo.controls(blocked || character || physics.state().active ||
+                       physics.state().uncertain || !hierarchy.current() ||
                        hierarchy.needs_reconciliation());
         if (!gizmo.preview())
             restore_committed_view();
@@ -723,7 +724,16 @@ struct WorkspacePanel::Impl {
             cancel_gizmo();
             return;
         }
-        if (character && !physics.state().active)
+        if (physics.state().uncertain) {
+            pointer.cancel();
+            cancel_gizmo();
+            ImGui::TextWrapped("Recover the play result to restore the viewport.");
+            return;
+        }
+        if (physics.state().active)
+            ImGui::TextWrapped(
+                "Runtime view. Right drag to orbit, middle drag to pan, or scroll to zoom.");
+        else if (character)
             ImGui::TextWrapped("Saved character preview. Orbit, pan or zoom to check detail. "
                                "Picking and handles are paused.");
         else
@@ -1351,16 +1361,16 @@ struct WorkspacePanel::Impl {
                 refresh_view = true;
             }
         };
-        ImGui::TextUnformatted("PHYSICS PREVIEW");
+        ImGui::TextUnformatted("Offline play");
         ImGui::SameLine();
-        ImGui::TextDisabled("Frozen runtime copy; source and history stay unchanged");
+        ImGui::TextDisabled("Stop discards runtime changes.");
         ImGui::BeginDisabled(blocked);
         ImGui::BeginDisabled(physics.state().active || physics.state().uncertain || !camera ||
                              !session.state_current() || inspector_widget.has_changes() ||
                              asset_widget.has_changes() || script.has_changes() ||
                              prefab.has_changes() || gizmo.has_changes() ||
                              hierarchy.needs_reconciliation());
-        if (ImGui::Button("Play physics")) {
+        if (ImGui::Button("Play")) {
             cancel_gizmo();
             operation(physics.start(camera->id, camera->revision, target.data(), now), true);
         }
@@ -1368,11 +1378,11 @@ struct WorkspacePanel::Impl {
         ImGui::SameLine();
         ImGui::BeginDisabled(!physics.state().active || physics.state().uncertain ||
                              physics.state().faulted);
-        if (ImGui::Button(physics.state().running ? "Pause physics" : "Resume physics"))
+        if (ImGui::Button(physics.state().running ? "Pause" : "Resume"))
             operation(physics.pause(physics.state().running, now), false);
         ImGui::SameLine();
         ImGui::BeginDisabled(physics.state().running);
-        if (ImGui::Button("Step physics"))
+        if (ImGui::Button("Step one tick"))
             operation(physics.step(now), false);
         ImGui::SameLine();
         ImGui::BeginDisabled(!hierarchy.selection());
@@ -1383,19 +1393,44 @@ struct WorkspacePanel::Impl {
         ImGui::EndDisabled();
         ImGui::SameLine();
         ImGui::BeginDisabled(!physics.state().active);
-        if (ImGui::Button("Stop physics"))
+        if (ImGui::Button("Stop"))
             operation(physics.stop(), true);
         ImGui::EndDisabled();
         if (physics.state().uncertain) {
             ImGui::SameLine();
-            if (ImGui::Button("Reconcile physics result"))
+            if (ImGui::Button("Recover play result"))
                 operation(physics.reconcile(now), true);
         }
         ImGui::EndDisabled();
-        if (physics.state().active)
-            ImGui::Text("Tick %llu; last operation events %zu%s",
-                        static_cast<unsigned long long>(physics.state().tick),
-                        physics.state().events, paused_by_window ? "; window/modal paused" : "");
+        const auto& play = physics.state();
+        if (play.uncertain) {
+            ImGui::TextWrapped(
+                "Play result unknown. Recover the original request before continuing.");
+        } else if (play.active) {
+            const char* mode = play.faulted    ? "Faulted"
+                               : !play.running ? "Paused"
+                               : play.blocked  ? "Waiting for the window"
+                                               : "Running";
+            ImGui::Text("%s   Tick %llu   Contacts %zu", mode,
+                        static_cast<unsigned long long>(play.tick), play.events);
+            if (play.faulted) {
+                ImGui::SameLine();
+                ImGui::TextUnformatted("Stop to return to editing.");
+            } else if (play.last && play.last->operation == "single_step" && play.last->success) {
+                ImGui::SameLine();
+                ImGui::TextUnformatted("Advanced one tick.");
+            }
+        } else if (play.last) {
+            ImGui::Text("Stopped at tick %llu. %s",
+                        static_cast<unsigned long long>(play.last->tick),
+                        play.last->success ? "Runtime discarded." : "Check the cleanup error.");
+            if (play.last->script_errors || play.last->script_discarded)
+                ImGui::TextWrapped(
+                    "Script shutdown had %zu errors and %zu skipped callbacks. See Script output.",
+                    play.last->script_errors, play.last->script_discarded);
+        } else if (!camera) {
+            ImGui::TextDisabled("Select a camera and choose View through camera to play.");
+        }
         if (ImGui::CollapsingHeader("Physics inspection")) {
             ImGui::Checkbox("Show physics debug overlay", &show_physics_debug);
             ImGui::TextDisabled("Committed collider poses; viewport rendering may be interpolated");

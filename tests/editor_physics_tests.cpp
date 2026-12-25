@@ -246,6 +246,84 @@ TEST_CASE("Offline play rebuilds scripts and bodies without changing authored hi
     CHECK(take(source.apply_components(draft)).changed);
 }
 
+TEST_CASE("Editor follows the shared offline play controls", "[editor-physics]") {
+    Fixture fixture;
+    auto& session = *fixture.session;
+    PhysicsPanel play{session};
+    const auto steps = Json::parse(read("tests/fixtures/play_controls.json"));
+    REQUIRE(steps.size() == 9);
+    for (const auto& row : steps) {
+        INFO(row.dump());
+        const auto op = row.at("op").get<std::string>();
+        const auto now = std::chrono::milliseconds{row.value("ms", 0)};
+        if (op == "start")
+            accepted(play.start(entity(1), session.state().revision, "play-controls", now));
+        else if (op == "poll")
+            accepted(play.poll(now, row.value("blocked", false)));
+        else if (op == "pause" || op == "resume")
+            accepted(play.pause(op == "pause", now));
+        else if (op == "single_step")
+            accepted(play.step(now));
+        else if (op == "stop")
+            accepted(play.stop());
+        else
+            FAIL("Unknown play control");
+        const auto& state = play.state();
+        REQUIRE(state.last);
+        CHECK(state.last->success);
+        CHECK(state.last->operation == op);
+        CHECK(state.mode() == row.at("state").get<std::string>());
+        CHECK(state.last->tick == row.at("tick"));
+        CHECK(state.last->executed == row.at("executed"));
+        CHECK(state.next_sequence == row.at("next"));
+        CHECK(state.tick == (state.active ? state.last->tick : 0));
+    }
+}
+
+TEST_CASE("Lost play replies recover once and stay quiescent until resolved", "[editor-physics]") {
+    Fixture fixture{R"lua(
+        function on_fixed_update() shark.log.info("stepped") end
+        function on_destroy() error("shutdown diagnostic") end
+    )lua"};
+    auto& session = *fixture.session;
+    std::string drop = "start";
+    PhysicsPanel play{
+        session,
+        [&](ProjectSession& owner, std::string_view parameters) -> Result<AuthoringProtocolReply> {
+            auto reply = owner.request("scene.physics", parameters);
+            if (Json::parse(parameters).at("op").get<std::string>() == drop) {
+                drop.clear();
+                return Error{ErrorCode::io_failure, "Lost play reply"};
+            }
+            return reply;
+        }};
+    REQUIRE_FALSE(play.start(entity(1), session.state().revision, "play-recovery", 0ns));
+    REQUIRE(play.state().uncertain);
+    accepted(play.reconcile(10s));
+    CHECK(play.state().mode() == "paused");
+    CHECK(play.state().tick == 0);
+    drop = "single_step";
+    REQUIRE_FALSE(play.step(11s));
+    CHECK(play.state().mode() == "uncertain");
+    accepted(play.poll(12s, false));
+    CHECK_FALSE(play.step(13s));
+    accepted(play.reconcile(14s));
+    CHECK(play.state().tick == 1);
+    CHECK(play.script_details().size() == 1);
+    drop = "stop";
+    REQUIRE_FALSE(play.stop());
+    CHECK(play.state().uncertain);
+    accepted(play.poll(15s, false));
+    CHECK(call(session, "scene.physics", {{"op", "status"}}).at("play_state") == "edit");
+    accepted(play.reconcile(16s));
+    REQUIRE(play.state().last);
+    CHECK(play.state().last->script_errors == 1);
+    CHECK(play.state().last->tick == 1);
+    CHECK(play.script_details().size() == 2);
+    CHECK(play.state().mode() == "edit");
+    CHECK_FALSE(play.reconcile(17s));
+}
+
 TEST_CASE("Physics controls reuse offline pause bounded catch-up and project teardown",
           "[editor-physics]") {
     Fixture fixture;
@@ -333,6 +411,13 @@ TEST_CASE("Preview exposes script output and recovers from failed source", "[edi
     auto& session = *fixture.session;
     const auto before = session.state();
     PhysicsPanel preview{session};
+    const auto path = fixture.root / "scripts/main.lua";
+    std::filesystem::rename(path, fixture.root / "hidden.lua");
+    const auto missing = preview.start(entity(1), before.revision, "physics-test", 0ns);
+    REQUIRE_FALSE(missing);
+    CHECK_FALSE(preview.state().uncertain);
+    CHECK_FALSE(preview.state().active);
+    std::filesystem::rename(fixture.root / "hidden.lua", path);
     const auto failed = preview.start(entity(1), before.revision, "physics-test", 0ns);
     REQUIRE_FALSE(failed);
     CHECK(failed.error().context.path == "scripts/main.lua");
@@ -375,6 +460,9 @@ TEST_CASE("Faulted script preview stays quiescent after its contextual failure",
     CHECK(failure.error().context.entity_id == entity(2).value().to_string());
     CHECK(preview.state().faulted);
     CHECK_FALSE(preview.state().running);
+    REQUIRE(preview.state().last);
+    CHECK_FALSE(preview.state().last->success);
+    CHECK(preview.state().mode() == "faulted");
     const auto tick = preview.state().tick;
     // Repeated display frames must not produce a generic replacement error,
     // advance the faulted owner, or invoke the callback again.

@@ -405,6 +405,7 @@ Json discovery(bool export_available, bool capture_available, bool characters) {
               {"background_jobs", true},
               {"scene_runs", true},
               {"physics_preview", true},
+              {"offline_play", true},
               {"script_preview", true},
               {"prefabs", true},
               {"world_cells", true},
@@ -1294,8 +1295,8 @@ struct AuthoringProtocol::Impl {
         fail(-32601, ErrorCode::invalid_argument, "Unknown authoring protocol method", "/method");
     }
 
-    Result<AuthoringProtocolReply> failure(int code, Error error, const Json& id,
-                                           bool notification) const {
+    Result<AuthoringProtocolReply> failure(int code, Error error, const Json& id, bool notification,
+                                           bool play_request = false) const {
         if (notification)
             return AuthoringProtocolReply{{}, true};
         if (error.context.operation.empty())
@@ -1310,6 +1311,8 @@ struct AuthoringProtocol::Impl {
                     {"entity_id", error.context.entity_id},
                     {"asset_id", error.context.asset_id}}},
                   {"protocol_version", authoring_protocol_version}};
+        if (play_request)
+            data["outcome_may_have_changed"] = outcome_may_have_changed;
         if (code == -32001)
             data["supported_versions"] = Json::array({authoring_protocol_version});
         if (session) {
@@ -1334,6 +1337,7 @@ struct AuthoringProtocol::Impl {
     Result<AuthoringProtocolReply> handle(std::string_view request) {
         Json id = nullptr;
         bool notification = false;
+        bool play_request = false;
         outcome_may_have_changed = false;
         try {
             if (request.size() > authoring_protocol_maximum_request_bytes)
@@ -1361,8 +1365,9 @@ struct AuthoringProtocol::Impl {
             if (!parameters.is_object())
                 fail(-32602, ErrorCode::invalid_argument, "Method params must be an object",
                      "/params");
-            auto prepared =
-                dispatch(envelope.at("method").get_ref<const std::string&>(), parameters);
+            const auto& method = envelope.at("method").get_ref<const std::string&>();
+            play_request = method == "scene.physics";
+            auto prepared = dispatch(method, parameters);
             Json response{{"jsonrpc", "2.0"},
                           {"protocol_version", authoring_protocol_version},
                           {"id", id},
@@ -1409,11 +1414,14 @@ struct AuthoringProtocol::Impl {
             return AuthoringProtocolReply{notification ? std::string{} : std::move(encoded),
                                           prepared.failed};
         } catch (ProtocolFailure& rejected) {
-            return failure(rejected.code, std::move(rejected.error), id, notification);
+            return failure(rejected.code, std::move(rejected.error), id, notification,
+                           play_request);
         } catch (AuthoringAssetFailure& rejected) {
-            return failure(rejected.code, std::move(rejected.error), id, notification);
+            return failure(rejected.code, std::move(rejected.error), id, notification,
+                           play_request);
         } catch (AuthoringPrefabFailure& rejected) {
-            return failure(rejected.code, std::move(rejected.error), id, notification);
+            return failure(rejected.code, std::move(rejected.error), id, notification,
+                           play_request);
         } catch (...) {
             if (outcome_may_have_changed)
                 return failure(-32603,
@@ -1421,7 +1429,7 @@ struct AuthoringProtocol::Impl {
                                 "Reply preparation failed after operation dispatch; inspect state "
                                 "and retained outcomes before retrying",
                                 {.operation = "authoring.protocol.reconcile"}},
-                               id, notification);
+                               id, notification, play_request);
             throw;
         }
     }

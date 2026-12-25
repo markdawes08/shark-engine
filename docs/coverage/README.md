@@ -11,8 +11,9 @@ evidence effort; historical full-profile counts are not recurring run lists.
 [22a](../handoffs/22a-play-lifecycle.md) extends the existing physics preview
 and terminal method with separate runtime revisions and verified cleanup.
 [22b](../handoffs/22b-play-timing.md) shares the offline clock and tick
-receipts. The [play mode plan](../roadmap/play-mode-plan.md) tracks the
-remaining control parity and acceptance work. Full REQ-22 stays NOT_RUN.
+receipts. [22c](../handoffs/22c-play-controls.md) checks both adapters
+against one control sequence. Full REQ-22 stays NOT_RUN pending
+[22d](../roadmap/play-mode-plan.md) and [BL-22C-UI-01](../backlog.md#deferred-items).
 
 M06g adds [shared character authoring](../character-authoring.md), saved
 pose capture and the measured 32-actor profile. The [handoff](../handoffs/M06g-character-acceptance.md)

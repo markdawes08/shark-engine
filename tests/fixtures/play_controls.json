@@ -1,0 +1,11 @@
+[
+  {"op":"start",       "ms":0,    "state":"running", "tick":0, "next":1, "executed":0},
+  {"op":"poll",        "ms":20,   "state":"running", "tick":1, "next":2, "executed":1},
+  {"op":"pause",       "ms":25,   "state":"paused",  "tick":1, "next":3, "executed":0},
+  {"op":"single_step", "ms":2000, "state":"paused",  "tick":2, "next":4, "executed":1},
+  {"op":"resume",      "ms":5000, "state":"running", "tick":2, "next":5, "executed":0},
+  {"op":"poll",        "ms":5020, "state":"running", "tick":3, "next":6, "executed":1},
+  {"op":"poll",        "ms":5040, "state":"blocked", "tick":3, "next":7, "executed":0, "blocked":true},
+  {"op":"poll",        "ms":8000, "state":"running", "tick":3, "next":8, "executed":0},
+  {"op":"stop",                   "state":"edit",    "tick":3, "next":1, "executed":0}
+]

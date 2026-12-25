@@ -62,6 +62,9 @@ A session can discard its runtime without losing authored edits or history.
 [22b](../architecture/0078-offline-play-timing.md) puts both adapters on
 the session's offline clock. A terminal can supply exact sample times or
 keep using explicit paused batches.
+[22c](../handoffs/22c-play-controls.md) checks both adapters against one
+sequence of expected play states and tick counts. The terminal discovers
+valid controls through status. Both adapters can recover lost receipts.
 
 11a adds [shared CPU asset metadata/catalog services](../asset-identity.md),
 qualified in the [identity handoff](../handoffs/11a-asset-identity.md). Both

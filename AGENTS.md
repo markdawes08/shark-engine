@@ -54,13 +54,18 @@ native interactive checks to [BL-20D-UI-01](docs/backlog.md#deferred-items) and
 authorized 20e; unperformed checks remain NOT_RUN and full REQ-20 stays NOT_RUN.
 Preserve prior evidence and failures.
 
-**Current handoff: [22b, shared offline timing](docs/handoffs/22b-play-timing.md).**
+**Current handoff: [22c, offline play controls](docs/handoffs/22c-play-controls.md).**
+Follow the [completion contract](docs/physics-preview.md#completion-and-recovery).
+Current status and original receipts have distinct lifetimes. Preserve the
+owner's admission signal, exact pending input and scoped Stop recovery.
+22d covers connected acceptance. Manual UI checks remain deferred under
+[BL-22C-UI-01](docs/backlog.md#deferred-items). Full REQ-22 stays NOT_RUN.
+
+The [22b handoff](docs/handoffs/22b-play-timing.md) remains applicable.
 Follow [ADR 0078](docs/architecture/0078-offline-play-timing.md). The retained
 PlaySession owns the only offline scheduler. Keep clock samples and blocked
 polls in exact operation retries. Hold the committed pose across resume until
 the first fresh tick. Legacy starts without a sample remain paused for batches.
-22c completes control discovery, feedback, recovery and adapter parity.
-Manual UI testing remains paused and full REQ-22 stays NOT_RUN.
 
 The [22a handoff](docs/handoffs/22a-play-lifecycle.md) remains applicable.
 Follow the [play mode plan](docs/roadmap/play-mode-plan.md),

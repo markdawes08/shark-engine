@@ -2,14 +2,25 @@
 
 #include "physics_debug.hpp"
 #include "project_session.hpp"
+#include <functional>
 #include <shark/time.hpp>
 #include <span>
 
 namespace shark::editor {
 
+struct PlayCompletion {
+    std::string operation;
+    std::uint64_t tick{};
+    bool success{};
+    std::uint32_t executed{};
+    std::size_t script_errors{};
+    std::size_t script_discarded{};
+};
+
 struct PhysicsPreviewState {
     bool active{false};
     bool running{false};
+    bool blocked{false};
     bool uncertain{false};
     bool faulted{false};
     std::optional<StableId> session_id;
@@ -18,13 +29,19 @@ struct PhysicsPreviewState {
     std::uint64_t next_sequence{1};
     std::size_t events{0};
     double alpha{1};
+    std::optional<PlayCompletion> last;
+
+    [[nodiscard]] std::string_view mode() const noexcept;
 };
 
 // Editor-private adapter over the retained shared scene.physics service. It owns
 // display observations and pending input. The retained session owns the clock.
 class PhysicsPanel final {
   public:
-    explicit PhysicsPanel(ProjectSession&);
+    // A request carries just the scene.physics parameters for this project.
+    using Request =
+        std::function<Result<tools::AuthoringProtocolReply>(ProjectSession&, std::string_view)>;
+    explicit PhysicsPanel(ProjectSession&, Request = {});
     ~PhysicsPanel();
     PhysicsPanel(const PhysicsPanel&) = delete;
     PhysicsPanel& operator=(const PhysicsPanel&) = delete;

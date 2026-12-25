@@ -38,3 +38,20 @@ snapshot with the receipt through Stop.
 
 The [protocol](../physics-preview.md#offline-clock) changes are additive
 in version 1. Source, prepared content and connected gameplay are unchanged.
+
+## 22c amendment, 2026-12-24
+
+Keep one `scene.physics` method and advertise `offline_play` in discovery.
+Start, sequenced controls and Stop share synchronous completion semantics.
+A receipt records the outcome and play state when the operation finished.
+Status describes the current owner and the controls allowed in that mode.
+A compact Stop summary keeps the final tick and shutdown counts available
+after release. Exact Stop replay returns the detailed errors and logs.
+
+Only the owner knows whether a dispatch reached publication. Report that
+uncertainty on protocol errors so a rejected file read leaves editing
+available. The Editor retains exact unresolved requests, including Stop,
+and suppresses automatic polls until recovery. An old Start receipt
+requires a matching live session before the Editor can resume control.
+The added fields require no migration or new transport. See the
+[recovery contract](../physics-preview.md#completion-and-recovery).

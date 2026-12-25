@@ -249,9 +249,16 @@ class AuthoringProtocolProcessTests(unittest.TestCase):
                                                     "background_jobs": True, "scene_runs": True,
                                                     "standalone_export": False,
                                                     "physics_preview": True, "script_preview": True,
+                                                    "offline_play": True,
                                                     "prefabs": True, "world_cells": True})
         self.assertEqual({method["name"] for method in discovery["methods"]}, METHODS)
         methods = {method["name"]: method for method in discovery["methods"]}
+        play = methods["scene.physics"]
+        self.assertEqual(play["offline_play"]["completion"], "synchronous")
+        controls = {entry["properties"]["op"]["const"] for entry in play["params"]["oneOf"]}
+        self.assertTrue({"status", "start", "pause", "single_step", "resume", "poll", "stop"} <= controls)
+        self.assertTrue({"play_state", "available_controls", "completed", "success", "last_stop"}
+                        <= play["result"]["properties"].keys())
         component_schema = methods["schema.components"]["result"]["properties"]["components"]
         self.assertEqual((component_schema["minItems"], component_schema["maxItems"]), (6, 6))
         fields = methods["scene.query"]["params"]["properties"]["fields"]

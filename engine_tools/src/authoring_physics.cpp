@@ -168,25 +168,37 @@ struct StoppedPlay {
     std::uint64_t tick;
     PlayTeardown teardown{};
 
+    // Status keeps a bounded Stop summary. Exact Stop replay supplies the
+    // complete teardown diagnostics without duplicating them in every read.
+    Json summary() const {
+        return {{"op", "stop"},
+                {"completed", true},
+                {"play_state", "edit"},
+                {"success",
+                 teardown.scripts_closed && teardown.physics_closed && teardown.scene_closed},
+                {"session_id", session.to_string()},
+                {"tick", std::to_string(tick)},
+                {"script_error_count", teardown.scripts.errors.size()},
+                {"script_discarded", teardown.scripts.discarded}};
+    }
+
     Json receipt() const {
         const auto& result = teardown;
         Json errors = Json::array();
         for (const auto& error : result.scripts.errors)
             errors.push_back(authoring_asset_wire::error_json(error));
-        return {{"success", result.scripts_closed && result.physics_closed && result.scene_closed},
-                {"active", false},
-                {"session_id", session.to_string()},
-                {"runtime_revision", authoring_wire::revision_json(revision)},
-                {"tick", std::to_string(tick)},
-                {"script_logs", script_logs_json(result.logs)},
-                {"script_errors", std::move(errors)},
-                {"script_discarded", result.scripts.discarded},
-                {"teardown",
-                 {{"scripts_closed", result.scripts_closed},
-                  {"physics_closed", result.physics_closed},
-                  {"scene_closed", result.scene_closed},
-                  {"error", result.error ? authoring_asset_wire::error_json(*result.error)
-                                         : Json(nullptr)}}}};
+        auto reply = summary();
+        reply.update(Json{{"active", false},
+                          {"runtime_revision", authoring_wire::revision_json(revision)},
+                          {"script_logs", script_logs_json(result.logs)},
+                          {"script_errors", std::move(errors)},
+                          {"teardown",
+                           {{"scripts_closed", result.scripts_closed},
+                            {"physics_closed", result.physics_closed},
+                            {"scene_closed", result.scene_closed},
+                            {"error", result.error ? authoring_asset_wire::error_json(*result.error)
+                                                   : Json(nullptr)}}}});
+        return reply;
     }
 };
 
@@ -198,6 +210,13 @@ struct PlayTiming {
     bool blocked{};
     double alpha{1};
 
+    const char* state(bool faulted) const noexcept {
+        if (faulted)
+            return "faulted";
+        if (!running)
+            return "paused";
+        return blocked ? "blocked" : "running";
+    }
     Json json() const {
         return {{"now_ns", std::to_string(now.count())},
                 {"running", running},
@@ -407,6 +426,15 @@ struct AuthoringPhysics::Impl {
     std::optional<Operation> last_operation;
     std::optional<StoppedPlay> last_stop;
 
+    Json controls() const {
+        if (!runtime)
+            return Json::array({"start"});
+        if (runtime->faulted)
+            return Json::array({"stop"});
+        if (runtime->timing.running)
+            return Json::array({"poll", "pause", "stop"});
+        return Json::array({"poll", "resume", "single_step", "step", "remove", "stop"});
+    }
     Json operation_json() const {
         if (!last_operation)
             return nullptr;
@@ -414,7 +442,9 @@ struct AuthoringPhysics::Impl {
         Json events = Json::array();
         for (const auto& event : value.events)
             events.push_back(event_json(event));
-        return {{"success", !value.error},
+        return {{"completed", true},
+                {"success", !value.error},
+                {"play_state", value.timing.state(value.faulted)},
                 {"faulted", value.faulted},
                 {"session_id", value.session.to_string()},
                 {"sequence", std::to_string(value.sequence)},
@@ -435,6 +465,9 @@ struct AuthoringPhysics::Impl {
         return {{"owner_scope", mutations.scope.value().to_string()},
                 {"generation", std::to_string(generation)},
                 {"active", runtime != nullptr},
+                {"play_state", runtime ? runtime->timing.state(runtime->faulted) : "edit"},
+                {"available_controls", controls()},
+                {"last_stop", last_stop ? last_stop->summary() : Json(nullptr)},
                 {"timing", runtime ? runtime->timing.json() : Json(nullptr)},
                 {"session_id", runtime ? Json(runtime->session.to_string()) : Json(nullptr)},
                 {"source_revision",
@@ -489,8 +522,10 @@ struct AuthoringPhysics::Impl {
             take(authoring_asset_wire::parse_target(required(parameters, "target")));
         if (scope != take(owner.mutation_status()).scope.value())
             reject("Physics start belongs to another authored owner");
-        if (last_start_input && *last_start_input == parameters)
+        if (last_start_input && *last_start_input == parameters) {
+            changed = true; // An encoding failure must reconcile this prior admission.
             return *last_start;
+        }
         if (runtime || expected_generation != generation ||
             generation == std::numeric_limits<std::uint64_t>::max())
             reject("Stop the active preview and observe its current generation before starting");
@@ -501,7 +536,10 @@ struct AuthoringPhysics::Impl {
         take(assets.validate_export(candidate, owner));
         take(validate_source());
         take(validate_scripts());
-        Json receipt{{"success", true},
+        Json receipt{{"op", "start"},
+                     {"completed", true},
+                     {"play_state", next->timing.state(false)},
+                     {"success", true},
                      {"session_id", next->session.to_string()},
                      {"generation", std::to_string(generation + 1)},
                      {"source_revision", authoring_wire::revision_json(expected)},
@@ -539,6 +577,7 @@ struct AuthoringPhysics::Impl {
             last_operation->sequence == sequence) {
             if (last_operation->input != parameters)
                 reject("Physics sequence was already used with different input");
+            changed = true;
             return operation_json();
         }
         if (value.faulted || sequence != value.next_sequence ||
@@ -817,8 +856,10 @@ Result<Json> AuthoringPhysics::dispatch(
         if (op == "stop") {
             fields(parameters, {"op", "session_id"});
             const auto session = id(required(parameters, "session_id"));
-            if (!impl_->runtime && impl_->last_stop && impl_->last_stop->session == session)
+            if (!impl_->runtime && impl_->last_stop && impl_->last_stop->session == session) {
+                changed = true;
                 return impl_->last_stop->receipt();
+            }
             auto& current = impl_->current(parameters);
             auto& stopped =
                 impl_->last_stop.emplace(StoppedPlay{session, current.revision(), current.tick});
@@ -976,11 +1017,40 @@ Json AuthoringPhysics::method_schema() {
         {"execution_context", "cpu_owner_thread"},
         {"requires_open_project", true},
         {"requires_project_root", false},
+        {"offline_play",
+         {{"completion", "synchronous"},
+          {"start_with_now_ns", "running"},
+          {"start_without_now_ns", "paused"},
+          {"step_hz", 60},
+          {"recovery", "Replay identical parameters in the same project owner. Check status for "
+                       "current state. Stop a faulted session before starting again."}}},
         {"params", {{"oneOf", std::move(variants)}}},
         {"result",
          {{"type", "object"},
           {"properties",
-           {{"timing", {{"oneOf", Json::array({timing, Json{{"type", "null"}}})}}},
+           {{"play_state", {{"enum", {"edit", "running", "blocked", "paused", "faulted"}}}},
+            {"available_controls",
+             {{"type", "array"},
+              {"uniqueItems", true},
+              {"items",
+               {{"enum",
+                 {"start", "poll", "pause", "resume", "single_step", "step", "remove", "stop"}}}}}},
+            {"completed", {{"const", true}}},
+            {"success", {{"type", "boolean"}}},
+            {"active", {{"type", "boolean"}}},
+            {"faulted", {{"type", "boolean"}}},
+            {"session_id", {{"type", {"string", "null"}}, {"format", "uuid"}}},
+            {"owner_scope", uuid},
+            {"generation", decimal},
+            {"tick", decimal},
+            {"sequence", decimal},
+            {"next_sequence", decimal},
+            {"error", {{"type", {"object", "null"}}}},
+            {"last_start", {{"type", {"object", "null"}}}},
+            {"last_operation", {{"type", {"object", "null"}}}},
+            {"last_stop", {{"type", {"object", "null"}}}},
+            {"script_error_count", {{"type", "integer"}, {"minimum", 0}}},
+            {"timing", {{"oneOf", Json::array({timing, Json{{"type", "null"}}})}}},
             {"op", {{"type", "string"}}},
             {"executed", {{"type", "integer"}, {"minimum", 0}, {"maximum", maximum_ticks}}},
             {"discarded", {{"type", {"integer", "null"}}, {"minimum", 0}}},

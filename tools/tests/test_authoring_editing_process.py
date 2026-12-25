@@ -460,6 +460,47 @@ end
             self.assertEqual(actor["shark.rigid_body"]["mass"], body["mass"])
             client.finish()
 
+    def test_shared_offline_play_controls(self):
+        steps = json.loads((pipes.ROOT / "tests/fixtures/play_controls.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(steps), 9)
+        with self.client() as client:
+            original = client.result("project.status")
+            state = client.result("scene.physics", {"op": "status"})
+            self.assertEqual(state["available_controls"], ["start"])
+            for row in steps:
+                op = row["op"]
+                self.assertIn(op, state["available_controls"])
+                params = {"op": op}
+                if op == "start":
+                    params.update(owner_scope=state["owner_scope"], expected_generation=state["generation"],
+                                  expected_revision=original["revision"], camera=pipes.ENTITIES[0],
+                                  target={"id": "play-controls", "side": "client"})
+                else:
+                    params["session_id"] = state["session_id"]
+                    if op != "stop":
+                        params.update(sequence=state["next_sequence"], expected_tick=state["tick"])
+                if "ms" in row:
+                    params["now_ns"] = str(row["ms"] * 1_000_000)
+                if op == "poll":
+                    params["blocked"] = row.get("blocked", False)
+                receipt = client.result("scene.physics", params)
+                self.assertTrue(receipt["completed"] and receipt["success"], receipt)
+                self.assertEqual((receipt["op"], receipt["play_state"], receipt["tick"]),
+                                 (op, row["state"], str(row["tick"])))
+                self.assertEqual(receipt.get("executed", 0), row["executed"])
+                state = client.result("scene.physics", {"op": "status"})
+                self.assertEqual(state["play_state"], row["state"])
+                self.assertEqual(state["next_sequence"], str(row["next"]))
+                if op == "stop":
+                    self.assertEqual(state["tick"], "0")
+                    self.assertEqual(state["last_stop"], {k: receipt[k] for k in state["last_stop"]})
+                    self.assertEqual(client.result("scene.physics", params), receipt)
+                else:
+                    self.assertEqual(state["tick"], receipt["tick"])
+                    self.assertEqual(state["last_start" if op == "start" else "last_operation"], receipt)
+            self.assertEqual(client.result("project.status"), original)
+            client.finish()
+
     def test_play_clock_fences_retries_and_paused_time(self):
         with self.client() as client:
             path = "scripts/clock.lua"
@@ -486,7 +527,9 @@ end
             self.assertEqual(running["tick"], "0")
             self.assertTrue(running["timing"]["running"])
             self.assertEqual(client.result("scene.physics", resume), running)
-            self.rpc_error(client.call("scene.physics", command("single_step", running, 9000)), "conflict")
+            rejected = client.call("scene.physics", command("single_step", running, 9000))
+            self.rpc_error(rejected, "conflict")
+            self.assertFalse(rejected["error"]["data"]["outcome_may_have_changed"])
             poll = command("poll", running, 1020, blocked=False)
             self.rpc_error(client.call("scene.physics", {**poll, "blocked": 1}), "invalid_argument")
             self.rpc_error(client.call("scene.physics", {**poll, "now_ns": "01"}), "invalid_argument")
@@ -692,6 +735,10 @@ function on_destroy() shark.log.info('destroy') end
             overflow = client.result("scene.physics", step)
             self.assertFalse(overflow["success"], overflow)
             self.assertTrue(overflow["faulted"], overflow)
+            self.assertTrue(overflow["completed"])
+            fault = client.result("scene.physics", {"op": "status"})
+            self.assertEqual(fault["play_state"], "faulted")
+            self.assertEqual(fault["available_controls"], ["stop"])
             self.assertEqual(overflow["tick"], "1")
             self.assertEqual(overflow["executed"], 1)
             self.assertIsNone(overflow["discarded"])
@@ -721,6 +768,7 @@ end
             self.assertEqual([row["message"] for row in released["script_logs"]],
                              ["Fault child", "Fault actor"])
             self.assertEqual([row["context"]["entity_id"] for row in released["script_errors"]], [CHILD])
+            self.assertEqual(client.result("scene.physics", {"op": "status"})["last_stop"]["script_error_count"], 1)
             self.assertEqual(released["script_discarded"], 0)
             self.assertEqual(client.result("scene.physics", stop), released)
             self.assertEqual(client.result("scene.physics", {"op": "status"})["scripts"], 0)

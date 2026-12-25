@@ -10,6 +10,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <imgui.h>
 #include <imgui_internal.h>
+#include <nlohmann/json.hpp>
 
 #include <filesystem>
 #include <fstream>
@@ -759,8 +760,15 @@ TEST_CASE("Physics workspace controls submit bounded preview overlays and querie
     activate(hierarchy->GetID("View through camera"));
     draw();
     REQUIRE(workspace.viewport());
-    activate(root_window->GetID("Play physics"));
-    activate(root_window->GetID("Pause physics"));
+    const auto status = [&] {
+        const auto reply = take(session->request("scene.physics", R"({"op":"status"})"));
+        REQUIRE_FALSE(reply.failed);
+        return nlohmann::json::parse(reply.json).at("result");
+    };
+    activate(root_window->GetID("Play"));
+    CHECK(status().at("play_state") == "running");
+    activate(root_window->GetID("Pause"));
+    CHECK(status().at("play_state") == "paused");
     activate(root_window->GetID("Physics inspection"));
     const auto cyan = IM_COL32(80, 230, 230, 255);
     const auto yellow = IM_COL32(255, 240, 100, 255);
@@ -775,5 +783,12 @@ TEST_CASE("Physics workspace controls submit bounded preview overlays and querie
     CHECK(color_count(cyan) == 0);
     CHECK(color_count(yellow) == 0);
     CHECK(color_count(pink) == 0);
+    const auto paused_tick = std::stoull(status().at("tick").get<std::string>());
+    activate(root_window->GetID("Step one tick"));
+    CHECK(status().at("tick").get<std::string>() == std::to_string(paused_tick + 1));
+    activate(root_window->GetID("Resume"));
+    CHECK(status().at("play_state") == "running");
+    activate(root_window->GetID("Stop"));
+    CHECK(status().at("play_state") == "edit");
     CHECK(session->state().revision == revision);
 }

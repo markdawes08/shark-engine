@@ -53,14 +53,14 @@ receipt preserves completed ticks, earlier events and the original error.
 
 ## Terminal operations
 
-Discovery advertises `physics_preview: true`, `script_preview: true` and one method,
+Discovery advertises `offline_play`, `physics_preview` and `script_preview` on one method,
 `scene.physics`. Its `params` object requires `op` and rejects unknown fields.
 64-bit counters use canonical unsigned decimal strings; UUIDs are engine-owned
 stable identity values. No Jolt type or native body handle is exposed.
 
 | `op` | Other parameters | Result / fence |
 | --- | --- | --- |
-| `status` | None | Owner scope, preview generation, active session/source revision/tick, next sequence, fault/body/entity counts, limits and retained last start/operation |
+| `status` | None | Owner scope, preview generation, active session/source revision/tick, next sequence, current `play_state`, `available_controls`, counts, limits and retained receipts |
 | `start` | `owner_scope`, `expected_generation`, `expected_revision`, `camera`, `target: {id, side:"client"}`, optional `now_ns` | Checks the owner, generation and source revision. Returns a fresh `session_id`, generation, source revision, tick `"0"` and next sequence `"1"`. |
 | `pause` / `resume` | `session_id`, `sequence`, `expected_tick`, `now_ns` | Change between running and paused without advancing a tick. |
 | `poll` | Same four fields plus boolean `blocked` | Sample the offline clock. Executes zero to eight ticks. |
@@ -119,6 +119,46 @@ two owned `{entity_id,is_trigger}` participants scoped by the enclosing preview
 session. They are observations at the existing native contact stage, before final
 integration, not gameplay callbacks or geometric queries of final poses.
 
+## Completion and recovery
+
+Use one persistent SharkAuthor process with the project open. Find
+`scene.physics` in `protocol.discover`. Its `offline_play` entry describes
+the clock and completion policy. Read `status` before starting. The
+`available_controls` list reports which operations the **current mode**
+allows. Camera, revision, asset, body and sequence checks still apply.
+
+| `play_state` | Controls |
+| --- | --- |
+| `edit` | Start a fresh session. |
+| `running` or `blocked` | Poll, pause or stop. A blocked session has suspended its clock. |
+| `paused` | Poll, resume, single step, batch step, remove a runtime body or stop. |
+| `faulted` | Stop. Inspect the error and completed ticks in `last_operation` first. |
+
+Start, sequenced operations and Stop finish synchronously. Read `op`,
+`completed`, `success`, `play_state` and `tick` from the receipt.
+`completed: true` means the outcome is final, including a failure with
+partial progress. A receipt describes the original operation. Only
+`status` reports current state.
+
+For example, start with `now_ns` set to `"0"`, pause at `"25000000"`
+and issue `single_step` at `"2000000000"`. With no intervening poll,
+the three receipts report ticks 0, 0 and 1. Copy the prior receipt's
+`session_id`, `next_sequence` and `tick` into the next control's
+`session_id`, `sequence` and `expected_tick`. Stop needs only that
+session ID. The [shared trace](../tests/fixtures/play_controls.json)
+also covers timed polls, blocking and resume.
+
+- A dispatched RPC error with `error.data.outcome_may_have_changed: false`
+  rejected this request. Correct the input and observe the current state.
+- For a lost reply, a true flag or an unknown outcome, retain the exact
+  original input. Check status and replay that input on the same owner
+  before sending another control. Never infer success from the tick alone.
+- After Stop, status reports `edit`, tick zero and a compact `last_stop`
+  with the original session, final tick, success, script error count and
+  discarded callback count. Repeat that Stop for the full teardown
+  diagnostics. A new Start clears the summary. A closed project loses
+  all ephemeral play receipts.
+
 ## Offline clock
 
 A start with `now_ns` runs from that sample. Without a sample, play starts
@@ -163,8 +203,14 @@ when needed so intermediate constraints cannot prevent a valid final edit; the
 final body is validated in that same atomic history group. Invalid edits retain
 the draft and leave source/history unchanged.
 
-Play/Pause/Step/Stop, script preview and runtime body removal use the same `scene.physics`
-operations. The portable controller supplies samples and focus, modal or
+Choose **View through camera** on an authored camera, then **Play**.
+**Pause** enables **Step one tick** and runtime body removal. **Resume**
+returns to timed play. **Stop** shows the final tick and any shutdown
+warnings. Open **Script output** for callback diagnostics. If a reply is
+uncertain, **Recover play result** retries the retained operation.
+A failed start before publication leaves the project available for fixes.
+
+The portable controller supplies samples and focus, modal or
 minimize blocks. It retains display observations and exact unresolved
 input. Idle paused frames preserve the last receipt and any inspection
 results. Ambiguous completion stops new polls until original-input

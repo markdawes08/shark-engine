@@ -3,6 +3,7 @@
 #include <array>
 #include <charconv>
 #include <nlohmann/json.hpp>
+#include <utility>
 #include <vector>
 
 namespace shark::editor {
@@ -121,34 +122,44 @@ PhysicsDebugBody body_value(const Json& row) {
 }
 } // namespace
 
+std::string_view PhysicsPreviewState::mode() const noexcept {
+    if (uncertain)
+        return "uncertain";
+    if (!active)
+        return "edit";
+    if (faulted)
+        return "faulted";
+    if (!running)
+        return "paused";
+    return blocked ? "blocked" : "running";
+}
+
 struct PhysicsPanel::Impl {
     ProjectSession& session;
+    Request request;
     PhysicsPreviewState state;
     // Retain exact typed-wire input before the operation can reach the owner.
     // A failed display/transport read cannot authorize a replacement identity.
-    std::optional<std::string> pending;
-    std::string pending_op;
+    std::optional<Json> pending;
     std::vector<std::string> contacts;
     std::vector<std::string> scripts;
     std::optional<PhysicsDebugQuery> debug_query;
     std::vector<std::string> query_details;
     std::vector<std::string> body_details;
 
-    explicit Impl(ProjectSession& value) : session(value) {}
+    Impl(ProjectSession& value, Request transport)
+        : session(value), request(std::move(transport)) {}
     Json call(const Json& parameters) {
-        const auto reply = take(session.request("scene.physics", parameters.dump()));
+        const auto encoded = parameters.dump();
+        const auto reply =
+            take(request ? request(session, encoded) : session.request("scene.physics", encoded));
         const auto envelope = Json::parse(reply.json);
         if (envelope.contains("error")) {
             auto error = envelope.at("error").at("data");
             error["message"] = envelope.at("error").at("message");
-            auto decoded = decode_error(error);
-            const bool script_prepublication = parameters.value("op", std::string{}) == "start" &&
-                                               (decoded.context.operation == "script.create" ||
-                                                decoded.context.operation == "script.start");
-            const bool certain =
-                script_prepublication || (decoded.code != ErrorCode::execution_failed &&
-                                          decoded.code != ErrorCode::io_failure);
-            throw Failure{std::move(decoded), certain};
+            // File and Lua errors can precede admission. Only the owner can
+            // distinguish a rejection from failure while returning a receipt.
+            throw Failure{decode_error(error), !error.value("outcome_may_have_changed", true)};
         }
         return envelope.at("result");
     }
@@ -195,33 +206,44 @@ struct PhysicsPanel::Impl {
             // Preserve the original play/stop result even on display allocation failure.
         }
     }
-    void observe(const Json& value, std::string_view operation) {
-        observe_scripts(value, operation);
+    void observe(const Json& value, const Json& input) {
+        const auto& operation = input.at("op").get_ref<const std::string&>();
+        if (operation != value.at("op").get_ref<const std::string&>() ||
+            !value.at("completed").get<bool>())
+            fail("Expected a completed reply for the requested play control");
+        const auto id = take(StableId::parse(value.at("session_id").get<std::string>()));
+        if (operation != "start" && (!state.session_id || *state.session_id != id))
+            fail("Play reply belongs to a different session");
+        const auto tick = decimal(value.at("tick"));
+        PlayCompletion completed{operation, tick, value.at("success").get<bool>()};
         if (operation == "stop") {
-            const bool succeeded = value.at("success").get<bool>();
-            state = {};
-            pending.reset();
-            debug_query.reset();
-            query_details.clear();
-            body_details.clear();
-            if (!succeeded) {
-                const auto& teardown = value.at("teardown");
-                if (!teardown.at("error").is_null())
-                    throw Failure{decode_error(teardown.at("error")), true};
-                throw Failure{{ErrorCode::execution_failed,
-                               "Play stopped but runtime cleanup could not be verified",
-                               {.operation = "editor.physics"}},
-                              true};
+            completed.script_errors = value.at("script_error_count").get<std::size_t>();
+            completed.script_discarded = value.at("script_discarded").get<std::size_t>();
+            std::optional<Error> error;
+            if (!completed.success) {
+                const auto& detail = value.at("teardown").at("error");
+                error = detail.is_null()
+                            ? Error{ErrorCode::execution_failed,
+                                    "Play stopped but runtime cleanup could not be verified",
+                                    {.operation = "editor.physics"}}
+                            : decode_error(detail);
             }
+            observe_scripts(value, operation);
+            state = {};
+            state.last = std::move(completed);
+            pending.reset();
+            if (error)
+                throw Failure{std::move(*error), true};
             return;
         }
-        const auto id = take(StableId::parse(value.at("session_id").get<std::string>()));
-        const auto tick = decimal(value.at("tick"));
         const auto next = decimal(value.at("next_sequence"));
-        if (operation != "start" && (!state.session_id || *state.session_id != id))
-            fail("Physics reply belongs to a different preview");
         std::vector<std::string> observed;
         if (operation != "start") {
+            completed.executed = value.at("executed").get<std::uint32_t>();
+            if (value.at("sequence") != input.at("sequence") ||
+                next != decimal(input.at("sequence")) + 1 ||
+                tick != decimal(input.at("expected_tick")) + completed.executed)
+                fail("Play receipt has a different sequence or tick");
             const auto& events = value.at("events");
             if (!events.is_array() || events.size() > 1024)
                 fail("Physics operation returned too many contact observations");
@@ -246,61 +268,71 @@ struct PhysicsPanel::Impl {
                     (event.at("second").at("is_trigger").get<bool>() ? " [trigger]" : ""));
             }
         }
-        if (operation == "start" || state.tick != tick || state.next_sequence != next) {
-            debug_query.reset();
-            query_details.clear();
-            body_details.clear();
-        }
+        PhysicsPreviewState result;
         const auto& timing = value.at("timing");
-        state.running = timing.at("running").get<bool>();
-        state.alpha = timing.at("alpha").get<double>();
-        state.session_id = id;
-        state.active = true;
-        state.tick = tick;
-        state.next_sequence = next;
-        if (operation == "start") {
+        result.running = timing.at("running").get<bool>();
+        result.blocked = timing.at("blocked").get<bool>();
+        result.alpha = timing.at("alpha").get<double>();
+        result.faulted = value.value("faulted", false);
+        result.session_id = id;
+        result.active = true;
+        result.tick = tick;
+        result.next_sequence = next;
+        result.source_revision = operation == "start" ? revision_value(value.at("source_revision"))
+                                                      : state.source_revision;
+        result.events = observed.size();
+        if (result.mode() != value.at("play_state").get_ref<const std::string&>())
+            fail("Play receipt has inconsistent timing and state");
+        std::optional<Error> error;
+        if (!completed.success)
+            error = decode_error(value.at("error"));
+        result.last = std::move(completed);
+        // Decode before publishing. Replaying a lost result must not append
+        // diagnostics twice or hide an already committed partial tick.
+        if (operation == "start")
             contacts.clear();
-            state.source_revision = revision_value(value.at("source_revision"));
-            state.events = 0;
-            state.faulted = false;
-        } else {
-            state.events = value.at("events").size();
-            if (!observed.empty())
-                contacts = std::move(observed);
-            if (!value.at("success").get<bool>()) {
-                if (value.contains("faulted"))
-                    state.faulted = value.at("faulted").get<bool>();
-                // The owned receipt itself is a certain outcome, including any
-                // completed ticks before its error. Never blindly rerun it.
-                const auto error = decode_error(value.at("error"));
-                pending.reset();
-                state.uncertain = false;
-                throw Failure{error};
-            }
-        }
+        if (!observed.empty())
+            contacts = std::move(observed);
+        observe_scripts(value, operation);
+        state = std::move(result);
+        pending.reset();
+        if (error)
+            throw Failure{std::move(*error), true};
     }
-    void send(Json parameters, std::string operation) {
-        if (pending)
-            fail("Reconcile the original physics operation first");
-        debug_query.reset();
-        query_details.clear();
-        body_details.clear();
-        pending = parameters.dump();
-        pending_op = std::move(operation);
-        state.uncertain = true;
+    void submit(bool replay, std::optional<Json> previous = {}) {
         Json result;
         try {
-            result = call(parameters);
+            result = call(*pending);
         } catch (const Failure& failure) {
             if (failure.certain) {
-                pending.reset();
-                state.uncertain = false;
+                pending = std::move(previous);
+                state.uncertain = pending.has_value();
             }
             throw;
         }
-        observe(result, pending_op);
-        pending.reset();
-        state.uncertain = false;
+        if (replay && pending->at("op") == "start") {
+            // Exact Start replay survives Stop. A historical receipt cannot
+            // authorize a new session or its clock.
+            const auto current = call({{"op", "status"}});
+            if (current.at("session_id") != result.at("session_id")) {
+                pending.reset();
+                state.uncertain = false;
+                fail("The recovered play session has already stopped");
+            }
+        }
+        observe(result, *pending);
+    }
+    void send(Json parameters) {
+        if (pending && parameters.at("op") != "stop")
+            fail("Reconcile the original play operation first");
+        debug_query.reset();
+        query_details.clear();
+        body_details.clear();
+        // A scoped Stop may supersede an unresolved step. If Stop is rejected
+        // before admission, keep that earlier input available for recovery.
+        auto previous = std::exchange(pending, std::move(parameters));
+        state.uncertain = true;
+        submit(false, std::move(previous));
     }
     void control(std::string op, MonotonicTime now, bool blocked = false) {
         if (!state.active || !state.session_id || state.faulted || state.uncertain)
@@ -312,11 +344,12 @@ struct PhysicsPanel::Impl {
                         {"now_ns", std::to_string(now.count())}};
         if (op == "poll")
             parameters["blocked"] = blocked;
-        send(std::move(parameters), std::move(op));
+        send(std::move(parameters));
     }
 };
 
-PhysicsPanel::PhysicsPanel(ProjectSession& session) : impl_(std::make_unique<Impl>(session)) {}
+PhysicsPanel::PhysicsPanel(ProjectSession& session, Request request)
+    : impl_(std::make_unique<Impl>(session, std::move(request))) {}
 PhysicsPanel::~PhysicsPanel() = default;
 const PhysicsPreviewState& PhysicsPanel::state() const noexcept {
     return impl_->state;
@@ -484,8 +517,7 @@ Result<void> PhysicsPanel::start(AuthoredEntityId camera, SceneRevision expected
                     {"expected_generation", status.at("generation")},
                     {"expected_revision", revision_json(expected)},
                     {"camera", camera.value().to_string()},
-                    {"target", {{"id", target}, {"side", "client"}}}},
-                   "start");
+                    {"target", {{"id", target}, {"side", "client"}}}});
     });
 }
 Result<void> PhysicsPanel::pause(bool paused, MonotonicTime now) {
@@ -509,10 +541,8 @@ Result<void> PhysicsPanel::poll(MonotonicTime now, bool blocked) {
         // A known fault already reached the caller with its original context.
         // Stay quiescent until Stop instead of replacing that diagnostic on
         // every subsequent display frame.
-        if (value.state.faulted)
+        if (value.state.faulted || value.state.uncertain)
             return;
-        if (value.state.uncertain)
-            fail("Reconcile or stop the physics preview before continuing");
         // Idle paused frames must preserve the last receipt and inspection fence.
         if (value.state.running)
             value.control("poll", now, blocked);
@@ -530,8 +560,7 @@ Result<void> PhysicsPanel::remove(AuthoredEntityId entity) {
                     {"session_id", value.state.session_id->to_string()},
                     {"sequence", std::to_string(value.state.next_sequence)},
                     {"expected_tick", std::to_string(value.state.tick)},
-                    {"entity_id", entity.value().to_string()}},
-                   "remove");
+                    {"entity_id", entity.value().to_string()}});
     });
 }
 Result<void> PhysicsPanel::reconcile(MonotonicTime now) {
@@ -539,10 +568,7 @@ Result<void> PhysicsPanel::reconcile(MonotonicTime now) {
     return boundary([&] {
         if (!value.pending)
             fail("There is no unresolved physics operation");
-        const auto result = value.call(Json::parse(*value.pending));
-        value.observe(result, value.pending_op);
-        value.pending.reset();
-        value.state.uncertain = false;
+        value.submit(true);
         // Reconcile the original input before consuming another sequence. Pause
         // at the new sample so time spent waiting cannot become simulation debt.
         if (value.state.active && value.state.running)
@@ -565,11 +591,10 @@ Result<void> PhysicsPanel::stop() {
         }
         if (!value.state.active || !value.state.session_id)
             fail("Reconcile an uncertain start before stopping it");
-        // Scoped stop is always available, including after an unresolved step.
-        const auto result =
-            value.call({{"op", "stop"}, {"session_id", value.state.session_id->to_string()}});
-        value.observe(result, "stop");
-        value.pending.reset();
+        if (value.pending && value.pending->at("op") == "stop")
+            value.submit(true);
+        else
+            value.send({{"op", "stop"}, {"session_id", value.state.session_id->to_string()}});
     });
 }
 } // namespace shark::editor

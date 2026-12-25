@@ -33,6 +33,8 @@ leaves metadata revision tokens intact.
 [22b](physics-preview.md#offline-clock) adds an optional `now_ns` start
 sample and sequenced `poll`, `pause`, `resume` and `single_step`. Omit the
 sample to start paused for existing `step` batches.
+[22c](physics-preview.md#completion-and-recovery) advertises `offline_play`
+and adds current controls, synchronous completion and Stop recovery.
 
 21d adds [prefab authoring](prefab-authoring.md): typed source read/write, subtree
 capture, immutable preparation and shared retained instantiation. Discovery
@@ -207,6 +209,7 @@ Query the actual host rather than assuming a method count or device capability:
 | `scene.continue` | Required `cursor` returned by an earlier page | Next bounded page, with the earlier selection and revision |
 | `scene.preview` | `batch`, `expected_revision` | Pure batch validation with nested outcome |
 | `scene.mutate` | `mutation_id`, `expected_revision`, `operation` | Retained decision, current revision and original nested outcome |
+| [`scene.physics`](physics-preview.md#terminal-operations) | Tagged `op` with play control or inspection parameters | Current play status, completed operation receipt or bounded observations |
 | `scene.history` | Optional `expected_revision` | Common undo/redo counts, tickets and limits |
 | `scene.mutation_status` | Optional `expected_revision` | Retry scope, next identity, retained range and limits |
 | `scene.mutation_outcome` | `mutation_id` | Retained original outcome or explicit lookup failure |
@@ -244,7 +247,7 @@ Query the actual host rather than assuming a method count or device capability:
 | `scene.capture` (configured Client host) | Common content fields below; optional `width`, `height`, `local_origin`, `character_id` (with skinned shader) | Capture artifact report with source identity, raw-file digests and actual GPU diagnostics |
 
 The fixed capabilities are `cpu_authoring:true`, `mutations:true`, `imports:true`,
-`background_jobs:true`, `scene_runs:true`, `physics_preview:true` and
+`background_jobs:true`, `scene_runs:true`, `offline_play:true`, `physics_preview:true`,
 `script_preview:true`, `prefabs:true` and `world_cells:true`. `standalone_export` reflects the
 configured Windows helper, and `device_capture` reflects the installed Client
 adapter. These flags advertise supported paths, not a claim that arbitrary inputs
