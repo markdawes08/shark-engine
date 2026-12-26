@@ -12,6 +12,10 @@ Qualification results belong in the M03c handoff, not in this behavior contract.
 backups and isolated restores. An older backup can lower economic high-water
 marks; it cannot be activated as an authoritative rollback of acknowledged work.
 
+[Wayfarer trade](wayfarer-trade.md) uses a separate pair of character
+inventory journals and the same worker and SQLite transaction boundary.
+The balance operations below do not move catalog items.
+
 ## Small conservation model
 
 `EconomyState` contains unsigned integer `currency` and `item_units`, each at most

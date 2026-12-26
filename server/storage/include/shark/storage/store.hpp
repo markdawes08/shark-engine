@@ -291,7 +291,8 @@ enum class InventoryStatus : std::uint8_t {
     missing_quest = 9,
     quest_conflict = 10,
     quest_incomplete = 11,
-    already_claimed = 12
+    already_claimed = 12,
+    equipped_stack = 13
 };
 struct InventoryResult {
     InventoryStatus status;
@@ -300,6 +301,31 @@ struct InventoryResult {
     bool operator==(const InventoryResult&) const = default;
 };
 [[nodiscard]] Result<void> validate_inventory_request(const InventoryRequest& request);
+
+// A host-resolved bilateral exchange. Both inventory sequences together
+// identify the operation. A player can never submit one leg as a grant.
+using TradeId = TypedId<struct TradeIdDomain>;
+struct TradeOffer {
+    InventoryOwner owner;
+    std::uint64_t sequence;
+    std::uint64_t expected_revision;
+    std::uint64_t stack;
+    GrantItem item; // Offered quantity and original definition/limit.
+    bool operator==(const TradeOffer&) const = default;
+};
+struct TradeRequest {
+    TradeId id;
+    std::uint64_t revision;
+    TradeOffer first;
+    TradeOffer second;
+    bool operator==(const TradeRequest&) const = default;
+};
+struct TradeResult {
+    InventoryStatus status;
+    bool replayed;
+    bool operator==(const TradeResult&) const = default;
+};
+[[nodiscard]] Result<void> validate_trade_request(const TradeRequest& request);
 
 // Trusted server observation. The revision tracks visible definition changes
 // only. Replacing a stack of the same item can still change its resolved power.
@@ -453,6 +479,10 @@ class Store final {
     // operation, including reads and retries. Unwritten bags start empty.
     [[nodiscard]] Result<InventoryResult> inventory(const InventoryRequest& request,
                                                     const RegionWriter& writer);
+    // The trusted host submits the exact confirmed pair. Both receipts and
+    // both inventories commit together, including terminal rejections.
+    [[nodiscard]] Result<TradeResult> trade(const TradeRequest& request, const RegionWriter& first,
+                                            const RegionWriter& second);
     // Startup observation for a claimed character, including retained data
     // after account revocation. This grants no session or inventory access.
     [[nodiscard]] Result<EquipmentState> equipment(const RegionWriter& writer) const;

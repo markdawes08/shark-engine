@@ -888,7 +888,7 @@
       "planned_fixture": "MMOWorld/QuestTradePartyLoop, ConcurrentTradeDisconnect, CharacterReconnectUI and BoundedChat fixtures.",
       "verification": {
         "status": "NOT_RUN",
-        "reason": "M07a through M07e supply Wayfarer authoring, authenticated entry, reconnect, durable inventory, equipment, NPC combat and one-time quest rewards. Trade, social features, client UI and full two-player acceptance remain open. Native authoring interaction is deferred under BL-M07A-UI-01."
+        "reason": "M07a through M07f supply Wayfarer authoring, authenticated entry, reconnect, durable inventory, equipment, NPC combat, one-time quest rewards and atomic two-player trade. Party, chat, client UI and full two-player acceptance remain open. Native authoring interaction is deferred under BL-M07A-UI-01."
       }
     },
     {
@@ -1012,6 +1012,17 @@
   ],
   "implemented_surface": {
     "features": [
+      {
+        "id": "wayfarer.trade",
+        "name": "Two-player trade with revised offers, mutual confirmation and atomic inventory exchange",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.trade", "shark.storage.inventory"],
+        "test_sources": ["tests/server_movement_tests.cpp", "tests/wayfarer_trade_cases.hpp", "tests/storage_inventory_tests.cpp"],
+        "fixtures": ["games/wayfarer/server/include/shark/wayfarer/trade.hpp", "games/wayfarer/server/src/trade.cpp", "server/storage/src/regions.cpp", "server/storage/src/characters.cpp", "server/storage/src/inventory.cpp", "server/storage/src/inventory_codec.cpp", "server/storage/src/store.cpp"],
+        "fixture_reason": "Exercise both confirmations and the original worker ticket. Check conservation, full bags, equipped gear, writer checks and recovery after interrupted writes or a lost commit response.",
+        "external_fixture_reason": "A trade needs two authenticated regional players and two character inventories in one SQLite transaction.",
+        "featureworld_cases": []
+      },
       {
         "id": "wayfarer.quests",
         "name": "NPC interaction, defeat credit and one-time quest loot",
@@ -4439,6 +4450,61 @@
         "fixtures": ["docs/character-authoring.md", "tests/fixtures/gltf_character/rig.gltf", "tests/fixtures/gltf_character/rig.bin", "editor/asset_widget.cpp"],
         "fixture_reason": "Public discovery and a fresh terminal process inspect the same saved rig, clip phase, attachment and LOD through retained imports. The Editor adapter exercises typed preparation, ownable pose data and stale dependency rejection.",
         "external_fixture_reason": "The asset inventory, cache and exact metadata revisions need real project files and process owners. They do not mutate a FeatureWorld Scene.",
+        "featureworld_cases": []
+      },
+      {
+        "id": "wayfarer.trade.open",
+        "name": "Open a trade between two authenticated players",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.trade"],
+        "test_sources": ["tests/server_movement_tests.cpp", "tests/wayfarer_trade_cases.hpp"],
+        "fixtures": ["games/wayfarer/server/src/trade.cpp", "server/storage/src/regions.cpp", "tests/server_region_cases.hpp"],
+        "fixture_reason": "Bind the trade to two distinct current participants and their regional grants.",
+        "external_fixture_reason": "The game host checks each player's live session, character and regional writer.",
+        "featureworld_cases": []
+      },
+      {
+        "id": "wayfarer.trade.offer",
+        "name": "Offer a quantity from one owned stack and revise the trade",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.trade"],
+        "test_sources": ["tests/server_movement_tests.cpp", "tests/wayfarer_trade_cases.hpp"],
+        "fixtures": ["games/wayfarer/server/include/shark/wayfarer/trade.hpp", "games/wayfarer/server/src/trade.cpp"],
+        "fixture_reason": "Check stack ownership and invalidate earlier confirmations when the offer changes.",
+        "external_fixture_reason": "The server resolves the offered item from the player's confirmed inventory.",
+        "featureworld_cases": []
+      },
+      {
+        "id": "wayfarer.trade.confirm",
+        "name": "Confirm the current offers and submit one exchange",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.trade", "shark.storage.inventory"],
+        "test_sources": ["tests/server_movement_tests.cpp", "tests/wayfarer_trade_cases.hpp", "tests/storage_inventory_tests.cpp"],
+        "fixtures": ["games/wayfarer/server/src/trade.cpp", "server/storage/src/characters.cpp", "server/storage/src/inventory.cpp", "server/storage/src/store.cpp"],
+        "fixture_reason": "Require both players to confirm the same revision. Recheck both writers, inventory revisions, stacks and capacity before committing either side.",
+        "external_fixture_reason": "Both authenticated participants share one server worker ticket and one durable transaction.",
+        "featureworld_cases": []
+      },
+      {
+        "id": "wayfarer.trade.cancel",
+        "name": "Cancel an unsubmitted trade",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.trade"],
+        "test_sources": ["tests/server_movement_tests.cpp", "tests/wayfarer_trade_cases.hpp"],
+        "fixtures": ["games/wayfarer/server/src/trade.cpp", "tests/server_region_cases.hpp"],
+        "fixture_reason": "Check that a participant can end negotiation without moving either player's items.",
+        "external_fixture_reason": "Cancellation acts on a retained negotiation between authenticated players.",
+        "featureworld_cases": []
+      },
+      {
+        "id": "wayfarer.trade.take",
+        "name": "Collect the original trade result after submission",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.trade", "shark.storage.inventory"],
+        "test_sources": ["tests/server_movement_tests.cpp", "tests/wayfarer_trade_cases.hpp", "tests/storage_inventory_tests.cpp"],
+        "fixtures": ["games/wayfarer/server/src/trade.cpp", "server/storage/src/regions.cpp", "server/storage/src/characters.cpp", "server/storage/src/durable_worker.cpp"],
+        "fixture_reason": "Settle the original ticket across disconnect and reconcile an uncertain commit from retained inventory receipts.",
+        "external_fixture_reason": "Settlement belongs to the server worker and persists independently of the player connections.",
         "featureworld_cases": []
       },
       {

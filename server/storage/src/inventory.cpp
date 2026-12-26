@@ -244,6 +244,59 @@ std::optional<EquipmentState> project_equipment(const Inventory& bag) {
     return state;
 }
 
+namespace {
+const InventoryReceipt* receipt(const InventoryLedger& ledger, std::uint64_t sequence) {
+    const auto prior = std::ranges::find_if(ledger.receipts, [&](const auto& row) {
+        return row.result.snapshot.high_watermark == sequence;
+    });
+    return prior == ledger.receipts.end() ? nullptr : &*prior;
+}
+
+void record(InventoryLedger& ledger, InventoryOperation operation, Status status, Inventory after) {
+    const auto& before = ledger.current();
+    if (status == Status::committed)
+        ++after.revision;
+    else
+        after = before;
+    after.high_watermark = before.high_watermark + 1;
+    if (ledger.receipts.size() == inventory_history) {
+        ledger.base = std::move(ledger.receipts.front().result.snapshot);
+        ledger.receipts.erase(ledger.receipts.begin());
+    }
+    ledger.receipts.push_back({std::move(operation), {status, std::move(after), false}});
+}
+
+// Resolve the debit and incoming capacity on a private copy. Giving away
+// an entire stack frees its slot, but its character-scoped ID stays retired.
+Status swap_items(Inventory& bag, const TradeOffer& offer, const GrantItem& incoming) {
+    if (bag.revision != offer.expected_revision)
+        return Status::stale_revision;
+    if (bag.revision == maximum)
+        return Status::exhausted;
+    const auto source = std::ranges::find(bag.stacks, offer.stack, &ItemStack::id);
+    if (source == bag.stacks.end())
+        return Status::missing_stack;
+    if ((bag.weapon && bag.weapon->stack == offer.stack) ||
+        (bag.armor && bag.armor->stack == offer.stack))
+        return Status::equipped_stack;
+    if (source->item != offer.item.item || source->limit != offer.item.limit)
+        return Status::incompatible_item;
+    if (source->count < offer.item.count)
+        return Status::insufficient_units;
+    source->count -= offer.item.count;
+    if (!source->count)
+        bag.stacks.erase(source);
+    return add(bag, incoming);
+}
+
+bool trade_verdict(Status status) {
+    return status == Status::committed || status == Status::stale_revision ||
+           status == Status::exhausted || status == Status::missing_stack ||
+           status == Status::equipped_stack || status == Status::incompatible_item ||
+           status == Status::insufficient_units || status == Status::capacity_exceeded;
+}
+} // namespace
+
 Result<InventoryResult> InventoryLedger::apply(const InventoryRequest& request) {
     if (auto valid = validate_inventory_request(request); !valid)
         return valid.error();
@@ -255,13 +308,13 @@ Result<InventoryResult> InventoryLedger::apply(const InventoryRequest& request) 
     if (std::holds_alternative<InspectInventory>(request.action))
         return InventoryResult{Status::observed, before, false};
     if (request.sequence <= before.high_watermark) {
-        const auto prior = std::ranges::find_if(
-            receipts, [&](const auto& row) { return row.request.sequence == request.sequence; });
-        if (prior == receipts.end())
+        const auto* prior = receipt(*this, request.sequence);
+        if (!prior)
             return Error{ErrorCode::conflict,
                          "Inventory receipt expired",
                          {.operation = "storage.inventory.expired"}};
-        if (prior->request != request)
+        const auto* original = std::get_if<InventoryRequest>(&prior->operation);
+        if (!original || *original != request)
             return Error{ErrorCode::conflict,
                          "Inventory operation identity reused",
                          {.operation = "storage.inventory.mismatch"}};
@@ -276,18 +329,91 @@ Result<InventoryResult> InventoryLedger::apply(const InventoryRequest& request) 
 
     auto after = before;
     const auto status = change(after, request);
-    if (status == Status::committed)
-        ++after.revision;
-    else
-        after = before;
-    after.high_watermark = request.sequence;
-    InventoryResult result{status, std::move(after), false};
-    if (receipts.size() == inventory_history) {
-        base = std::move(receipts.front().result.snapshot);
-        receipts.erase(receipts.begin());
+    record(*this, request, status, std::move(after));
+    return receipts.back().result;
+}
+
+Result<TradeResult> exchange(InventoryLedger& first, InventoryLedger& second,
+                             const TradeRequest& request) {
+    const auto& a = request.first;
+    const auto& b = request.second;
+    const auto& left = first.current();
+    const auto& right = second.current();
+    if (a.owner != left.owner || b.owner != right.owner)
+        return Error{ErrorCode::conflict, "Trade owner mismatch", {"storage.trade.owner"}};
+
+    if (a.sequence <= left.high_watermark && b.sequence <= right.high_watermark) {
+        // Each journal ages independently. Either complete receipt is enough
+        // if the partner has already pruned that exact sequence.
+        const TradeRecord* prior = nullptr;
+        for (const auto* row : {receipt(first, a.sequence), receipt(second, b.sequence)}) {
+            if (!row)
+                continue;
+            const auto* trade = std::get_if<TradeRecord>(&row->operation);
+            if (!trade || trade->request != request || (prior && *trade != *prior))
+                return Error{ErrorCode::conflict,
+                             "Trade operation identity reused",
+                             {"storage.trade.mismatch"}};
+            prior = trade;
+        }
+        if (!prior)
+            return Error{ErrorCode::conflict, "Trade receipt expired", {"storage.trade.expired"}};
+        return TradeResult{prior->status(), true};
     }
-    receipts.push_back({request, result});
-    return result;
+    if (a.sequence != left.high_watermark + 1 || b.sequence != right.high_watermark + 1)
+        return Error{ErrorCode::conflict,
+                     "Trade requires both next inventory sequences",
+                     {"storage.trade.sequence"}};
+
+    auto after_left = left;
+    auto after_right = right;
+    const TradeRecord trade{request, swap_items(after_left, a, b.item),
+                            swap_items(after_right, b, a.item)};
+    const auto status = trade.status();
+    record(first, trade, status, std::move(after_left));
+    record(second, trade, status, std::move(after_right));
+    return TradeResult{status, false};
+}
+
+bool InventoryLedger::replay_trade(const TradeRecord& trade) {
+    if (!validate_trade_request(trade.request) || !trade_verdict(trade.first_status) ||
+        !trade_verdict(trade.second_status))
+        return false;
+    const bool first = trade.request.first.owner == base.owner;
+    const auto& offer = first ? trade.request.first : trade.request.second;
+    const auto& incoming = first ? trade.request.second.item : trade.request.first.item;
+    if (offer.owner != base.owner || offer.sequence != current().high_watermark + 1)
+        return false;
+    auto after = current();
+    if (swap_items(after, offer, incoming) != (first ? trade.first_status : trade.second_status))
+        return false;
+    record(*this, trade, trade.status(), std::move(after));
+    return true;
+}
+
+Result<void> validate_trades(std::span<const InventoryLedger> ledgers) {
+    const Error invalid{ErrorCode::invalid_configuration,
+                        "Inconsistent paired trade history",
+                        {"storage.trade.decode"}};
+    for (const auto& ledger : ledgers) {
+        for (const auto& row : ledger.receipts) {
+            const auto* trade = std::get_if<TradeRecord>(&row.operation);
+            if (!trade)
+                continue;
+            const auto& pair = trade->request;
+            const auto& peer = pair.first.owner == ledger.base.owner ? pair.second : pair.first;
+            const auto found = std::ranges::find_if(
+                ledgers, [&](const auto& other) { return other.base.owner == peer.owner; });
+            if (found == ledgers.end())
+                return invalid;
+            if (peer.sequence <= found->base.high_watermark)
+                continue;
+            const auto* other = receipt(*found, peer.sequence);
+            if (!other || other->operation != row.operation)
+                return invalid;
+        }
+    }
+    return {};
 }
 } // namespace detail
 } // namespace shark::storage

@@ -71,6 +71,26 @@ struct Fixture {
         return std::move(result.snapshot);
     }
 };
+
+struct TradeFixture : Fixture {
+    RegionWriter peer_writer = add_peer();
+    InventoryOwner peer{owner.store, account(2), peer_writer.character};
+
+    RegionWriter add_peer() {
+        take(store->provision_account(account(2)));
+        const auto row =
+            take(store->create_character(account(2), 1, {Name{"Trader"}, {world(), {}, {}}}));
+        return take(store->claim_region(row.character, row.entity, RegionId{identity(5)},
+                                        RegionInstanceId{identity(6)}))
+            .writer;
+    }
+    Inventory other() const {
+        return take(store->inventory({peer, 0, 0, InspectInventory{}}, peer_writer)).snapshot;
+    }
+    TradeResult exchange(const TradeRequest& request) {
+        return take(store->trade(request, writer, peer_writer));
+    }
+};
 } // namespace
 
 TEST_CASE("inventory fills partial stacks in slot order and conserves split and merged units",
@@ -357,6 +377,124 @@ TEST_CASE("a full quest journal fits alongside full equipment, stacks and histor
     expected.high_watermark += inventory_history;
     f.reopen();
     CHECK(f.read() == expected);
+}
+
+TEST_CASE("trade checks both full bags and retains the original rejection and owned gear",
+          "[storage-inventory]") {
+    TradeFixture f;
+    const StartQuest rule{QuestDefinitionId{identity(800)},
+                          WorldEntityId{identity(801)},
+                          WorldEntityId{identity(802)},
+                          1,
+                          {rations, 2, 10}};
+    f.apply(1, 1, rule);
+    f.apply(2, 2, CreditDefeat{rule.quest, rule.target, net::CombatTargetId{identity(803)}, 0});
+    f.apply(3, 3, ClaimQuest{rule.quest});
+    f.apply(4, 4, GrantItem{axe, 15, 1});
+    auto first = f.apply(5, 5, EquipStack{2, axe, EquipmentSlot::weapon, 6});
+    auto second =
+        take(f.store->inventory({f.peer, 1, 1, GrantItem{coat, 16, 1}}, f.peer_writer)).snapshot;
+    REQUIRE(first.stacks.size() == inventory_slots);
+    REQUIRE(second.stacks.size() == inventory_slots);
+
+    const TradeRequest stale{TradeId{identity(810)},
+                             3,
+                             {f.owner, 6, 6, 1, rule.reward},
+                             {f.peer, 2, 1, 1, {coat, 1, 1}}};
+    CHECK(f.exchange(stale) == TradeResult{Status::stale_revision, false});
+    const TradeRequest worn{TradeId{identity(811)},
+                            3,
+                            {f.owner, 7, 6, 2, {axe, 1, 1}},
+                            {f.peer, 3, 2, 1, {coat, 1, 1}}};
+    CHECK(f.exchange(worn) == TradeResult{Status::equipped_stack, false});
+    // Giving away only one ration leaves no slot for the incoming coat.
+    const TradeRequest partial{TradeId{identity(812)},
+                               4,
+                               {f.owner, 8, 6, 1, {rations, 1, 10}},
+                               {f.peer, 4, 2, 1, {coat, 1, 1}}};
+    CHECK(f.exchange(partial) == TradeResult{Status::capacity_exceeded, false});
+    first.high_watermark = 8;
+    second.high_watermark = 4;
+    CHECK(f.read() == first);
+    CHECK(f.other() == second);
+
+    const TradeRequest swap{TradeId{identity(813)},
+                            3,
+                            {f.owner, 9, 6, 1, rule.reward},
+                            {f.peer, 5, 2, 1, {coat, 1, 1}}};
+    REQUIRE(f.exchange(swap) == TradeResult{Status::committed, false});
+    first.stacks.front() = {0, 17, coat, 1, 1};
+    second.stacks.front() = {0, 17, rations, 2, 10};
+    for (auto* bag : {&first, &second}) {
+        ++bag->last_stack;
+        ++bag->high_watermark;
+        ++bag->revision;
+    }
+    f.reopen();
+    CHECK(f.exchange(partial) == TradeResult{Status::capacity_exceeded, true});
+    CHECK(f.exchange(swap) == TradeResult{Status::committed, true});
+    CHECK(f.read() == first);
+    CHECK(f.other() == second);
+    CHECK_FALSE(f.store->inventory({f.owner, 9, 6, GrantItem{coat, 1, 1}}, f.writer));
+
+    // The quieter participant can reconcile until both receipts expire.
+    for (std::uint64_t i = 1; i <= inventory_history; ++i)
+        f.apply(9 + i, 7, GrantItem{sword, 1, 1}, Status::capacity_exceeded);
+    f.reopen();
+    CHECK(f.exchange(swap) == TradeResult{Status::committed, true});
+    for (std::uint64_t i = 1; i <= inventory_history; ++i)
+        REQUIRE(take(f.store->inventory({f.peer, 5 + i, 3, GrantItem{sword, 1, 1}}, f.peer_writer))
+                    .status == Status::capacity_exceeded);
+    f.reopen();
+    CHECK_FALSE(f.store->trade(swap, f.writer, f.peer_writer));
+    CHECK(f.read().stacks == first.stacks);
+    CHECK(f.other().stacks == second.stacks);
+}
+
+TEST_CASE("trade recovers both inventories together after interruption", "[storage-inventory]") {
+    for (const auto phase :
+         {detail::WritePhase::after_source_debit, detail::WritePhase::after_commit}) {
+        CAPTURE(phase);
+        TradeFixture f;
+        const auto before = f.apply(1, 1, GrantItem{rations, 6, 10});
+        const auto peer_before =
+            take(f.store->inventory({f.peer, 1, 1, GrantItem{sword, 1, 1}}, f.peer_writer))
+                .snapshot;
+        const TradeRequest trade{TradeId{identity(820)},
+                                 3,
+                                 {f.owner, 2, 2, 1, {rations, 2, 10}},
+                                 {f.peer, 2, 2, 1, {sword, 1, 1}}};
+        auto bad = trade;
+        ++bad.second.sequence;
+        CHECK_FALSE(f.store->trade(bad, f.writer, f.peer_writer));
+        bad = trade;
+        bad.second.owner.account = account(3);
+        CHECK_FALSE(f.store->trade(bad, f.writer, f.peer_writer));
+        auto stale = f.peer_writer;
+        ++stale.epoch;
+        CHECK_FALSE(f.store->trade(trade, f.writer, stale));
+
+        static thread_local detail::WritePhase fault;
+        fault = phase;
+        detail::set_write_fault_hook([](detail::WritePhase at) noexcept { return at == fault; });
+        const auto result = f.store->trade(trade, f.writer, f.peer_writer);
+        detail::set_write_fault_hook(nullptr);
+        REQUIRE_FALSE(result);
+        CHECK(result.error().code == ErrorCode::io_failure);
+        f.reopen();
+        const bool committed = phase == detail::WritePhase::after_commit;
+        const Inventory after{f.owner, 3, 2, 2, {{0, 1, rations, 4, 10}, {1, 2, sword, 1, 1}}};
+        const Inventory peer_after{f.peer, 3, 2, 2, {{0, 2, rations, 2, 10}}};
+        CHECK(f.read() == (committed ? after : before));
+        CHECK(f.other() == (committed ? peer_after : peer_before));
+        CHECK(f.exchange(trade) == TradeResult{Status::committed, committed});
+        bad = trade;
+        ++bad.first.item.count;
+        CHECK_FALSE(f.store->trade(bad, f.writer, f.peer_writer));
+        CHECK_FALSE(f.store->trade(trade, f.writer, stale));
+        CHECK(f.read() == after);
+        CHECK(f.other() == peer_after);
+    }
 }
 
 TEST_CASE("inventory commit uncertainty resolves to one durable grant", "[storage-inventory]") {

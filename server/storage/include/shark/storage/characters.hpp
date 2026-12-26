@@ -20,11 +20,20 @@ struct RuntimeTicket {
 enum class RuntimeDelivery { pending, ready, timed_out, fenced, reconciliation_required };
 using RuntimeValue =
     std::variant<CharacterRecord, TransferResult, RegionOwnership, RegionTransferResult,
-                 std::vector<RegionTransferResult>, InventoryResult>;
+                 std::vector<RegionTransferResult>, InventoryResult, TradeResult>;
 struct RuntimeSaveRequest {
     std::uint64_t expected_revision;
     CharacterState state;
     bool operator==(const RuntimeSaveRequest&) const = default;
+};
+// The enclosing ticket holds the first participant's session, entity and writer.
+// Both sides retain the original admission context across reconnect and handoff.
+struct RuntimeTrade {
+    TradeRequest request;
+    RegionWriter second_writer;
+    net::SessionSnapshot second_session;
+    EntityReference second_entity;
+    bool operator==(const RuntimeTrade&) const = default;
 };
 struct RuntimeCompletion {
     RuntimeTicket ticket;
@@ -41,6 +50,9 @@ struct RuntimeCompletion {
     std::optional<RuntimeSaveRequest> save{};
     std::vector<RegionTransferRequest> region_transfers{};
     std::optional<InventoryRequest> inventory{};
+    std::optional<RuntimeTrade> trade{};
+    std::optional<net::SessionSnapshot> session{};
+    std::optional<EntityReference> entity{};
 };
 struct RuntimePendingCut {
     RuntimeTicket ticket;
@@ -56,6 +68,7 @@ struct RuntimePendingCut {
     std::optional<RuntimeSaveRequest> save{};
     std::vector<RegionTransferRequest> region_transfers{};
     std::optional<InventoryRequest> inventory{};
+    std::optional<RuntimeTrade> trade{};
 };
 struct RuntimeStats {
     std::size_t capacity;
@@ -228,6 +241,18 @@ class CharacterAuthority final {
     submit_inventory(net::TlsTransport& transport, const net::SessionEnvelope& authority,
                      Scene& scene, EntityHandle entity, const InventoryRequest& request,
                      MonotonicTime deadline, MonotonicTime now, const RegionWriter& writer);
+    // The trusted host has retained the other participant's confirmation for
+    // this exact offer revision. Recheck both live owners and spend only the
+    // final confirmation. One worker ticket occupies both accounts.
+    [[nodiscard]] Result<RuntimeTicket>
+    submit_trade(net::TlsTransport& first, net::TlsTransport& second,
+                 const net::SessionEnvelope& confirmation, Scene& scene, EntityHandle first_entity,
+                 EntityHandle second_entity, const TradeRequest& request, MonotonicTime deadline,
+                 MonotonicTime now, const RegionWriter& first_writer,
+                 const RegionWriter& second_writer);
+    // Trusted settlement even when both connections have gone away. No live
+    // recipients are checked here, so a settled result never grants delivery.
+    [[nodiscard]] Result<RuntimeCompletion> take_trade(RuntimeTicket ticket, MonotonicTime now);
     [[nodiscard]] Result<RuntimeStats> poll(MonotonicTime now);
     [[nodiscard]] Result<RuntimeStats> runtime_stats() const;
     // Rechecks live transport/session and the exact Scene EntityReference. Never

@@ -162,6 +162,13 @@ claimed.
 persisted writer. Use `submit_inventory` and `take_inventory` for bag requests.
 A take with the wrong operation kind leaves the original ticket available.
 
+[Trade](wayfarer-trade.md) uses two current grants and transports. The
+host checks each living participant with `trade_participant`. After both
+confirmations, `submit_trade` retains one route and the complete pair on
+the worker ticket. `take_trade` settles it for the host even after either
+connection closes. Only a separately authorized read can refresh a player's
+private bag.
+
 ## Persistent prepare, cut and commit
 
 The persistent profile allows one active handoff and at most eight retained

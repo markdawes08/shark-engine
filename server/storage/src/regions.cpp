@@ -149,6 +149,24 @@ void encode(CutEncoder& out, const storage::GrantItem& value) {
     out.value(value.count);
     out.value(value.limit);
 }
+void encode(CutEncoder& out, const storage::RuntimeTrade& trade) {
+    out.value(trade.request.id);
+    out.value(trade.request.revision);
+    for (const auto* offer : {&trade.request.first, &trade.request.second}) {
+        encode(out, offer->owner);
+        out.value(offer->sequence);
+        out.value(offer->expected_revision);
+        out.value(offer->stack);
+        encode(out, offer->item);
+    }
+    encode(out, trade.second_writer);
+    out.value(trade.second_session);
+    out.value(trade.second_entity);
+}
+void encode(CutEncoder& out, const storage::TradeResult& result) {
+    out.value(result.status);
+    out.value(result.replayed);
+}
 void encode(CutEncoder& out, const storage::SplitStack& value) {
     out.value(value.source);
     out.value(value.destination_slot);
@@ -249,6 +267,7 @@ void encode(CutEncoder& out, const storage::RuntimePendingCut& value) {
     out.value(value.deadline);
     optional(out, value.transfer, [&](const auto& request) { encode(out, request); });
     optional(out, value.inventory, [&](const auto& request) { encode(out, request); });
+    optional(out, value.trade, [&](const auto& trade) { encode(out, trade); });
     optional(out, value.writer, [&](const auto& writer) { encode(out, writer); });
     optional(out, value.region_transfer, [&](const auto& request) { encode(out, request); });
     out.value(static_cast<std::uint64_t>(value.region_transfers.size()));
@@ -278,7 +297,7 @@ void encode(CutEncoder& out, const RegionGrant& value) {
 }
 ContentDigest fingerprint(RegionCut& cut, const RegionHandoff& handoff) {
     CutEncoder out;
-    out.value(std::uint32_t{6});
+    out.value(std::uint32_t{7});
     out.value(handoff.id);
     encode(out, handoff.source);
     out.value(handoff.destination);
@@ -632,8 +651,12 @@ struct RegionWorld::Impl {
         clock(now);
         const auto& actor = lookup(grant);
         static_cast<void>(authorize(actor, authority, transport, now));
-        if (kind == RegionDurableKind::inventory && (!actor.attached || !actor.writer))
+        if (kind != RegionDurableKind::transfer && (!actor.attached || !actor.writer))
             fail("Inventory requires an attached actor with a persistent regional writer");
+        if (kind == RegionDurableKind::trade &&
+            (!live(actor, active()) ||
+             require_value(authority.entry_writer(actor.character)) != *actor.writer))
+            fail("Trade requires a living participant and a settled writer");
         return actor;
     }
     template <class Submit>
@@ -1376,6 +1399,56 @@ RegionWorld::take_inventory(const RegionGrant& grant, storage::CharacterAuthorit
                                    ticket, now);
     });
 }
+Result<TradeParticipant> RegionWorld::trade_participant(TradePeer peer,
+                                                        storage::CharacterAuthority& authority,
+                                                        MonotonicTime now) {
+    return boundary<TradeParticipant>("server.regions.trade.participant", [&] {
+        const auto& actor = impl_->durable_actor(RegionDurableKind::trade, peer.grant, authority,
+                                                 peer.transport, now);
+        return TradeParticipant{{actor.writer->store, actor.session.account, actor.character},
+                                actor.session.session,
+                                actor.session.ownership_epoch,
+                                actor.binding.target};
+    });
+}
+
+Result<storage::RuntimeTicket> RegionWorld::submit_trade(TradePeer first, TradePeer second,
+                                                         storage::CharacterAuthority& authority,
+                                                         const net::SessionEnvelope& confirmation,
+                                                         const storage::TradeRequest& request,
+                                                         MonotonicTime deadline,
+                                                         MonotonicTime now) {
+    return boundary<storage::RuntimeTicket>("server.regions.trade.submit", [&] {
+        return impl_->submit_durable(
+            RegionDurableKind::trade, first.grant, authority, first.transport, now,
+            [&](const auto& a) {
+                const auto& b = impl_->durable_actor(RegionDurableKind::trade, second.grant,
+                                                     authority, second.transport, now);
+                return authority.submit_trade(first.transport, second.transport, confirmation,
+                                              impl_->scene, a.entity.handle, b.entity.handle,
+                                              request, deadline, now, *a.writer, *b.writer);
+            });
+    });
+}
+
+Result<storage::RuntimeCompletion> RegionWorld::take_trade(storage::CharacterAuthority& authority,
+                                                           storage::RuntimeTicket ticket,
+                                                           MonotonicTime now) {
+    return boundary<storage::RuntimeCompletion>("server.regions.trade.take", [&] {
+        impl_->clock(now);
+        impl_->owner_authority(authority);
+        const auto route = std::ranges::find_if(impl_->pending, [&](const auto& slot) {
+            return slot && slot->kind == RegionDurableKind::trade && slot->ticket == ticket;
+        });
+        if (route == impl_->pending.end())
+            fail("Trade ticket does not belong to this regional owner");
+        auto completion = require_value(authority.take_trade(ticket, now));
+        if (completion.outcome)
+            route->reset();
+        return completion;
+    });
+}
+
 Result<RegionWorldStats> RegionWorld::stats() const {
     return boundary<RegionWorldStats>("server.regions.stats", [&] {
         if (impl_->owner != std::this_thread::get_id())

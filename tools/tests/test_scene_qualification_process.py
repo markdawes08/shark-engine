@@ -73,6 +73,11 @@ LUA_CASES = {
     'lua.input.action': 'featureworld.input-actions',
 }
 GAMEPLAY_SURFACES = {
+    'wayfarer.trade.open': 'shark.wayfarer.trade',
+    'wayfarer.trade.offer': 'shark.wayfarer.trade',
+    'wayfarer.trade.confirm': 'shark.wayfarer.trade',
+    'wayfarer.trade.cancel': 'shark.wayfarer.trade',
+    'wayfarer.trade.take': 'shark.wayfarer.trade',
     'server.regions.npc.events': 'shark.wayfarer.quests',
     'wayfarer.quest.accept': 'shark.wayfarer.quests',
     'wayfarer.quest.credit': 'shark.wayfarer.quests',
@@ -184,7 +189,8 @@ def audit(manifest, cpu, gpu, registered, declared):
     # These tests share CMake target guards with the respective profile markers.
     # A disabled target still needs its literal CTest declaration below.
     server_tests = {'shark.server.movement', 'shark.server.combat', 'shark.server.gameplay-lifecycle',
-                    'shark.wayfarer.entry', 'shark.wayfarer.quests', 'shark.storage.characters',
+                    'shark.wayfarer.entry', 'shark.wayfarer.quests', 'shark.wayfarer.trade',
+                    'shark.storage.characters',
                     'shark.wayfarer.inventory', 'shark.storage.inventory', 'shark.wayfarer.equipment'}
     other_profile = {}
     if 'shark.storage.store' not in registered:

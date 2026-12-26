@@ -31,6 +31,12 @@ Full capacity rejects explicitly. Existing synchronous storage calls are blockin
 maintenance and reject while results remain retained. Session operations can
 continue while healthy; no second session registry is introduced.
 
+For [trade](wayfarer-trade.md), `submit_trade` reserves both accounts on one
+ticket and admits the final confirmation. `take_trade` returns the original
+pair to the trusted owner without requiring live connections. Drain even
+after a timeout or disconnect. After recovery, use the same immutable pair
+and both current writers. Never retry one side independently.
+
 Each accepted submission returns `(RuntimeId, sequence)`. The owner incarnation
 is a fresh UUID and the ticket sequence never wraps. These ephemeral tickets are
 distinct from durable economic operation IDs and cannot authorize a retry.

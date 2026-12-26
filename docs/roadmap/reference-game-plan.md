@@ -13,7 +13,7 @@ service. Keep player input separate from those development commands.
 | [M07c](../handoffs/M07c-wayfarer-inventory.md) | [Durable inventory](../wayfarer-inventory.md) with 16 slots, catalog grants, stacking, split and merge. Full bags and stale revisions retain their original rejection on retry. |
 | [M07d](../handoffs/M07d-wayfarer-equipment.md) | [Equip and unequip owned gear](../wayfarer-equipment.md), apply server combat modifiers and replicate visual choices through CharacterAppearance. |
 | [M07e](../handoffs/M07e-wayfarer-quests.md) | [NPC combat and quest loot](../wayfarer-quests.md) with enemy respawn, durable progress and one-time rewards across handoff, retries and reconnect. |
-| M07f | Two-player trade with offer revisions, both confirmations and one atomic exchange. Resolve disconnects and uncertain outcomes from the original transaction. |
+| [M07f](../handoffs/M07f-wayfarer-trade.md) | [Two-player trade](../wayfarer-trade.md) with revised offers, two confirmations and atomic settlement. Both inventories retain the original exchange for recovery. |
 | M07g | Party membership, visibility during handoff and bounded authenticated chat with flood handling. |
 | M07h | Connected HUD for health, targets, actions, quest progress and recovery. Distinguish prediction, pending commands and confirmed results. Keep the world running while UI owns input. |
 | M07i | Inventory, equipment, trade, party and chat controls. Show durable results, rejection and recovery, with keyboard and text focus. |

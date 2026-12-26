@@ -51,6 +51,11 @@ struct FencedInventory {
     InventoryRequest request;
     RegionWriter writer;
 };
+struct FencedTrade {
+    TradeRequest request;
+    RegionWriter first_writer;
+    RegionWriter second_writer;
+};
 struct ClaimRegion {
     net::CharacterId character;
     WorldEntityId entity;
@@ -84,12 +89,12 @@ using StoreCommand =
                  RevokeCertificate, ReadRoster, ReadCharacter, CreateCharacter, SaveCharacter,
                  InitializeEconomy, ReadEconomy, ReadOperationStream, TransferRequest,
                  FencedTransfer, ClaimRegion, ReadRegionalState, RegionTransferRequest,
-                 CommitRegions, FencedInventory>;
+                 CommitRegions, FencedInventory, FencedTrade>;
 using StoreValue =
     std::variant<std::monostate, StoreMetadata, DurableRegistry, AccountRecord, CharacterRoster,
                  CharacterRecord, EconomyRecord, OperationStream, TransferResult, RegionOwnership,
                  std::optional<RegionalState>, RegionTransferResult,
-                 std::vector<RegionTransferResult>, InventoryResult>;
+                 std::vector<RegionTransferResult>, InventoryResult, TradeResult>;
 using StoreResult = Result<StoreValue>;
 [[nodiscard]] StoreResult execute_store(Store& store, const StoreCommand& command);
 

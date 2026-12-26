@@ -54,14 +54,22 @@ native interactive checks to [BL-20D-UI-01](docs/backlog.md#deferred-items) and
 authorized 20e; unperformed checks remain NOT_RUN and full REQ-20 stays NOT_RUN.
 Preserve prior evidence and failures.
 
-**Current handoff: [M07e, Wayfarer quests](docs/handoffs/M07e-wayfarer-quests.md).**
+**Current handoff: [M07f, Wayfarer trade](docs/handoffs/M07f-wayfarer-trade.md).**
+Follow [ADR 0095](docs/architecture/0095-wayfarer-trade.md) and the
+[trade contract](docs/wayfarer-trade.md). Bind both approvals to one offer
+revision and both actual sessions and lives. Reserve both accounts on one
+ticket. Preserve both writers, exact requests and paired receipts through
+handoff or reconnect. Never retry an uncertain exchange with new bag
+sequences. Collect results on the host and authorize each private read.
+M07g adds party membership, visibility through handoff and bounded authenticated
+chat. Full REQ-M07 remains NOT_RUN. Manual UI and audible checks remain paused.
+
+The [M07e handoff](docs/handoffs/M07e-wayfarer-quests.md) remains applicable.
 Follow [ADR 0094](docs/architecture/0094-wayfarer-quests.md) and the
 [quest contract](docs/wayfarer-quests.md). Capture only the regional owner's
 committed giver interactions and lethal strikes. Keep the original accepted
 rule and enemy life while earlier bag operations settle. Preserve prepared
-requests, claimed flags and inventory v1/v2/v3 reads. M07f adds atomic
-two-player trade. Full REQ-M07 remains NOT_RUN. Manual UI and audible checks
-remain paused.
+requests, claimed flags and inventory v1/v2/v3 reads alongside v4.
 
 The [M07d handoff](docs/handoffs/M07d-wayfarer-equipment.md) remains applicable.
 Follow [ADR 0093](docs/architecture/0093-wayfarer-equipment.md) and the
@@ -770,7 +778,7 @@ allocation boundary.
 | EngineCore | Shared scene/math/timing/networking and CPU contracts; no presentation/authoring dependencies |
 | EngineClient / Engine | Client presentation; Engine is the client composition interface |
 | SharkWayfarer | Game definitions, entry and visual equipment protocols and client state using only Core |
-| SharkWayfarerServer | Authenticated entry, inventory, equipment replication and combat rules using SharkWayfarer and EngineStorage |
+| SharkWayfarerServer | Authenticated entry, inventory, equipment, combat rules, quests and trading using SharkWayfarer and EngineStorage |
 | EngineTools | CPU authoring and imports using Core, with private Wayfarer validation, independently buildable without Client or Editor |
 | Editor | Tools and Client; adapters use shared authoring services |
 | Runtime | Engine only; no Editor, Tools, ImGui/ImGuizmo, source parsers/decoders or offline shader compiler |

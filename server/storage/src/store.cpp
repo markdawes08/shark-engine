@@ -1326,7 +1326,8 @@ Result<Inventories> read_inventories(const Connection& connection, const StoreMe
                 }))
                 return connection.invalid("Missing inventory ownership or invalid payload");
             auto ledger = detail::decode_inventory({metadata.id, owner->account, character},
-                                                   {payload, static_cast<std::size_t>(size)});
+                                                   {payload, static_cast<std::size_t>(size)},
+                                                   registry.characters);
             if (!ledger)
                 return ledger.error();
             result.push_back(std::move(ledger).value());
@@ -1334,6 +1335,8 @@ Result<Inventories> read_inventories(const Connection& connection, const StoreMe
         });
     if (!read)
         return read.error();
+    if (auto valid = detail::validate_trades(result); !valid)
+        return valid.error();
     return result;
 }
 
@@ -1815,6 +1818,45 @@ struct Store::Impl {
             inventories.push_back(std::move(candidate));
         else
             *row = std::move(candidate);
+    }
+
+    void publish(std::array<detail::InventoryLedger, 2>& pair) noexcept {
+        publish(pair[0]);
+        publish(pair[1]);
+    }
+
+    Result<detail::InventoryLedger> checked_inventory(const InventoryOwner& owner,
+                                                      const RegionWriter& writer) {
+        const auto active = account(owner.account);
+        if (owner.store != metadata.id || active == records.accounts.end() || active->revoked ||
+            std::ranges::none_of(records.characters, [&](const auto& row) {
+                return row.account == owner.account && row.character == owner.character &&
+                       row.entity == writer.entity;
+            }))
+            return reject("Inventory requires an active account and its owned character");
+        if (auto valid = check_writer_sql(owner.character, writer); !valid)
+            return valid.error();
+
+        const auto row = inventory(owner.character);
+        return row == inventories.end() ? detail::InventoryLedger{Inventory{owner}} : *row;
+    }
+
+    Result<void> write_inventory(const RegionWriter& writer, const std::string& character,
+                                 std::span<const std::byte> bytes) {
+        if (auto valid = check_writer_sql(writer.character, writer); !valid)
+            return valid.error();
+        const bool create = inventory(writer.character) == inventories.end();
+        const auto* sql = create ? "INSERT INTO shark_inventories VALUES(?1,?2)"
+                                 : "UPDATE shark_inventories SET payload=?2 WHERE character_id=?1";
+        return change(*connection, sql, [&](Statement& statement) -> Result<void> {
+            if (auto bound = bind_text(*connection, statement, 1, character); !bound)
+                return bound.error();
+            const auto code = sqlite3_bind_blob(statement.value, 2, bytes.data(),
+                                                static_cast<int>(bytes.size()), SQLITE_STATIC);
+            if (code != SQLITE_OK)
+                return connection->error(code);
+            return {};
+        });
     }
 
     // Re-read the persisted writer from this transaction, rather than treating
@@ -2713,43 +2755,78 @@ Result<InventoryResult> Store::inventory(const InventoryRequest& request,
                                          const RegionWriter& writer) {
     if (auto checked = impl_->guard("storage.inventory"); !checked)
         return checked.error();
-    const auto& owner = request.owner;
-    const auto account = impl_->account(owner.account);
-    if (owner.store != impl_->metadata.id || account == impl_->records.accounts.end() ||
-        account->revoked || std::ranges::none_of(impl_->records.characters, [&](const auto& row) {
-            return row.account == owner.account && row.character == owner.character &&
-                   row.entity == writer.entity;
-        }))
-        return impl_->reject("Inventory requires an active account and its owned character");
-    if (auto valid = impl_->check_writer_sql(owner.character, writer); !valid)
-        return valid.error();
-
-    const auto row = impl_->inventory(owner.character);
-    const bool create = row == impl_->inventories.end();
-    auto candidate = create ? detail::InventoryLedger{Inventory{owner}} : *row;
+    auto checked = impl_->checked_inventory(request.owner, writer);
+    if (!checked)
+        return checked.error();
+    auto& candidate = checked.value();
     auto result = candidate.apply(request);
     if (!result || result.value().replayed || result.value().status == InventoryStatus::observed)
         return result;
     const auto bytes = detail::encode_inventory(candidate);
     if (!bytes)
         return bytes.error();
-    auto& connection = *impl_->connection;
-    const auto character = owner.character.value().to_string();
-    auto written = impl_->write(candidate, [&]() -> Result<void> {
-        if (auto valid = impl_->check_writer_sql(owner.character, writer); !valid)
-            return valid.error();
-        const auto* sql = create ? "INSERT INTO shark_inventories VALUES(?1,?2)"
-                                 : "UPDATE shark_inventories SET payload=?2 WHERE character_id=?1";
-        return change(connection, sql, [&](Statement& statement) -> Result<void> {
-            if (auto bound = bind_text(connection, statement, 1, character); !bound)
-                return bound.error();
-            const auto code =
-                sqlite3_bind_blob(statement.value, 2, bytes.value().data(),
-                                  static_cast<int>(bytes.value().size()), SQLITE_STATIC);
-            if (code != SQLITE_OK)
-                return connection.error(code);
-            return {};
-        });
+    const auto character = writer.character.value().to_string();
+    auto written = impl_->write(
+        candidate, [&] { return impl_->write_inventory(writer, character, bytes.value()); });
+    if (!written)
+        return written.error();
+    return result;
+}
+
+Result<void> validate_trade_request(const TradeRequest& request) {
+    const auto valid = [](const TradeOffer& offer) {
+        return offer.sequence && offer.sequence <= maximum_durable_revision &&
+               offer.expected_revision && offer.expected_revision <= maximum_durable_revision &&
+               offer.stack && offer.stack <= maximum_durable_revision && offer.item.count &&
+               offer.item.count <= offer.item.limit && offer.item.limit <= maximum_stack_units;
+    };
+    const auto& first = request.first.owner;
+    const auto& second = request.second.owner;
+    if (!request.revision || request.revision > maximum_durable_revision ||
+        first.store != second.store || first.account == second.account ||
+        first.character == second.character || !valid(request.first) || !valid(request.second) ||
+        (request.first.item.item == request.second.item.item &&
+         request.first.item.limit != request.second.item.limit))
+        return Error{ErrorCode::invalid_argument,
+                     "Invalid two-player inventory exchange",
+                     {.operation = "storage.trade.validate"}};
+    return {};
+}
+
+Result<TradeResult> Store::trade(const TradeRequest& request, const RegionWriter& first,
+                                 const RegionWriter& second) {
+    if (auto checked = impl_->guard("storage.trade"); !checked)
+        return checked.error();
+    if (auto valid = validate_trade_request(request); !valid)
+        return valid.error();
+    auto a = impl_->checked_inventory(request.first.owner, first);
+    if (!a)
+        return a.error();
+    auto b = impl_->checked_inventory(request.second.owner, second);
+    if (!b)
+        return b.error();
+    std::array pair{std::move(a).value(), std::move(b).value()};
+    auto result = detail::exchange(pair[0], pair[1], request);
+    if (!result || result.value().replayed)
+        return result;
+
+    // Serialize both complete candidates before BEGIN. A stale second writer
+    // or failed second update must roll back the first row as well.
+    const auto left = detail::encode_inventory(pair[0]);
+    if (!left)
+        return left.error();
+    const auto right = detail::encode_inventory(pair[1]);
+    if (!right)
+        return right.error();
+    const auto first_id = first.character.value().to_string();
+    const auto second_id = second.character.value().to_string();
+    auto written = impl_->write(pair, [&]() -> Result<void> {
+        if (auto changed = impl_->write_inventory(first, first_id, left.value()); !changed)
+            return changed.error();
+        if (injected(detail::WritePhase::after_source_debit))
+            return failure(ErrorCode::io_failure, "storage.trade",
+                           "Injected failure between inventory writes", impl_->connection->path);
+        return impl_->write_inventory(second, second_id, right.value());
     });
     if (!written)
         return written.error();

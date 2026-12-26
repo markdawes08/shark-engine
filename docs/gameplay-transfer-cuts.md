@@ -115,6 +115,10 @@ observed result with its historical stack references.
 M07e version 6 includes [quest](wayfarer-quests.md) rules, credit, claims,
 progress and committed events. It captures NPC roles, spawn settings and
 combat lives, including a dead enemy's deadline without a live native body.
+M07f version 7 covers the submitted [trade](wayfarer-trade.md), including
+both original sessions, entities, writers, offer revision, inventory
+sequences, exact stacks and quantities, and any terminal status. Each trade
+uses one completion route. Unsubmitted offers belong to the game host.
 
 ## Commit and recovery boundary
 

@@ -19,6 +19,8 @@ split and merge, plus schema 5 migration and retry coverage.
 server combat power and replicated weapon and armor choices.
 [M07e](../handoffs/M07e-wayfarer-quests.md) connects [NPC combat and quests](../wayfarer-quests.md)
 to durable progress, one-time loot and reconnect recovery.
+[M07f](../handoffs/M07f-wayfarer-trade.md) adds [two-player trade](../wayfarer-trade.md)
+with revised offers, two approvals and atomic settlement through handoff.
 Full REQ-M07 remains NOT_RUN pending the
 [remaining checkpoints](../roadmap/reference-game-plan.md).
 

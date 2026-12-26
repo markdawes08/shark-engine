@@ -107,7 +107,19 @@ struct RegionNpcCut {
     Transform spawn;
     double radius;
 };
-enum class RegionDurableKind { transfer, inventory };
+// Caller-owned connections are borrowed for one synchronous call only.
+struct TradePeer {
+    RegionGrant grant;
+    net::TlsTransport& transport;
+};
+struct TradeParticipant {
+    storage::InventoryOwner owner;
+    net::SessionId session;
+    std::uint64_t epoch;
+    net::CombatTargetId life;
+    bool operator==(const TradeParticipant&) const = default;
+};
+enum class RegionDurableKind { transfer, inventory, trade };
 struct RegionDurableRouteCut {
     storage::RuntimeTicket ticket;
     WorldEntityId entity;
@@ -247,6 +259,17 @@ class RegionWorld final {
     [[nodiscard]] Result<storage::RuntimeCompletion>
     take_inventory(const RegionGrant& grant, storage::CharacterAuthority& authority,
                    net::TlsTransport& transport, storage::RuntimeTicket ticket, MonotonicTime now);
+    // Trusted game host only. Both participants must have confirmed the
+    // same immutable request before submit. A ticket settles without peers.
+    [[nodiscard]] Result<TradeParticipant>
+    trade_participant(TradePeer peer, storage::CharacterAuthority& authority, MonotonicTime now);
+    [[nodiscard]] Result<storage::RuntimeTicket>
+    submit_trade(TradePeer first, TradePeer second, storage::CharacterAuthority& authority,
+                 const net::SessionEnvelope& confirmation, const storage::TradeRequest& request,
+                 MonotonicTime deadline, MonotonicTime now);
+    [[nodiscard]] Result<storage::RuntimeCompletion>
+    take_trade(storage::CharacterAuthority& authority, storage::RuntimeTicket ticket,
+               MonotonicTime now);
     [[nodiscard]] Result<RegionWorldStats> stats() const;
     [[nodiscard]] Result<storage::RegionWriter> current_writer(const RegionGrant& grant) const;
     // One active handoff; at most eight exact terminal receipts are retained.

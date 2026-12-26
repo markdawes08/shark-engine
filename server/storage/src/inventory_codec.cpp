@@ -18,7 +18,7 @@ static_assert(1 + 3 * 36 + 2 * bag_bytes + 1 + inventory_history * receipt_bytes
               maximum_inventory_bytes);
 
 // Version 3 packs UUIDs into 16 bytes and verifies the replayed bag by digest.
-// The largest receipt starts a quest. A checkpoint can hold all 16 quests,
+// A checkpoint can hold all 16 quests,
 // each with its own resolved reward and last credited life.
 constexpr std::size_t rule_bytes = 4 * 16 + 1 + 2 + 2;
 constexpr std::size_t checkpoint_bytes = 25 + inventory_slots * (1 + 8 + 16 + 2 + 2) + 8 +
@@ -29,21 +29,32 @@ static_assert(1 + 3 * 16 + checkpoint_bytes + 1 + inventory_history * (8 + 8 + 1
                   2 * 32 <=
               maximum_inventory_bytes);
 
+// Version 4 stores a complete paired request per journal. The row header
+// identifies this owner. The peer character identifies its immutable account
+// in the same store. Two independent verdicts determine one terminal status.
+constexpr std::size_t offer_bytes = 8 + 8 + 8 + 16 + 2 + 2;
+constexpr std::size_t trade_bytes = 1 + 16 + 8 + 16 + 2 * offer_bytes + 2;
+static_assert(1 + 3 * 16 + checkpoint_bytes + 1 + inventory_history * trade_bytes + 2 * 32 <=
+              maximum_inventory_bytes);
+
 unsigned payload_version(const InventoryLedger& ledger) {
+    unsigned version = ledger.base.equipment_revision != 1 ? 2U : 1U;
     if (!ledger.base.quests.empty())
-        return 3;
-    bool equipment = ledger.base.equipment_revision != 1;
+        version = 3;
     for (const auto& row : ledger.receipts) {
-        const auto& action = row.request.action;
+        const auto* request = std::get_if<InventoryRequest>(&row.operation);
+        if (!request)
+            return 4;
+        const auto& action = request->action;
         if (std::holds_alternative<StartQuest>(action) ||
             std::holds_alternative<CreditDefeat>(action) ||
             std::holds_alternative<ClaimQuest>(action))
-            return 3;
+            version = 3;
         if (std::holds_alternative<EquipStack>(action) ||
             std::holds_alternative<UnequipStack>(action))
-            equipment = true;
+            version = std::max(version, 2U);
     }
-    return equipment ? 2U : 1U;
+    return version;
 }
 
 struct Writer {
@@ -54,7 +65,7 @@ struct Writer {
             bytes.push_back(static_cast<std::byte>((value >> (8 * --width)) & 255));
     }
     void identity(const StableId& value) {
-        if (version == 3) {
+        if (version >= 3) {
             bytes.insert(bytes.end(), value.bytes().begin(), value.bytes().end());
             return;
         }
@@ -94,7 +105,7 @@ struct Writer {
                     number((*slot)->power, 1);
             }
         }
-        if (version == 3) {
+        if (version >= 3) {
             number(value.quests.size(), 1);
             for (const auto& progress : value.quests) {
                 rule(progress.rule);
@@ -104,6 +115,28 @@ struct Writer {
                 number(progress.claimed, 1);
             }
         }
+    }
+    void trade(const TradeRecord& value, const InventoryOwner& owner) {
+        const auto& request = value.request;
+        const bool first = request.first.owner == owner;
+        const auto& local = first ? request.first : request.second;
+        const auto& peer = first ? request.second : request.first;
+        number(local.sequence, 8);
+        number(local.expected_revision, 8);
+        number(first ? 9 : 10, 1);
+        id(request.id);
+        number(request.revision, 8);
+        id(peer.owner.character);
+        number(peer.sequence, 8);
+        number(peer.expected_revision, 8);
+        for (const auto* offer : {&local, &peer}) {
+            number(offer->stack, 8);
+            id(offer->item.item);
+            number(offer->item.count, 2);
+            number(offer->item.limit, 2);
+        }
+        number(static_cast<std::uint8_t>(value.first_status), 1);
+        number(static_cast<std::uint8_t>(value.second_status), 1);
     }
     void operation(const InventoryRequest& request) {
         number(request.sequence, 8);
@@ -178,7 +211,7 @@ struct Reader {
     }
     template <typename T> T id() {
         std::array<char, 36> text{};
-        if (version == 3) {
+        if (version >= 3) {
             // Keep UUIDv4 and variant checks in StableId::parse for every version.
             constexpr char digits[] = "0123456789abcdef";
             std::size_t pos = 0;
@@ -240,7 +273,7 @@ struct Reader {
         }
         std::uint64_t quest_edits = 0;
         std::uint64_t rewards = 0;
-        if (version == 3) {
+        if (version >= 3) {
             const auto count = number(1);
             if (count > maximum_quests)
                 throw Malformed{};
@@ -261,8 +294,9 @@ struct Reader {
                 rewards += claimed;
             }
         }
-        // A claim creates at most one new stack. Other grants can create a
-        // full bag. Quest starts and credits can advance even an empty bag.
+        // A claim or trade creates at most one new stack. All operations
+        // except a grant create fewer than a bag's worth of stack IDs.
+        // A committed trade always receives a positive quantity.
         const auto other_ids = result.last_stack - std::min(rewards, result.last_stack);
         const auto minimum_grants = (other_ids + inventory_slots - 1) / inventory_slots;
         if ((!size && (rewards || result.revision != 1 + quest_edits)) ||
@@ -271,10 +305,29 @@ struct Reader {
             throw Malformed{};
         return result;
     }
-    InventoryRequest request(InventoryOwner owner) {
-        const auto sequence = number(8);
-        const auto revision = number(8);
-        const auto kind = number(1);
+    TradeRecord trade(InventoryOwner owner, std::span<const CharacterRecord> characters,
+                      std::uint64_t sequence, std::uint64_t revision, bool first) {
+        const auto trade_id = id<TradeId>();
+        const auto offer_revision = number(8);
+        const auto character = id<net::CharacterId>();
+        const auto found = std::ranges::find(characters, character, &CharacterRecord::character);
+        if (found == characters.end())
+            throw Malformed{};
+        const auto peer_sequence = number(8);
+        const auto peer_revision = number(8);
+        const TradeOffer local{
+            owner, sequence, revision, number(8), {id<ItemDefinitionId>(), units(), units()}};
+        const TradeOffer peer{{owner.store, found->account, character},
+                              peer_sequence,
+                              peer_revision,
+                              number(8),
+                              {id<ItemDefinitionId>(), units(), units()}};
+        return {{trade_id, offer_revision, first ? local : peer, first ? peer : local},
+                static_cast<InventoryStatus>(number(1)),
+                static_cast<InventoryStatus>(number(1))};
+    }
+    InventoryRequest request(InventoryOwner owner, std::uint64_t sequence, std::uint64_t revision,
+                             std::uint64_t kind) {
         if ((kind > 3 && version == 1) || (kind > 5 && version == 2))
             throw Malformed{};
         switch (kind) {
@@ -318,10 +371,14 @@ Result<Bytes> encode_inventory(const InventoryLedger& ledger) {
     out.bag(ledger.base);
     out.number(ledger.receipts.size(), 1);
     for (const auto& row : ledger.receipts) {
-        out.operation(row.request);
-        out.number(static_cast<std::uint8_t>(row.result.status), 1);
+        if (const auto* trade = std::get_if<TradeRecord>(&row.operation)) {
+            out.trade(*trade, ledger.base.owner);
+        } else {
+            out.operation(std::get<InventoryRequest>(row.operation));
+            out.number(static_cast<std::uint8_t>(row.result.status), 1);
+        }
     }
-    if (out.version == 3) {
+    if (out.version >= 3) {
         const auto current = bag_digest(ledger.current());
         if (!current)
             return current.error();
@@ -337,7 +394,8 @@ Result<Bytes> encode_inventory(const InventoryLedger& ledger) {
     return std::move(out.bytes);
 }
 
-Result<InventoryLedger> decode_inventory(InventoryOwner owner, View bytes) {
+Result<InventoryLedger> decode_inventory(InventoryOwner owner, View bytes,
+                                         std::span<const CharacterRecord> characters) {
     try {
         constexpr auto suffix = ContentDigest{}.bytes.size();
         if (bytes.size() <= suffix || bytes.size() > maximum_inventory_bytes)
@@ -348,7 +406,7 @@ Result<InventoryLedger> decode_inventory(InventoryOwner owner, View bytes) {
             return digest.error();
         in.version = static_cast<unsigned>(in.number(1));
         if (!std::ranges::equal(digest.value().bytes, bytes.last(suffix)) || in.version < 1 ||
-            in.version > 3 || in.id<StoreId>() != owner.store ||
+            in.version > 4 || in.id<StoreId>() != owner.store ||
             in.id<net::AccountId>() != owner.account ||
             in.id<net::CharacterId>() != owner.character)
             throw Malformed{};
@@ -358,12 +416,23 @@ Result<InventoryLedger> decode_inventory(InventoryOwner owner, View bytes) {
             (count < inventory_history && ledger.base.high_watermark))
             throw Malformed{};
         for (std::uint64_t i = 0; i < count; ++i) {
-            const auto applied = ledger.apply(in.request(owner));
+            const auto sequence = in.number(8);
+            const auto revision = in.number(8);
+            const auto kind = in.number(1);
+            if (in.version == 4 && (kind == 9 || kind == 10)) {
+                if (!ledger.replay_trade(
+                        in.trade(owner, characters, sequence, revision, kind == 9)))
+                    throw Malformed{};
+                continue;
+            }
+            const auto applied = ledger.apply(in.request(owner, sequence, revision, kind));
             if (!applied || applied.value().replayed ||
                 static_cast<std::uint8_t>(applied.value().status) != in.number(1))
                 throw Malformed{};
         }
-        if (in.version == 3) {
+        if (in.version == 4 && payload_version(ledger) != 4)
+            throw Malformed{};
+        if (in.version >= 3) {
             const auto current = bag_digest(ledger.current());
             if (!current)
                 return current.error();

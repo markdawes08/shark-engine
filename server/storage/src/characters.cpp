@@ -97,6 +97,7 @@ struct CharacterAuthority::Impl {
         std::optional<RuntimeSaveRequest> save{};
         std::vector<RegionTransferRequest> region_transfers{};
         std::optional<InventoryRequest> inventory{};
+        std::optional<RuntimeTrade> trade{};
 
         bool controls(const auto& matches) const {
             return control && ((claim && matches(claim->character)) ||
@@ -326,6 +327,31 @@ struct CharacterAuthority::Impl {
     Result<RuntimeTicket> submit(net::TlsTransport& transport, const net::SessionEnvelope& envelope,
                                  Scene& scene, EntityHandle entity, detail::StoreCommand command,
                                  MonotonicTime deadline, MonotonicTime now);
+    bool gameplay_pending(net::AccountId account) const {
+        return std::ranges::any_of(pending, [&](const auto& slot) {
+            return slot && !slot->control &&
+                   ((slot->session && slot->session->account == account) ||
+                    (slot->trade && slot->trade->second_session.account == account));
+        });
+    }
+    // submission_preflight reserved capacity on this same owner thread.
+    Result<RuntimeTicket> enqueue(Pending&& candidate, detail::StoreCommand&& command,
+                                  MonotonicTime now) {
+        const auto position =
+            std::find_if(pending.begin(), pending.end(), [](const auto& slot) { return !slot; });
+        const auto index = static_cast<std::size_t>(position - pending.begin());
+        const auto ticket = candidate.ticket;
+        last_time = now;
+        last_ticket = ticket.sequence;
+        position->emplace(std::move(candidate));
+        if (auto submitted = worker->submit({index, ticket.sequence}, std::move(command));
+            !submitted) {
+            position->reset();
+            faulted = true;
+            return submitted.error();
+        }
+        return ticket;
+    }
     const RegionOwnership* region_owner(net::CharacterId character) const {
         const auto found =
             std::find_if(region_owners.begin(), region_owners.end(),
@@ -494,7 +520,7 @@ Result<std::vector<RuntimePendingCut>> CharacterAuthority::runtime_pending() con
             result.push_back({slot->ticket, slot->session, slot->entity, slot->deadline,
                               slot->transfer, slot->writer, slot->region_transfer, slot->control,
                               slot->timed_out, slot->outcome, slot->save, slot->region_transfers,
-                              slot->inventory});
+                              slot->inventory, slot->trade});
     return result;
 }
 
@@ -532,24 +558,13 @@ Result<RuntimeTicket> CharacterAuthority::Impl::submit_control(
         if (slot && slot->controls(overlaps))
             return rejected(operation, "Account already has a retained regional control");
     }
-    const auto position =
-        std::find_if(pending.begin(), pending.end(), [](const auto& slot) { return !slot; });
-    const auto index = static_cast<std::size_t>(position - pending.begin());
     const RuntimeTicket ticket{*runtime_id, last_ticket + 1};
     Pending candidate{ticket, std::nullopt, std::nullopt, deadline, std::nullopt, std::nullopt};
     candidate.control = true;
     candidate.claim = claim;
     candidate.region_transfer = transfer;
     candidate.region_transfers = std::move(transfers);
-    last_time = now;
-    last_ticket = ticket.sequence;
-    position->emplace(std::move(candidate));
-    if (auto submitted = worker->submit({index, ticket.sequence}, std::move(command)); !submitted) {
-        position->reset();
-        faulted = true;
-        return submitted.error();
-    }
-    return ticket;
+    return enqueue(std::move(candidate), std::move(command), now);
 }
 
 Result<RuntimeTicket> CharacterAuthority::submit_region_claim(net::CharacterId character,
@@ -1027,17 +1042,11 @@ Result<RuntimeTicket> CharacterAuthority::Impl::submit(net::TlsTransport& transp
     auto session = current(transport, envelope, now, operation, false);
     if (!session)
         return session.error();
-    if (std::any_of(pending.begin(), pending.end(), [&](const auto& slot) {
-            return slot && !slot->control && slot->session &&
-                   slot->session->account == session.value().account;
-        }))
+    if (gameplay_pending(session.value().account))
         return rejected(operation, "Account already has a retained runtime operation");
     auto reference = binding(scene, entity, session.value());
     if (!reference)
         return reference.error();
-    const auto position =
-        std::find_if(pending.begin(), pending.end(), [](const auto& slot) { return !slot; });
-    const auto index = static_cast<std::size_t>(position - pending.begin());
     const RuntimeTicket ticket{*runtime_id, last_ticket + 1};
     Pending candidate{ticket,   session.value(), std::move(reference).value(),
                       deadline, std::nullopt,    std::nullopt};
@@ -1072,16 +1081,7 @@ Result<RuntimeTicket> CharacterAuthority::Impl::submit(net::TlsTransport& transp
     auto admitted = sessions->apply(transport, net::HeartbeatRequest{envelope}, now);
     if (!admitted)
         return admitted.error();
-    last_time = now;
-    last_ticket = ticket.sequence;
-    position->emplace(std::move(candidate));
-    auto accepted = worker->submit({index, ticket.sequence}, std::move(command));
-    if (!accepted) {
-        position->reset();
-        faulted = true;
-        return accepted.error();
-    }
-    return ticket;
+    return enqueue(std::move(candidate), std::move(command), now);
 }
 
 Result<RuntimeTicket>
@@ -1135,6 +1135,71 @@ Result<RuntimeTicket> CharacterAuthority::submit_inventory(
                          detail::FencedInventory{request, writer}, deadline, now);
 }
 
+Result<RuntimeTicket> CharacterAuthority::submit_trade(
+    net::TlsTransport& first, net::TlsTransport& second, const net::SessionEnvelope& confirmation,
+    Scene& scene, EntityHandle first_entity, EntityHandle second_entity,
+    const TradeRequest& request, MonotonicTime deadline, MonotonicTime now,
+    const RegionWriter& first_writer, const RegionWriter& second_writer) {
+    constexpr auto operation = "storage.runtime.trade";
+    if (auto checked = impl_->check(operation); !checked)
+        return checked.error();
+    if (auto valid = validate_trade_request(request); !valid)
+        return valid.error();
+    if (auto checked = impl_->submission_preflight(deadline, now); !checked)
+        return checked.error();
+    const bool confirms_first = confirmation.character == request.first.owner.character;
+    if (!confirms_first && confirmation.character != request.second.owner.character)
+        return rejected(operation, "Confirmation must belong to a trade participant");
+
+    struct Participant {
+        net::SessionSnapshot session;
+        EntityReference entity;
+    };
+    const auto participant = [&](net::TlsTransport& transport, EntityHandle entity,
+                                 const InventoryOwner& owner,
+                                 const RegionWriter& writer) -> Result<Participant> {
+        auto live = owner.character == confirmation.character
+                        ? impl_->current(transport, confirmation, now, operation, false)
+                        : impl_->sessions->current(transport, now);
+        if (!live)
+            return live.error();
+        const auto& session = live.value();
+        if (!session.active || !session.ready || owner.store != impl_->expected_store ||
+            owner.account != session.account || owner.character != session.character)
+            return rejected(operation, "Trade requires both ready inventory owners");
+        if (impl_->gameplay_pending(owner.account) || impl_->ownership_pending(owner.character))
+            return rejected(operation, "Trade requires both accounts and writers to be settled");
+        auto reference = impl_->binding(scene, entity, session);
+        if (!reference)
+            return reference.error();
+        if (auto valid = impl_->writer_check(
+                owner.character, std::get<WorldEntityId>(reference.value().identity), writer);
+            !valid)
+            return valid.error();
+        return Participant{session, std::move(reference).value()};
+    };
+    auto a = participant(first, first_entity, request.first.owner, first_writer);
+    if (!a)
+        return a.error();
+    auto b = participant(second, second_entity, request.second.owner, second_writer);
+    if (!b)
+        return b.error();
+
+    // No borrowed transport or Scene access crosses the worker boundary.
+    detail::StoreCommand command = detail::FencedTrade{request, first_writer, second_writer};
+    auto admitted = impl_->sessions->apply(confirms_first ? first : second,
+                                           net::HeartbeatRequest{confirmation}, now);
+    if (!admitted)
+        return admitted.error();
+    (confirms_first ? a : b).value().session = admitted.value();
+    const RuntimeTicket ticket{*impl_->runtime_id, impl_->last_ticket + 1};
+    Impl::Pending candidate{ticket,   a.value().session, a.value().entity,
+                            deadline, std::nullopt,      std::nullopt};
+    candidate.writer = first_writer;
+    candidate.trade = RuntimeTrade{request, second_writer, b.value().session, b.value().entity};
+    return impl_->enqueue(std::move(candidate), std::move(command), now);
+}
+
 Result<RuntimeStats> CharacterAuthority::poll(MonotonicTime now) {
     constexpr auto operation = "storage.runtime.poll";
     if (auto checked = impl_->owner(operation); !checked)
@@ -1172,6 +1237,10 @@ Result<RuntimeStats> CharacterAuthority::poll(MonotonicTime now) {
                        inventory->snapshot.owner == slot.inventory->owner) {
                 impl_->publish_equipment(*inventory);
                 slot.outcome.emplace(RuntimeValue{std::move(*inventory)});
+            } else if (auto* trade = std::get_if<TradeResult>(&result.value());
+                       trade && slot.trade) {
+                // Equipped stacks never participate in an exchange.
+                slot.outcome.emplace(RuntimeValue{*trade});
             } else if (auto* claimed = std::get_if<RegionOwnership>(&result.value());
                        claimed && slot.control && slot.claim) {
                 impl_->publish_owner(*claimed);
@@ -1262,6 +1331,8 @@ Result<RuntimeCompletion> CharacterAuthority::take(RuntimeTicket ticket,
                      [&](const auto& slot) { return slot && slot->ticket == ticket; });
     if (position == impl_->pending.end())
         return rejected(operation, "Runtime ticket is not retained");
+    if ((**position).trade)
+        return rejected(operation, "Bilateral trades require take_trade");
     if ((**position).control || !(**position).session || !(**position).entity)
         return rejected(operation, "Regional controls require take_region");
     if (auto result = poll(now); !result)
@@ -1278,6 +1349,8 @@ Result<RuntimeCompletion> CharacterAuthority::take(RuntimeTicket ticket,
     completion.writer = slot.writer;
     completion.save = slot.save;
     completion.inventory = slot.inventory;
+    completion.session = slot.session;
+    completion.entity = slot.entity;
     if (!slot.outcome)
         return completion;
     auto live = impl_->sessions->current(transport, now);
@@ -1299,6 +1372,40 @@ Result<RuntimeCompletion> CharacterAuthority::take(RuntimeTicket ticket,
     // Settlement is a trusted owner result even when its player/scene delivery
     // is fenced or late. Retain it for explicit reconciliation, never publish it
     // to gameplay merely because a durable operation completed.
+    completion.outcome = std::move(slot.outcome);
+    position->reset();
+    return completion;
+}
+
+Result<RuntimeCompletion> CharacterAuthority::take_trade(RuntimeTicket ticket, MonotonicTime now) {
+    constexpr auto operation = "storage.runtime.trade_take";
+    if (auto checked = impl_->owner(operation); !checked)
+        return checked.error();
+    if (!impl_->runtime_id || ticket.owner != *impl_->runtime_id || ticket.sequence == 0)
+        return rejected(operation, "Unknown trade owner or ticket");
+    const auto position =
+        std::find_if(impl_->pending.begin(), impl_->pending.end(),
+                     [&](const auto& slot) { return slot && slot->ticket == ticket; });
+    if (position == impl_->pending.end() || !(**position).trade)
+        return rejected(operation, "Ticket is not a retained trade");
+    if (auto observed = poll(now); !observed)
+        return observed.error();
+    auto& slot = **position;
+    RuntimeCompletion completion{
+        ticket, slot.timed_out ? RuntimeDelivery::timed_out : RuntimeDelivery::pending,
+        std::nullopt, std::nullopt};
+    completion.writer = slot.writer;
+    completion.session = slot.session;
+    completion.entity = slot.entity;
+    completion.trade = slot.trade;
+    if (!slot.outcome)
+        return completion;
+    // Recovery must be able to drain this ticket after either participant
+    // disconnects. A trusted settlement cannot authorize delivery to a player.
+    if (!slot.timed_out)
+        completion.delivery = !*slot.outcome && needs_reconciliation(slot.outcome->error())
+                                  ? RuntimeDelivery::reconciliation_required
+                                  : RuntimeDelivery::fenced;
     completion.outcome = std::move(slot.outcome);
     position->reset();
     return completion;

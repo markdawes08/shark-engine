@@ -83,10 +83,15 @@ Wayfarer content, UI or authoring APIs.
 The [private payload codec](../server/storage/src/inventory_codec.cpp) uses
 v1 for ordinary bags and v2 for [equipment history](wayfarer-equipment.md#compatibility).
 Both use canonical UUID text. [Version 3](architecture/0094-wayfarer-quests.md)
-covers any retained quest state or requests. It uses 16-byte UUIDs. All
+covers quest state or requests. V4 adds [trade receipts](wayfarer-trade.md)
+while any remain in the journal. V3 and v4 use 16-byte UUIDs. All
 versions hold the store, account and character IDs, a base inventory, up to
 eight ordered requests and statuses, and a SHA-256 checksum. V1 and v2 store
-the complete latest bag. V3 stores its digest and reconstructs it on replay.
+the complete latest bag. V3 and v4 store its digest and reconstruct it on replay.
+V4 includes the complete ordered trade and both independent statuses. The
+peer character resolves to its immutable account in the same store. Verify
+both entries agree wherever the peer sequence is still retained. Each trade
+uses 131 bytes per journal and the largest complete payload is 3,070 bytes.
 The checksum detects corruption. Authority comes from session and writer checks.
 The 3,072-byte cap fits the existing SQLite row bound.
 
