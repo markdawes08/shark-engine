@@ -1,0 +1,61 @@
+{
+  "format": "shark.scene",
+  "schema_version": 1,
+  "project_id": "24ab0000-0000-4000-8000-000000000001",
+  "scene_id": "24ab0000-0000-4000-8000-000000000003",
+  "world_origin": {
+    "world_id": "24ab0000-0000-4000-8000-000000000002",
+    "cell": [1234567890, -7, 42],
+    "offset": [0.125, 1023.875, 0]
+  },
+  "entities": [
+    {
+      "entity_id": "24ab0000-0000-4000-8000-000000000004",
+      "parent": null,
+      "components": {
+        "shark.name": {"schema_version": 1, "value": "Listener"},
+        "shark.transform": {"schema_version": 1, "translation": [0, 0, 5], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1]},
+        "shark.camera": {"schema_version": 1, "projection": "perspective", "vertical_fov_radians": 1.0471975511965976, "orthographic_height": 10, "near_clip": 0.1, "far_clip": 1000},
+        "shark.audio_listener": {"schema_version": 1}
+      },
+      "extras": {}
+    },
+    {
+      "entity_id": "24ab0000-0000-4000-8000-000000000005",
+      "parent": null,
+      "components": {
+        "shark.name": {"schema_version": 1, "value": "Waypoint beacon"},
+        "shark.transform": {"schema_version": 1, "translation": [0, 0, 0], "rotation": [0, 0, 0.3826834323650898, 0.9238795325112867], "scale": [0.9, 0.9, 0.9]},
+        "shark.mesh_renderer": {"schema_version": 1, "asset_id": "00000000-0000-4000-8000-000000000013", "mesh_index": 0, "visible": true},
+        "shark.audio_source": {
+          "schema_version": 1, "clip": "24ab0000-0000-4000-8000-00000000000a",
+          "volume": 0.5, "spatial": true, "min_distance": 1, "max_distance": 9,
+          "play_on_start": true, "looping": true
+        }
+      },
+      "extras": {}
+    },
+    {
+      "entity_id": "24ab0000-0000-4000-8000-000000000006",
+      "parent": "24ab0000-0000-4000-8000-000000000004",
+      "components": {
+        "shark.name": {"schema_version": 1, "value": "Local reply"},
+        "shark.transform": {"schema_version": 1, "translation": [0, 0, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1]},
+        "shark.audio_source": {"schema_version": 1, "clip": "24ab0000-0000-4000-8000-00000000000a", "spatial": false},
+        "shark.script": {"schema_version": 1, "source": "scripts/beacon.lua"}
+      },
+      "extras": {}
+    },
+    {
+      "entity_id": "24ab0000-0000-4000-8000-000000000007",
+      "parent": null,
+      "components": {
+        "shark.name": {"schema_version": 1, "value": "Beacon plinth"},
+        "shark.transform": {"schema_version": 1, "translation": [0, -1.1, 0], "rotation": [0, 0, 0, 1], "scale": [1.6, 0.35, 1.6]},
+        "shark.mesh_renderer": {"schema_version": 1, "asset_id": "00000000-0000-4000-8000-000000000013", "mesh_index": 0, "visible": true}
+      },
+      "extras": {}
+    }
+  ],
+  "extras": {"fixture": "FeatureWorld Audio"}
+}

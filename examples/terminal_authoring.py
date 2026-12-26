@@ -190,13 +190,13 @@ def metadata(asset, kind, settings, dependencies):
             "dependencies": dependencies}
 
 
-def refresh(author):
+def refresh(author, sidecars=SIDECARS):
     revision = author.call("asset.catalog.status")["revision"]
-    return author.call("asset.catalog.refresh", {"expected_revision": revision, "sidecars": SIDECARS})
+    return author.call("asset.catalog.refresh", {"expected_revision": revision, "sidecars": sidecars})
 
 
-def import_triangle(author):
-    request = {"asset_id": IDS["mesh"], "target": TARGET,
+def import_asset(author, asset_id, target):
+    request = {"asset_id": asset_id, "target": target,
                "expected_catalog": author.call("asset.catalog.status")["revision"],
                "expected_cache": author.call("asset.cache.status")["revision"]}
     job = author.call("asset.jobs.submit", request)["job_id"]
@@ -286,7 +286,7 @@ def run_example(args, summary):
             publication(result["publication"])
             author.call("asset.metadata.release", {"revision": result["revision"]})
         refresh(author)
-        summary["imports"] = {"initial": import_triangle(author)}
+        summary["imports"] = {"initial": import_asset(author, IDS["mesh"], TARGET)}
 
         # The first job has been taken. Deliberately edit copied source and its
         # settings, refresh the complete catalog, then import the new exact input.
@@ -301,7 +301,7 @@ def run_example(args, summary):
         publication(changed["publication"])
         author.call("asset.metadata.release", {"revision": changed["revision"]})
         refresh(author)
-        summary["imports"]["modified"] = import_triangle(author)
+        summary["imports"]["modified"] = import_asset(author, IDS["mesh"], TARGET)
         require(summary["imports"]["initial"]["outcome"]["summary"]["root_key"] !=
                 summary["imports"]["modified"]["outcome"]["summary"]["root_key"],
                 "Edited asset did not produce a distinct import key")

@@ -5,6 +5,9 @@ client Lua. Editor, SharkAuthor and Runtime use the same offline mixer.
 Windows Editor Play and packaged Runtime also send each completed block to
 [the default playback device](audio-output.md). SharkAuthor stays silent.
 
+For a saved scene with an imported clip, see the
+[FeatureWorld beacon and terminal example](audio-acceptance.md).
+
 ## Try a sound
 
 1. [Import a client clip](audio-clips.md) for the target used by Play or

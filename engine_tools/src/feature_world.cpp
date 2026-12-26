@@ -1,5 +1,7 @@
 #include "shark/tools/feature_world.hpp"
 
+#include "shark/client/offline_audio.hpp"
+#include "shark/client/scene_audio.hpp"
 #include "shark/input_actions.hpp"
 #include "shark/offline_simulation.hpp"
 #include "shark/physics.hpp"
@@ -27,6 +29,7 @@
 #include <condition_variable>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <mutex>
 #include <nlohmann/json.hpp>
 #include <numbers>
@@ -36,7 +39,7 @@
 namespace shark::tools {
 namespace {
 namespace fs = std::filesystem;
-constexpr std::array<std::string_view, 23> case_ids{
+constexpr std::array<std::string_view, 25> case_ids{
     "featureworld.components",       "featureworld.commands",
     "featureworld.batches-history",  "featureworld.retries",
     "featureworld.persistence",      "featureworld.asset-identity",
@@ -48,7 +51,8 @@ constexpr std::array<std::string_view, 23> case_ids{
     "featureworld.client-export",    "featureworld.rigid-bodies",
     "featureworld.prefab-instances", "featureworld.script-spawning",
     "featureworld.prefab-workflows", "featureworld.play-lifecycle",
-    "featureworld.input-actions"};
+    "featureworld.input-actions",    "featureworld.audio-spatial",
+    "featureworld.script-audio"};
 
 // Short circuit only inside trusted native cases. Public failures remain Results
 // with their original operation/entity/path context, including sticky assertions.
@@ -2986,6 +2990,122 @@ end
     require(context, idle && !idle->held && !idle->released, "Release leaked into the next tick");
     unchanged(context, before);
 }
+
+void audio_spatial(SceneRunContext& context) {
+    const auto before = take(context.owner().capture());
+    auto loaded = take(LoadedPreparedScene::load(
+        take(prepare_scene(context.owner(), before.revision)), take(PreparedAssets::create())));
+    auto& scene = loaded->scene();
+    const auto listener = take(scene.find(root()));
+    const auto parent = take(scene.find(branch()));
+    const auto source = take(scene.find(leaf()));
+    const auto clip = id<AssetId>('d');
+    take(scene.set_audio_listener(listener, AudioListener{}));
+    take(scene.set_audio_source(source, AudioSource{clip, 1, true, true, 1, 9, true, true}));
+    const auto pcm = take(prepare_audio_clip({48000, 2, {.5F, -.25F, -.5F, .25F}}));
+    std::array clips{client::SceneAudioClip{clip, take(client::AudioSound::load(pcm))}};
+    const std::weak_ptr lifetime = clips.front().sound;
+    auto player = take(client::SceneAudio::create());
+    const RenderOrigin origin{{10, 0, 0}, 1, loaded->world_origin()};
+    const auto check = [&](float left, float right) {
+        const auto stats = take(scene.stats());
+        take(player->update(scene, {stats.instance, stats.revision}, clips, origin));
+        const auto& sources = player->frame().sources;
+        require(context,
+                sources.size() == 1 && sources.front().entity == source &&
+                    sources.front().voice.has_value(),
+                "Expected one active waypoint sound", leaf());
+        std::array<float, 2> frame{};
+        require(context,
+                player->render(frame) == client::AudioRenderStatus::ok &&
+                    frame == std::array{left, right},
+                "Waypoint stereo samples disagree with distance or loop position", leaf());
+        return *sources.front().voice;
+    };
+    // The saved root is at 10 m. Branch and leaf add 2 and 3 m, halfway through the fade.
+    const auto voice = check(.25F, -.125F);
+    require(context, player->frame().listener == listener, "Camera listener missing", root());
+    take(scene.set_transform(parent, translated(-3)));
+    check(-.5F, .25F);
+    take(scene.set_transform(parent, translated(8)));
+    check(0.F, 0.F);
+    take(scene.set_transform(parent, translated(-3)));
+    require(context, check(-.5F, .25F) == voice, "Silent travel restarted the waypoint", leaf());
+
+    clips.front().sound.reset();
+    loaded.reset();
+    require(context,
+            !lifetime.expired() &&
+                take(player->status(voice)).state == client::AudioVoiceState::playing,
+            "Active voice lost its independent clip ownership");
+    take(player->close());
+    require(context, lifetime.expired() && player->frame().sources.empty(),
+            "Unloaded waypoint retained its voice or sound");
+    unchanged(context, before);
+}
+
+void script_audio(SceneRunContext& context) {
+    const auto before = take(context.owner().capture());
+    auto loaded = take(LoadedPreparedScene::load(
+        take(prepare_scene(context.owner(), before.revision)), take(PreparedAssets::create())));
+    auto& scene = loaded->scene();
+    const auto cube = take(scene.find(other()));
+    const auto clip = id<AssetId>('d');
+    take(scene.set_audio_source(cube, AudioSource{.clip = clip, .spatial = false}));
+    take(scene.set_script(cube, Script{"scripts/sound.lua", true}));
+    const std::array scripts{ScriptSourceSnapshot{"scripts/sound.lua", R"lua(
+        function on_fixed_update()
+            local use = shark.input.action("primary")
+            local jump = shark.input.action("jump")
+            if use.pressed then
+                shark.audio.set_volume(0.5)
+                shark.audio.set_looping(true)
+                shark.audio.play()
+            end
+            if jump.pressed then shark.audio.pause() end
+            if jump.released then shark.audio.resume() end
+            if use.released then shark.audio.stop() end
+        end
+    )lua"}};
+    const std::array clips{
+        PreparedAudioClip{clip, take(prepare_audio_clip({48000, 1, {.5F, -.25F, -.125F}}))}};
+    struct Capture final : PlayAudioOutput {
+        std::size_t blocks{}, resets{};
+        std::array<float, 2> first{};
+        void submit(std::span<const float> stereo) noexcept override {
+            if (stereo.size() == 1600) {
+                ++blocks;
+                first = {stereo[0], stereo[1]};
+            }
+        }
+        void reset() noexcept override {
+            ++resets;
+        }
+    } output;
+    auto play = take(client::start_client_simulation(std::move(loaded), scripts, clips, &output));
+    auto input = take(InputActions::create(default_play_actions));
+    const auto step = [&](ActionEvent event, float first, PlayAudioStats expected) {
+        const auto tick = input.next_tick();
+        const auto report =
+            take(play.simulation->step(take(input.inject(tick, std::array{event}))));
+        require(context, !report.error && play.audio && *play.audio == expected,
+                "Input-driven Lua voice state or peak differed", other());
+        require(context, output.blocks == tick + 1 && output.first == std::array{first, first},
+                "Input-driven sound lost its sample position", other());
+    };
+    step({"primary", ActionEdge::press}, .25F, {800, 1, 0, 1, 0, .25F, false});
+    step({"jump", ActionEdge::press}, 0.F, {1600, 1, 0, 0, 1, 0.F, false});
+    // One 800-frame block advances two positions into the three-frame loop.
+    step({"jump", ActionEdge::release}, -.0625F, {2400, 1, 0, 1, 0, .25F, false});
+    step({"primary", ActionEdge::release}, 0.F, {3200, 1, 0, 0, 0, 0.F, false});
+    step({"primary", ActionEdge::press}, .25F, {4000, 1, 0, 1, 0, .25F, false});
+    const auto stopped = play.simulation->stop();
+    require(context,
+            !stopped.error && stopped.scripts.errors.empty() && stopped.scripts_closed &&
+                stopped.physics_closed && stopped.scene_closed && output.resets == 1,
+            "Scripted sound did not release during play teardown");
+    unchanged(context, before);
+}
 } // namespace
 
 std::span<const std::string_view> feature_world_case_ids() noexcept {
@@ -3077,6 +3197,12 @@ std::vector<SceneRunCase> feature_world_cases(const fs::path& scratch_parent) {
                         break;
                     case 22:
                         input_actions(context);
+                        break;
+                    case 23:
+                        audio_spatial(context);
+                        break;
+                    case 24:
+                        script_audio(context);
                         break;
                     default:
                         break;

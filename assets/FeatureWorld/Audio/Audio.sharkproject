@@ -1,0 +1,15 @@
+{
+  "format": "shark.project",
+  "schema_version": 1,
+  "project_id": "24ab0000-0000-4000-8000-000000000001",
+  "world_id": "24ab0000-0000-4000-8000-000000000002",
+  "name": "FeatureWorld Beacon",
+  "startup_scene": "24ab0000-0000-4000-8000-000000000003",
+  "scenes": [
+    {
+      "scene_id": "24ab0000-0000-4000-8000-000000000003",
+      "path": "scenes/Audio.sharkscene"
+    }
+  ],
+  "extras": {}
+}

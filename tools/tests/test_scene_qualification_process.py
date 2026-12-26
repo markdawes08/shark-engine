@@ -136,6 +136,7 @@ FEATUREWORLD_CASES = [
     'featureworld.scene-extraction', 'featureworld.client-export',
     'featureworld.rigid-bodies', 'featureworld.prefab-instances', 'featureworld.script-spawning',
     'featureworld.prefab-workflows', 'featureworld.play-lifecycle', 'featureworld.input-actions',
+    'featureworld.audio-spatial', 'featureworld.script-audio',
 ]
 
 
@@ -204,7 +205,10 @@ def audit(manifest, cpu, gpu, registered, declared):
                 check(mapped, 'Exercised surface lost its FeatureWorld mapping: ' + entry['id'])
                 covered.update(mapped)
             if entry['id'] in SCENE_CASES:
-                check(mapped == [SCENE_CASES[entry['id']]], 'Scene case drift: ' + entry['id'])
+                expected = [SCENE_CASES[entry['id']]]
+                if entry['id'] in {'component.audio-source', 'component.audio-listener'}:
+                    expected.append('featureworld.audio-spatial')
+                check(mapped == expected, 'Scene case drift: ' + entry['id'])
             if entry['id'] in PLAY_SURFACES:
                 check(mapped == ['featureworld.play-lifecycle']
                       and {'shark.tools.featureworld', 'shark.tools.featureworld-process',
@@ -216,7 +220,10 @@ def audit(manifest, cpu, gpu, registered, declared):
                 case = LUA_CASES[entry['id']]
                 owner = ('shark.core.runtime-spawning' if case == 'featureworld.script-spawning'
                          else 'shark.core.script-runtime')
-                check(mapped == [case] and {owner, 'shark.tools.featureworld-process'} <= set(tests),
+                expected = [case]
+                if entry['id'].startswith('lua.audio.'):
+                    expected.append('featureworld.script-audio')
+                check(mapped == expected and {owner, 'shark.tools.featureworld-process'} <= set(tests),
                       'Lua binding exercise drift: ' + entry['id'])
                 covered.update(mapped)
             if entry['id'] == 'lua.combat-rule':

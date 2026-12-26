@@ -18,10 +18,11 @@ with packaged audio. [24e](../handoffs/24e-combat-audio.md) plays
 [local sounds](../combat-audio.md) for committed combat outcomes across
 regional handoffs. [24f](../handoffs/24f-audio-output.md) connects
 [Windows playback](../audio-output.md) and checks endpoint recovery.
-The listener did not hear the repeat tone. Audible checks are paused
-under [BL-24F-AUDIO-01](../backlog.md#deferred-items).
-Full REQ-24 stays NOT_RUN pending the
-[remaining audio checkpoints](../roadmap/audio-plan.md).
+[24g](../handoffs/24g-audio-acceptance.md) adds the
+[FeatureWorld beacon](../audio-acceptance.md), terminal example, repeated
+play and relocated package checks. The listener did not hear the 24f repeat.
+Full REQ-24 stays NOT_RUN for
+[paused listening and UI checks](../backlog.md#deferred-items).
 
 [23a](../handoffs/23a-input-actions.md) adds [named actions](../input-actions.md)
 and a FeatureWorld replay case. [23b](../handoffs/23b-play-input.md) connects
@@ -217,7 +218,7 @@ lifetime cases retain their evidence under the
 [REQ-13](../handoffs/13e-runtime-scenes.md) and [REQ-12](../handoffs/12e-gltf-qualification.md)
 remain complete under current-machine scope and approved amendments.
 
-[FeatureWorld](../featureworld.md) has 23 native cases and four saved entity
+[FeatureWorld](../featureworld.md) has 25 native cases and four baseline entity
 IDs. The [qualification fixture](../featureworld-qualification.md) checks
 component, command and Lua mappings against the executable catalog. External
 fixtures cover connected gameplay, terminal processes, GPU work and exports.

@@ -3,7 +3,13 @@
 24c exercises [source and listener](scene-audio.md) edits, persistence and
 undo on a separate copy in `featureworld.components`. The saved scene stays
 unchanged. 24d checks six Lua controls and their ordered delivery to the
-client host on a prepared copy. Audible examples follow in 24g.
+client host on a prepared copy.
+
+24g adds [the beacon project and silent terminal example](audio-acceptance.md).
+The two native cases `featureworld.audio-spatial` and `featureworld.script-audio`
+use small, exact sample sequences on prepared copies of the baseline.
+The companion project exercises the saved WAV, spatial source, client script,
+repeated play and export through the same engine services.
 
 23a adds [named input](input-actions.md). The case records and replays four
 fixed ticks against a prepared copy of the saved scene. In 23b a client script
@@ -103,7 +109,7 @@ owner causes explicit failure. Copy the two source files to a writable project
 root when testing from a read-only checkout. Run from any current directory by
 passing explicit paths. There is no compiled-in checkout or fixture location.
 
-`--case featureworld` selects all 23 cases in catalog order. Each concrete ID
+`--case featureworld` selects all 25 cases in catalog order. Each concrete ID
 also selects one case. Supply `--workspace EXISTING_DIRECTORY` for the suite
 and for individual cases that write scratch data. These include persistence,
 asset identity, imports, jobs, the asset pipeline, render components, client

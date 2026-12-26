@@ -102,6 +102,36 @@ void write_words(const fs::path& path, std::span<const std::uint32_t> words) {
     REQUIRE(file);
 }
 
+void stage_project(const fs::path& root, ProjectFiles& files, const ProjectPath& path,
+                   const ProjectDocument& project, AuthoredEntityId eye,
+                   std::optional<ProjectPath> audio) {
+    const auto source = root / "project";
+    auto loaded = take(files.load_scene(project, project.startup_scene));
+    auto catalog = take(AssetCatalog::create(files, project.project));
+    AudioAssetImporter importer;
+    const std::array<AssetImporter*, 1> registry{&importer};
+    auto imports = take(AssetImports::open(files, *catalog, project.project, registry));
+    const AssetTargetProfile target{"development", AssetAudience::client};
+    if (audio) {
+        const auto clip = take(files.read_asset_metadata(*audio)).source.document.asset;
+        const auto revision = take(catalog->refresh(std::array{*audio}, take(catalog->revision())));
+        const auto cache = take(imports->revision());
+        auto captured = take(imports->prepare(clip, target, revision, cache));
+        take(imports->publish(std::move(captured), revision, cache));
+    }
+    auto candidate =
+        take(prepare_client_export(*loaded.owner, *catalog, *imports,
+                                   {eye, take(loaded.owner->status()).revision,
+                                    take(catalog->revision()), take(imports->revision()), target}));
+    write_words(root / "vs.spv", test::shaders::scene_vs_words);
+    write_words(root / "ps.spv", test::shaders::scene_ps_words);
+    const auto stage =
+        take(stage_client_export(candidate, {files, path, project, *catalog}, source,
+                                 root / "vs.spv", root / "ps.spv", root / "package"));
+    take(validate_client_export(candidate, *loaded.owner, *catalog, *imports));
+    take(validate_export_content_stage(stage, files));
+}
+
 void stage_game(const fs::path& root, AuthoredEntityId eye, AuthoredEntityId actor,
                 bool with_audio = false) {
     const auto source = root / "project";
@@ -140,12 +170,7 @@ void stage_game(const fs::path& root, AuthoredEntityId eye, AuthoredEntityId act
                                       AssetAudience::client, R"({"api_version":1})"},
                                      {}));
 
-    auto loaded = take(files->load_scene(project, scene));
-    auto catalog = take(AssetCatalog::create(*files, project.project));
-    AudioAssetImporter importer;
-    const std::array<AssetImporter*, 1> registry{&importer};
-    auto imports = take(AssetImports::open(*files, *catalog, project.project, registry));
-    const AssetTargetProfile target{"development", AssetAudience::client};
+    std::optional<ProjectPath> audio;
     if (with_audio) {
         // Original RIFF/WAVE, mono PCM16, two source frames at +0.5 and -0.5.
         constexpr std::array<std::uint32_t, 12> wave{
@@ -158,23 +183,9 @@ void stage_game(const fs::path& root, AuthoredEntityId eye, AuthoredEntityId act
                                          {project.project, clip, "audio", "Shark parity fixture",
                                           "MIT", "shark.audio", AssetAudience::client, "{}"},
                                          {}));
-        const auto revision =
-            take(catalog->refresh(std::array{sidecar}, take(catalog->revision())));
-        const auto cache = take(imports->revision());
-        auto captured = take(imports->prepare(clip, target, revision, cache));
-        take(imports->publish(std::move(captured), revision, cache));
+        audio = sidecar;
     }
-    auto candidate =
-        take(prepare_client_export(*loaded.owner, *catalog, *imports,
-                                   {eye, take(loaded.owner->status()).revision,
-                                    take(catalog->revision()), take(imports->revision()), target}));
-    write_words(root / "vs.spv", test::shaders::scene_vs_words);
-    write_words(root / "ps.spv", test::shaders::scene_ps_words);
-    const auto stage =
-        take(stage_client_export(candidate, {*files, path, project, *catalog}, source,
-                                 root / "vs.spv", root / "ps.spv", root / "package"));
-    take(validate_client_export(candidate, *loaded.owner, *catalog, *imports));
-    take(validate_export_content_stage(stage, *files));
+    stage_project(root, *files, path, project, eye, audio);
 }
 
 struct Frame {
@@ -241,6 +252,96 @@ struct CapturedAudio final : PlayAudioOutput {
         ++resets;
     }
 };
+
+TEST_CASE("FeatureWorld beacon survives export and repeated scene unload", "[editor-physics]") {
+    Scratch scratch;
+    const auto source = scratch.root / "project";
+    constexpr std::string_view sidecar = "assets/beacon.wav.sharkasset";
+    const AuthoredEntityId eye{take(StableId::parse("24ab0000-0000-4000-8000-000000000004"))};
+    for (const auto* path :
+         {"Audio.sharkproject", "scenes/Audio.sharkscene", "scripts/beacon.lua",
+          "scripts/beacon.lua.sharkasset", "assets/beacon.wav", sidecar.data()}) {
+        fs::create_directories((source / path).parent_path());
+        fs::copy_file(fs::path{"assets/FeatureWorld/Audio"} / path, source / path);
+    }
+    {
+        auto files = take(ProjectFiles::open(source));
+        const auto path = take(ProjectPath::parse("Audio.sharkproject"));
+        const auto project = take(files->read_project(path)).source.document;
+        stage_project(scratch.root, *files, path, project, eye, take(ProjectPath::parse(sidecar)));
+    }
+    CapturedAudio editor_output, runtime_output;
+    auto project = take(ProjectSession::create(source, "Audio.sharkproject", &editor_output));
+    take(project->refresh_asset_inventory(std::array{sidecar}));
+    PhysicsPanel play{*project};
+    const auto revision = project->state().revision;
+    const auto package = scratch.root / "package/bin" / prepared_startup_filename;
+    // The one-second PCM16 clip peaks at 12904 in its first 800 frames.
+    // The beacon at five meters has half gain, the local reply has no attenuation.
+    constexpr float peak = 12904.F / 32768.F;
+    const PlayAudioStats queued{0, 2, 1, 0, 0, 0.F, true};
+    for (std::size_t run = 0; run < 2; ++run) {
+        CAPTURE(run);
+        take(play.start(eye, revision, "development", 0ns));
+        take(play.pause(true, 0ns));
+        auto runtime = take(RuntimePlay::open(package, &runtime_output));
+        REQUIRE(runtime->startup().scripts);
+        REQUIRE(runtime->startup().audio);
+        REQUIRE(runtime->startup().audio->size() == 1);
+        REQUIRE(play.state().audio == queued);
+        REQUIRE(runtime->audio() == queued);
+        auto input = take(InputActions::create(default_play_actions));
+        for (std::size_t tick = 0; tick <= 60; ++tick) {
+            CAPTURE(tick);
+            std::string_view action;
+            switch (tick) {
+            case 29:
+            case 34:
+                action = "primary";
+                break;
+            case 30:
+            case 31:
+                action = "jump";
+                break;
+            case 33:
+                action = "interact";
+                break;
+            }
+            const std::array tap{ActionEvent{action, ActionEdge::press},
+                                 ActionEvent{action, ActionEdge::release}};
+            const auto events = std::span<const ActionEvent>{tap}.first(action.empty() ? 0 : 2);
+            take(play.step(0ns, events));
+            take(runtime->step(take(input.inject(tick, events))));
+            const auto audio = runtime->audio();
+            REQUIRE(play.state().audio == audio);
+            REQUIRE(editor_output.last == runtime_output.last);
+            CHECK(audio.frames == (tick + 1) * 800);
+            CHECK(audio.playing == (tick < 29 || tick == 30 || tick == 33 ? 1U : 2U));
+            CHECK(audio.paused == (tick == 30 ? 1U : 0U));
+            if (tick == 0 || tick == 60)
+                CHECK(audio.peak == peak * .25F);
+            if (tick == 29 || tick == 34)
+                CHECK(audio.peak == peak * .5F);
+            if (tick == 30 || tick == 33)
+                CHECK(audio.peak == 0.F);
+            if (tick == 31)
+                CHECK(audio.peak == 10526.F / 65536.F);
+        }
+        take(play.stop());
+        CHECK(play.state().audio == PlayAudioStats{});
+        if (run == 0) {
+            take(runtime->stop());
+            CHECK(runtime->audio() == PlayAudioStats{});
+        }
+        runtime.reset(); // Unload the second session with both voices still playing.
+        CHECK(editor_output.resets == run + 1);
+        CHECK(runtime_output.resets == run + 1);
+        CHECK(project->state().revision == revision);
+    }
+    CHECK(editor_output.invalid + runtime_output.invalid == 0);
+    CHECK(editor_output.blocks == 122);
+    CHECK(runtime_output.blocks == 122);
+}
 
 TEST_CASE("Lua sound controls mix the same frozen clip in Editor, Runtime and terminal",
           "[editor-physics]") {

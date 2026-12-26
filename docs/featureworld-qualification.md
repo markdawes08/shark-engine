@@ -99,7 +99,9 @@ the Editor, terminal, saved-world and two-client checks.
 
 23a maps Core action injection and replay to `featureworld.input-actions`.
 Client binding tests remain separate so the runner stays device independent.
-The fixture runs all 23 saved-world cases through the public supervisor, then
+24g adds [spatial and scripted playback](audio-acceptance.md) to the
+independent component and Lua inventories.
+The fixture runs all 25 saved-world cases through the public supervisor, then
 the intentional failing assertion through the same executable/result path. It
 compares stdout with create-only published results, native results and every
 artifact's bytes/hash. Failure remains exit 1 with the original case, phase,

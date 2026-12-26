@@ -1,0 +1,14 @@
+{
+  "format": "shark.asset",
+  "schema_version": 1,
+  "project_id": "24ab0000-0000-4000-8000-000000000001",
+  "asset_id": "24ab0000-0000-4000-8000-00000000000a",
+  "kind": "audio",
+  "importer": "shark.audio",
+  "audience": "client",
+  "origin": "Shark contributors, 2026. Original synthesized metallic impact with a quiet tail, mono PCM16 at 48000 Hz.",
+  "license": "MIT",
+  "dependencies": [],
+  "settings": {},
+  "extras": {}
+}

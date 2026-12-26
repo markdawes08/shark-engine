@@ -190,6 +190,25 @@ def check_workflow(report, output: Path, *, artifacts=frozenset()):
 
 
 class AuthoringWorkflowProcessTests(unittest.TestCase):
+    def test_featureworld_beacon_uses_the_silent_play_host(self):
+        with tempfile.TemporaryDirectory(prefix="shark-beacon-") as temporary:
+            project = Path(temporary) / "Beacon"
+            result = pipes.run_process([sys.executable, "-B", str(pipes.ROOT / "examples/featureworld_audio.py"),
+                                        "--author", str(pipes.ARGS.author), "--output", str(project)],
+                                       cwd=project.parent, timeout=40)
+            self.assertEqual(result.returncode, 0, asdict(result))
+            self.assertFalse(result.timed_out or result.cleanup_errors or result.stderr, asdict(result))
+            report = json.loads(result.stdout, object_pairs_hook=pipes.unique)
+            self.assertEqual(Path(report["project"]), project.resolve() / "Audio.sharkproject")
+            # PCM16 block peaks for the authored pulse. The reply resumes at its second block.
+            for name, tick, playing, paused, peak in (
+                    ("beacon", 1, 1, 0, 12904 / 131072), ("reply", 30, 2, 0, 12904 / 65536),
+                    ("pause", 31, 1, 1, 0), ("resume", 32, 2, 0, 10526 / 65536),
+                    ("stop", 33, 1, 0, 0)):
+                self.assertEqual(report["audio"][name], {
+                    "frames": str(tick * 800), "sources": 2, "listener": True, "queued": 0,
+                    "playing": playing, "paused": paused, "peak": peak}, name)
+
     def test_public_example_connects_import_edit_save_run_and_owner_handoff(self):
         with tempfile.TemporaryDirectory(prefix="shark-terminal-workflow-") as temporary:
             scratch = Path(temporary)

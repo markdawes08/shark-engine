@@ -1,0 +1,16 @@
+{
+  "format": "shark.asset",
+  "schema_version": 1,
+  "project_id": "24ab0000-0000-4000-8000-000000000001",
+  "asset_id": "24ab0000-0000-4000-8000-00000000000b",
+  "kind": "script",
+  "importer": "shark.lua",
+  "audience": "client",
+  "origin": "Shark contributors, 2026. FeatureWorld beacon response controls.",
+  "license": "MIT",
+  "dependencies": [],
+  "settings": {
+    "api_version": 1
+  },
+  "extras": {}
+}

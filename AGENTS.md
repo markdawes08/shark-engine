@@ -54,7 +54,15 @@ native interactive checks to [BL-20D-UI-01](docs/backlog.md#deferred-items) and
 authorized 20e; unperformed checks remain NOT_RUN and full REQ-20 stays NOT_RUN.
 Preserve prior evidence and failures.
 
-**Current handoff: [24f, Windows audio output](docs/handoffs/24f-audio-output.md).**
+**Current handoff: [24g, FeatureWorld audio](docs/handoffs/24g-audio-acceptance.md).**
+Follow [audio acceptance](docs/audio-acceptance.md). Keep the four-entity
+baseline stable. Copy the companion beacon project into scratch before import.
+Compare real mixed blocks and keep the terminal example silent. The 24f
+listening failure remains open. Full REQ-24 stays NOT_RUN for paused audible
+and native UI checks. Next in manifest order is M07, reference MMORPG gameplay
+and UI.
+
+The [24f handoff](docs/handoffs/24f-audio-output.md) remains applicable.
 Follow [Windows output](docs/audio-output.md) and [ADR 0089](docs/architecture/0089-audio-output.md).
 Only the host services the default endpoint. Publish one copy of each
 completed mixer block. Join the callback before clearing the queue. Drop
@@ -63,9 +71,8 @@ miniaudio profile per binary. Keep terminal play and normal tests device-free.
 Separate simulated faults, endpoint delivery and listener evidence.
 **Audible tests are paused by the user as of 2026-12-25.** Do not play
 diagnostic sounds or launch audible fixtures until explicitly resumed.
-Preserve [BL-24F-AUDIO-01](docs/backlog.md#deferred-items) and keep
-automated checks silent. 24g adds FeatureWorld examples and connected
-acceptance. Manual UI remains paused and full REQ-24 stays NOT_RUN.
+Preserve [BL-24F-AUDIO-01 and BL-24G-AUDIO-01](docs/backlog.md#deferred-items).
+Keep automated checks silent. Manual UI remains paused.
 
 The [24e handoff](docs/handoffs/24e-combat-audio.md) remains applicable.
 Follow [combat audio](docs/combat-audio.md) and [ADR 0088](docs/architecture/0088-combat-audio.md).

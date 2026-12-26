@@ -68,7 +68,8 @@ def main():
         case_ids = manifest['featureworld']['case_ids']
         assert catalog['suites'] == {'featureworld': case_ids}
         assert catalog['cases'] == ['foundation', 'intentional-failure', *case_ids]
-        assert len(set(case_ids)) == 23
+        assert len(set(case_ids)) == 25
+        assert case_ids[-2:] == ['featureworld.audio-spatial', 'featureworld.script-audio']
         mapped = []
         external = []
         for category in ('components', 'commands', 'lua_api'):
@@ -80,6 +81,8 @@ def main():
                     continue
                 assert entry['featureworld_cases'] and set(entry['featureworld_cases']) <= set(case_ids), entry['id']
                 assert 'shark.tools.featureworld-process' in entry['test_ids'], entry['id']
+                if entry['id'] in {'component.audio-source', 'component.audio-listener'}:
+                    assert 'featureworld.audio-spatial' in entry['featureworld_cases'], entry['id']
                 if category == 'lua_api':
                     expected_case = ('featureworld.rigid-bodies' if entry['id'].startswith('lua.physics.')
                                      else 'featureworld.input-actions' if entry['id'] == 'lua.input.action'
@@ -88,6 +91,8 @@ def main():
                                          'lua.prefab.spawn', 'lua.entity.destroy'}
                                      else 'featureworld.components')
                     assert expected_case in entry['featureworld_cases'], entry['id']
+                    if entry['id'].startswith('lua.audio.'):
+                        assert 'featureworld.script-audio' in entry['featureworld_cases'], entry['id']
                     owning_test = ('shark.core.runtime-spawning' if expected_case == 'featureworld.script-spawning'
                                    else 'shark.core.script-runtime')
                     assert owning_test in entry['test_ids'], entry['id']
@@ -128,7 +133,7 @@ def main():
             assert first['project_id'] == '20000000-0000-4000-8000-000000000001'
             assert first['scene_id'] == '20000000-0000-4000-8000-000000000003'
             assert [case['id'] for case in first['cases']] == case_ids
-            assert [case['final_revision']['value'] for case in first['cases']] == [4, 11, 7, 6] + [4] * 19
+            assert [case['final_revision']['value'] for case in first['cases']] == [4, 11, 7, 6] + [4] * 21
             for case in first['cases']:
                 assert case['status'] == 'PASS' and case['failure'] is None
                 assert case['ticks_completed'] == 3 and case['assertions'] >= 10

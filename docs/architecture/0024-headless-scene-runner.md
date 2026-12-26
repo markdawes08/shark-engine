@@ -120,3 +120,12 @@ requires an explicit workspace for the writable project copy. Keep the
 saved fixture and result format stable. The [connected check](../play-acceptance.md)
 links Server and Editor owners only in a test executable so the runner
 continues to work in a Tools-only build.
+
+## 24g amendment
+
+Append `featureworld.audio-spatial` and `featureworld.script-audio` to the
+version 1 case catalog. Both use controlled prepared samples on disposable
+copies of the existing baseline. The saved project, case selection, earlier
+IDs and report schema stay compatible. The [beacon project](../audio-acceptance.md)
+is a separate input for import, play and package checks. SceneRunner needs
+no additional files, device or client graphics library.
