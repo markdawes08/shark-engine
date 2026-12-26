@@ -35,6 +35,11 @@ Each accepted submission returns `(RuntimeId, sequence)`. The owner incarnation
 is a fresh UUID and the ticket sequence never wraps. These ephemeral tickets are
 distinct from durable economic operation IDs and cannot authorize a retry.
 
+[Equipment](wayfarer-equipment.md) is hydrated together with the regional writer.
+Polling publishes the latest committed equipment before delivery checks. A fenced
+or timed-out delivery can still correspond to a durable change. A replay cannot
+replace the current equipment with an older snapshot.
+
 ## Polling and taking results
 
 `poll(now)` drains available completion tokens and observes deadlines. `take`

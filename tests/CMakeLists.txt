@@ -236,7 +236,8 @@ shark_configure_target(Tests)
 shark_classify_target(Tests test)
 
 if(TARGET EngineStorage)
-    add_executable(ServerMovementTests server_movement_tests.cpp wayfarer_wire_tests.cpp)
+    add_executable(ServerMovementTests server_movement_tests.cpp wayfarer_wire_tests.cpp
+        wayfarer_equipment_visual_tests.cpp)
     target_link_libraries(ServerMovementTests PRIVATE EngineStorage SharkWayfarerServer Catch2::Catch2WithMain)
     target_include_directories(ServerMovementTests PRIVATE "${PROJECT_SOURCE_DIR}/server/storage/src")
     target_compile_definitions(ServerMovementTests PRIVATE
@@ -250,6 +251,8 @@ if(TARGET EngineStorage)
     set_tests_properties(shark.wayfarer.entry PROPERTIES LABELS "cpu;server;integration" TIMEOUT 60)
     add_test(NAME shark.wayfarer.inventory COMMAND ServerMovementTests "[wayfarer-inventory]" --rng-seed 1337)
     set_tests_properties(shark.wayfarer.inventory PROPERTIES LABELS "cpu;server;integration" TIMEOUT 60)
+    add_test(NAME shark.wayfarer.equipment COMMAND ServerMovementTests "[wayfarer-equipment]" --rng-seed 1337)
+    set_tests_properties(shark.wayfarer.equipment PROPERTIES LABELS "cpu;server;physics;integration" TIMEOUT 60)
     add_test(NAME shark.server.movement COMMAND ServerMovementTests "[server-movement]" --rng-seed 1337)
     set_tests_properties(shark.server.movement PROPERTIES LABELS "cpu;server;physics;integration" TIMEOUT 60)
     add_test(NAME shark.server.combat COMMAND ServerMovementTests "[server-combat]" --rng-seed 1337)

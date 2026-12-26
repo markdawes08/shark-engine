@@ -1,5 +1,6 @@
 #include "shark/storage/characters.hpp"
 #include "durable_worker.hpp"
+#include "inventory.hpp"
 
 #include <algorithm>
 #include <array>
@@ -75,6 +76,7 @@ struct CharacterAuthority::Impl {
         // Publishing a committed checkpoint must not need an allocation.
         // Store validates the UTF-8 size and forbids embedded NUL.
         std::array<char, maximum_name_bytes + 1> name{};
+        EquipmentState equipment{};
 
         void publish_name(const Name& value) noexcept {
             *std::copy(value.value.begin(), value.value.end(), name.begin()) = '\0';
@@ -151,6 +153,22 @@ struct CharacterAuthority::Impl {
             return;
         }
         row->publish_name(saved.state.name);
+    }
+
+    void publish_equipment(const InventoryResult& result) {
+        // Replays return a historical bag. A fresh commit with the same visual
+        // revision can still change power when swapping two copies of an item.
+        if (result.replayed || result.status != InventoryStatus::committed)
+            return;
+        const auto& bag = result.snapshot;
+        const auto row = std::ranges::find(bindings, bag.owner.character, &Binding::character);
+        const auto state = detail::project_equipment(bag);
+        if (row == bindings.end() || row->account != bag.owner.account || !state ||
+            state->revision < row->equipment.revision) {
+            faulted = true;
+            return;
+        }
+        row->equipment = *state;
     }
 
     std::size_t retained() const {
@@ -340,13 +358,15 @@ struct CharacterAuthority::Impl {
     }
     Result<void> hydrate_owners() {
         region_owners.clear();
-        for (const auto& value : bindings) {
-            auto row =
-                call<std::optional<RegionOwnership>>(detail::ReadRegionOwnership{value.character});
+        for (auto& value : bindings) {
+            auto row = call<std::optional<detail::RegionalState>>(
+                detail::ReadRegionalState{value.character});
             if (!row)
                 return row.error();
-            if (row.value())
-                publish_owner(*row.value());
+            if (row.value()) {
+                publish_owner(row.value()->ownership);
+                value.equipment = row.value()->equipment;
+            }
         }
         return {};
     }
@@ -446,6 +466,20 @@ Result<RegionWriter> CharacterAuthority::entry_writer(net::CharacterId character
     if (impl_->ownership_pending(character))
         return rejected(operation, "Resolve the retained regional ownership control first");
     return owner->writer;
+}
+
+Result<EquipmentState> CharacterAuthority::equipment(const RegionWriter& writer) const {
+    constexpr auto operation = "storage.characters.equipment";
+    const auto current = entry_writer(writer.character);
+    if (!current)
+        return current.error();
+    if (current.value() != writer)
+        return rejected(operation, "Equipment requires the current regional writer");
+    const auto row =
+        std::ranges::find(impl_->bindings, writer.character, &Impl::Binding::character);
+    if (row == impl_->bindings.end() || row->entity != writer.entity)
+        return rejected(operation, "Missing equipment binding", ErrorCode::execution_failed);
+    return row->equipment;
 }
 
 Result<std::vector<RuntimePendingCut>> CharacterAuthority::runtime_pending() const {
@@ -1136,6 +1170,7 @@ Result<RuntimeStats> CharacterAuthority::poll(MonotonicTime now) {
             } else if (auto* inventory = std::get_if<InventoryResult>(&result.value());
                        inventory && slot.inventory &&
                        inventory->snapshot.owner == slot.inventory->owner) {
+                impl_->publish_equipment(*inventory);
                 slot.outcome.emplace(RuntimeValue{std::move(*inventory)});
             } else if (auto* claimed = std::get_if<RegionOwnership>(&result.value());
                        claimed && slot.control && slot.claim) {

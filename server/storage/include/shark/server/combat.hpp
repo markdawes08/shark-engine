@@ -186,6 +186,17 @@ class CharacterCombat final {
   private:
     friend class RegionWorld;
     friend class RegionExecutor;
+    struct Loadout {
+        net::CharacterId character;
+        CombatPower power;
+    };
+    // Only the regional owner supplies writer-checked equipment for this tick.
+    [[nodiscard]] Result<CombatTick> step_impl(GameplayAccess& access, CharacterMovement& movement,
+                                               Scene& scene, PhysicsWorld& physics,
+                                               std::span<const std::uint64_t> connections,
+                                               MonotonicTime now, ScriptRuntime* scripts,
+                                               const WorldTraversal* traversal,
+                                               std::span<const Loadout> loadouts);
     [[nodiscard]] Result<void> adopt_execution(ExecutionPermit permit);
     struct Impl;
     explicit CharacterCombat(std::unique_ptr<Impl> impl) noexcept;

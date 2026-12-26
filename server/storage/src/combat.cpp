@@ -476,6 +476,16 @@ Result<CombatTick> CharacterCombat::step_host(GameplayAccess& access, CharacterM
                                               std::span<const std::uint64_t> live_connections,
                                               MonotonicTime now, ScriptRuntime* scripts,
                                               const WorldTraversal* traversal) {
+    return step_impl(access, movement, scene, physics, live_connections, now, scripts, traversal,
+                     {});
+}
+
+Result<CombatTick> CharacterCombat::step_impl(GameplayAccess& access, CharacterMovement& movement,
+                                              Scene& scene, PhysicsWorld& physics,
+                                              std::span<const std::uint64_t> live_connections,
+                                              MonotonicTime now, ScriptRuntime* scripts,
+                                              const WorldTraversal* traversal,
+                                              std::span<const Loadout> loadouts) {
     constexpr auto operation = "server.combat.step";
     if (auto checked = movement.check_traversal(traversal); !checked)
         return checked.error();
@@ -488,6 +498,21 @@ Result<CombatTick> CharacterCombat::step_host(GameplayAccess& access, CharacterM
     if (impl_->ticks >= static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()) -
                             combat_maximum_cooldown)
         return rejected(operation, "Combat tick domain is exhausted");
+    // Pair the two owners by character identity before any gameplay effects.
+    // A fresh life or reconnect can change the stream without changing gear.
+    const auto loadout = [&](const auto& actor) {
+        return std::ranges::find(loadouts, actor.session.character, &Loadout::character);
+    };
+    if (!loadouts.empty() && (loadouts.size() != impl_->actors.size() ||
+                              std::ranges::any_of(impl_->actors, [&](const auto& actor) {
+                                  return loadout(actor) == loadouts.end();
+                              })))
+        return rejected(operation, "Equipment does not cover this combat island");
+    const auto power = [&](const auto& actor, const auto& target) -> std::optional<CombatPower> {
+        if (loadouts.empty())
+            return std::nullopt;
+        return CombatPower{loadout(actor)->power.attack, loadout(target)->power.defense};
+    };
     CombatTick report{{impl_->ticks, 0, {}, {}}, {}, {}};
     report.outcomes.reserve(impl_->actors.size());
     report.rebindings.reserve(impl_->actors.size());
@@ -708,8 +733,9 @@ Result<CombatTick> CharacterCombat::step_host(GameplayAccess& access, CharacterM
                 } else if (request.kind == CombatActionKind::projectile) {
                     if (auto valid = impl_->executing(); !valid)
                         return fail(valid.error());
-                    auto decision = impl_->rules->evaluate(
-                        {request.kind, impl_->ticks, actor.health, target->health, distance});
+                    auto decision =
+                        impl_->rules->evaluate({request.kind, impl_->ticks, actor.health,
+                                                target->health, distance, power(actor, *target)});
                     if (!decision) {
                         auto error = decision.error();
                         error.context.request_id = std::to_string(request.action_sequence);
@@ -740,8 +766,9 @@ Result<CombatTick> CharacterCombat::step_host(GameplayAccess& access, CharacterM
                     } else {
                         if (auto valid = impl_->executing(); !valid)
                             return fail(valid.error());
-                        auto decision = impl_->rules->evaluate(
-                            {request.kind, impl_->ticks, actor.health, target->health, distance});
+                        auto decision = impl_->rules->evaluate({request.kind, impl_->ticks,
+                                                                actor.health, target->health,
+                                                                distance, power(actor, *target)});
                         if (!decision) {
                             auto error = decision.error();
                             error.context.request_id = std::to_string(request.action_sequence);

@@ -10,7 +10,9 @@ namespace shark::wayfarer {
 struct BagIntent {
     std::uint64_t sequence;
     std::uint64_t expected_revision;
-    std::variant<storage::InspectInventory, storage::SplitStack, storage::MergeStacks> action;
+    std::variant<storage::InspectInventory, storage::SplitStack, storage::MergeStacks,
+                 storage::UnequipStack>
+        action;
 };
 
 [[nodiscard]] Result<storage::InventoryRequest> prepare_bag_intent(storage::InventoryOwner owner,

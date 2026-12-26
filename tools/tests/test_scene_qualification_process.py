@@ -77,6 +77,10 @@ GAMEPLAY_SURFACES = {
     'wayfarer.inventory.grant': 'shark.wayfarer.inventory',
     'wayfarer.inventory.split': 'shark.wayfarer.inventory',
     'wayfarer.inventory.merge': 'shark.wayfarer.inventory',
+    'wayfarer.inventory.equip': 'shark.wayfarer.equipment',
+    'wayfarer.inventory.unequip': 'shark.wayfarer.equipment',
+    'wayfarer.equipment.publish': 'shark.wayfarer.equipment',
+    'wayfarer.equipment.apply': 'shark.wayfarer.equipment',
     'wayfarer.roster': 'shark.wayfarer.entry',
     'wayfarer.enter': 'shark.wayfarer.entry',
     'server.combat.reconnect': 'shark.server.gameplay-lifecycle',
@@ -177,11 +181,11 @@ def audit(manifest, cpu, gpu, registered, declared):
     # A disabled target still needs its literal CTest declaration below.
     server_tests = {'shark.server.movement', 'shark.server.combat', 'shark.server.gameplay-lifecycle',
                     'shark.wayfarer.entry', 'shark.storage.characters',
-                    'shark.wayfarer.inventory', 'shark.storage.inventory'}
+                    'shark.wayfarer.inventory', 'shark.storage.inventory', 'shark.wayfarer.equipment'}
     other_profile = {}
     if 'shark.storage.store' not in registered:
         other_profile.update(dict.fromkeys(GAMEPLAY_SURFACES, server_tests))
-        other_profile['lua.combat-rule'] = {'shark.server.combat'}
+        other_profile['lua.combat-rule'] = {'shark.server.combat', 'shark.wayfarer.equipment'}
         other_profile['terminal.scene.physics'] = {'shark.server.play-acceptance'}
     if 'shark.editor.dependencies' not in registered:
         other_profile.setdefault('terminal.scene.physics', set()).add('shark.editor.gui-adapter')

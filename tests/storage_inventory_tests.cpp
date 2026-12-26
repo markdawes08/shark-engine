@@ -19,6 +19,8 @@ using Status = InventoryStatus;
 
 const ItemDefinitionId rations{identity(500)};
 const ItemDefinitionId axe{identity(501)};
+const ItemDefinitionId coat{identity(502)};
+const ItemDefinitionId sword{identity(503)};
 
 struct Fixture {
     const fs::path parent = fs::current_path();
@@ -167,6 +169,94 @@ TEST_CASE("inventory validates durable ownership and the current writer even on 
           InventoryResult{Status::committed, first.snapshot, true});
     take(f.store->revoke_account(account()));
     CHECK_FALSE(f.store->inventory(grant, f.writer));
+}
+
+TEST_CASE("equipment uses the original bag slots and keeps its visible revision across restart",
+          "[storage-inventory]") {
+    Fixture f;
+    const auto check_payload = [&](const char* expected) {
+        f.store.reset();
+        storage_fixture::Connection db{f.path, SQLITE_OPEN_READONLY};
+        CHECK(storage_fixture::query(db, "SELECT substr(payload,1,1) FROM shark_inventories") ==
+              expected);
+    };
+    const auto axes = f.apply(1, 1, GrantItem{axe, 14, 1});
+    f.apply(2, 2, GrantItem{coat, 1, 1});
+    const auto full = f.apply(3, 3, GrantItem{sword, 1, 1});
+    CHECK(full.stacks.size() == inventory_slots);
+    check_payload(R"([[{"blob":"01"}]])");
+    f.reopen();
+    CHECK(take(f.store->equipment(f.writer)) == EquipmentState{});
+
+    const auto weapon = EquipmentSlot::weapon;
+    const auto armor = EquipmentSlot::armor;
+    const auto first = f.apply(4, 4, EquipStack{1, axe, weapon, 6});
+    CHECK(first.weapon == EquippedStack{1, 6});
+    CHECK(first.equipment_revision == 2);
+    f.apply(5, 5, EquipStack{15, coat, armor, 3});
+    const auto replaced = f.apply(6, 6, EquipStack{2, axe, weapon, 8});
+    CHECK(replaced.weapon == EquippedStack{2, 8});
+    CHECK(replaced.armor == EquippedStack{15, 3});
+    CHECK(replaced.equipment_revision == 3);
+    CHECK(replaced.stacks == full.stacks);
+    CHECK(take(f.store->equipment(f.writer)) ==
+          EquipmentState{3, EquipmentItem{axe, 8}, EquipmentItem{coat, 3}});
+
+    check_payload(R"([[{"blob":"02"}]])");
+    f.reopen();
+    CHECK(take(f.store->inventory({f.owner, 1, 1, GrantItem{axe, 14, 1}}, f.writer)) ==
+          InventoryResult{Status::committed, axes, true});
+    CHECK(take(f.store->inventory({f.owner, 4, 4, EquipStack{1, axe, weapon, 6}}, f.writer)) ==
+          InventoryResult{Status::committed, first, true});
+    CHECK_FALSE(f.store->inventory({f.owner, 4, 4, EquipStack{1, axe, weapon, 7}}, f.writer));
+    CHECK(f.read() == replaced);
+
+    const auto swap = f.apply(7, 7, EquipStack{16, sword, weapon, 100});
+    CHECK(swap.equipment_revision == 4);
+    f.apply(8, 8, GrantItem{axe, 1, 1}, Status::capacity_exceeded);
+    const auto removed = f.apply(9, 8, UnequipStack{16, weapon});
+    CHECK_FALSE(removed.weapon);
+    CHECK(removed.equipment_revision == 5);
+    CHECK(removed.stacks == full.stacks);
+    // Advance the base past both equip actions while retaining the unequip.
+    for (std::uint64_t seq = 10; seq <= 15; ++seq)
+        f.apply(seq, 9, GrantItem{axe, 1, 1}, Status::capacity_exceeded);
+    f.store.reset();
+    REQUIRE(fs::create_directory(f.root / "backup"));
+    const auto backup = f.root / "backup" / "World.db";
+    take(Store::backup(f.path, backup, f.owner.store, world()));
+    auto copy = take(Store::open(backup, world()));
+    CHECK(take(copy->equipment(f.writer)) ==
+          EquipmentState{5, std::nullopt, EquipmentItem{coat, 3}});
+    CHECK(take(copy->inventory({f.owner, 9, 8, UnequipStack{16, weapon}}, f.writer)) ==
+          InventoryResult{Status::committed, removed, true});
+    CHECK_FALSE(copy->inventory({f.owner, 7, 7, EquipStack{16, sword, weapon, 100}}, f.writer));
+}
+
+TEST_CASE("equipment rejects mismatches and stale operations without displacing owned gear",
+          "[storage-inventory]") {
+    Fixture f;
+    const auto weapon = EquipmentSlot::weapon;
+    const auto armor = EquipmentSlot::armor;
+    f.apply(1, 1, GrantItem{axe, 2, 1});
+    f.apply(2, 2, GrantItem{rations, 1, 10});
+    CHECK_FALSE(f.store->inventory({f.owner, 3, 3, EquipStack{1, axe, weapon, 101}}, f.writer));
+    CHECK_FALSE(f.store->inventory({f.owner, 3, 3, EquipStack{1, axe, {}, 1}}, f.writer));
+    CHECK_FALSE(f.store->inventory({f.owner, 3, 3, UnequipStack{0, armor}}, f.writer));
+    auto expected = f.apply(3, 3, EquipStack{1, axe, weapon, 0});
+    f.apply(4, 4, EquipStack{3, rations, armor, 1}, Status::incompatible_item);
+    f.apply(5, 4, EquipStack{2, sword, weapon, 6}, Status::incompatible_item);
+    f.apply(6, 4, EquipStack{8, sword, weapon, 6}, Status::missing_stack);
+    f.apply(7, 4, EquipStack{1, axe, weapon, 6}, Status::occupied_slot);
+    f.apply(8, 4, EquipStack{2, axe, armor, 6}, Status::incompatible_item);
+    f.apply(9, 4, UnequipStack{2, weapon}, Status::incompatible_item);
+    f.apply(10, 4, UnequipStack{1, armor}, Status::incompatible_item);
+    f.apply(11, 2, UnequipStack{1, weapon}, Status::stale_revision);
+    f.reopen();
+    expected.high_watermark = 11;
+    CHECK(f.read() == expected);
+    CHECK(take(f.store->inventory({f.owner, 11, 2, UnequipStack{1, weapon}}, f.writer)) ==
+          InventoryResult{Status::stale_revision, expected, true});
 }
 
 TEST_CASE("inventory commit uncertainty resolves to one durable grant", "[storage-inventory]") {

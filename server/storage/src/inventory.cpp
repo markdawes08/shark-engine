@@ -12,6 +12,10 @@ bool valid_number(std::uint64_t number) {
     return number != 0 && number <= maximum;
 }
 
+bool valid_slot(EquipmentSlot slot) {
+    return slot == EquipmentSlot::weapon || slot == EquipmentSlot::armor;
+}
+
 Status add(Inventory& bag, const GrantItem& grant) {
     auto remaining = grant.count;
     for (auto& stack : bag.stacks) {
@@ -77,6 +81,36 @@ Status merge(Inventory& bag, const MergeStacks& request) {
     return Status::committed;
 }
 
+Status equip(Inventory& bag, const EquipStack& request) {
+    const auto source = std::ranges::find(bag.stacks, request.stack, &ItemStack::id);
+    if (source == bag.stacks.end())
+        return Status::missing_stack;
+    if (source->item != request.item)
+        return Status::incompatible_item;
+    if ((bag.weapon && bag.weapon->stack == request.stack) ||
+        (bag.armor && bag.armor->stack == request.stack))
+        return Status::occupied_slot;
+    auto& slot = request.slot == EquipmentSlot::weapon ? bag.weapon : bag.armor;
+    const bool visible_change = !slot || std::ranges::none_of(bag.stacks, [&](const auto& row) {
+        return row.id == slot->stack && row.item == request.item;
+    });
+    slot = EquippedStack{request.stack, request.power};
+    if (visible_change)
+        ++bag.equipment_revision;
+    return detail::project_equipment(bag) ? Status::committed : Status::incompatible_item;
+}
+
+Status unequip(Inventory& bag, const UnequipStack& request) {
+    if (std::ranges::find(bag.stacks, request.stack, &ItemStack::id) == bag.stacks.end())
+        return Status::missing_stack;
+    auto& slot = request.slot == EquipmentSlot::weapon ? bag.weapon : bag.armor;
+    if (!slot || slot->stack != request.stack)
+        return Status::incompatible_item;
+    slot.reset();
+    ++bag.equipment_revision;
+    return Status::committed;
+}
+
 Status change(Inventory& bag, const InventoryRequest& request) {
     if (request.expected_revision != bag.revision)
         return Status::stale_revision;
@@ -86,7 +120,11 @@ Status change(Inventory& bag, const InventoryRequest& request) {
         return add(bag, *grant);
     if (const auto* move = std::get_if<SplitStack>(&request.action))
         return split(bag, *move);
-    return merge(bag, std::get<MergeStacks>(request.action));
+    if (const auto* combine = std::get_if<MergeStacks>(&request.action))
+        return merge(bag, *combine);
+    if (const auto* equip_request = std::get_if<EquipStack>(&request.action))
+        return equip(bag, *equip_request);
+    return unequip(bag, std::get<UnequipStack>(request.action));
 }
 } // namespace
 
@@ -114,6 +152,13 @@ Result<void> validate_inventory_request(const InventoryRequest& request) {
             combine->source == combine->destination || !combine->count ||
             combine->count > maximum_stack_units)
             return invalid;
+    } else if (const auto* equip_request = std::get_if<EquipStack>(&request.action)) {
+        if (!valid_number(equip_request->stack) || !valid_slot(equip_request->slot) ||
+            equip_request->power > maximum_equipment_power)
+            return invalid;
+    } else if (const auto* removal = std::get_if<UnequipStack>(&request.action)) {
+        if (!valid_number(removal->stack) || !valid_slot(removal->slot))
+            return invalid;
     } else {
         return invalid;
     }
@@ -121,6 +166,27 @@ Result<void> validate_inventory_request(const InventoryRequest& request) {
 }
 
 namespace detail {
+std::optional<EquipmentState> project_equipment(const Inventory& bag) {
+    // A definition has one slot, even if the character owns multiple copies.
+    // Singleton stacks cannot be split or merged out from under a reference.
+    EquipmentState state{bag.equipment_revision};
+    const auto project = [&](const std::optional<EquippedStack>& slot,
+                             std::optional<EquipmentItem>& item) {
+        if (!slot)
+            return true;
+        const auto row = std::ranges::find(bag.stacks, slot->stack, &ItemStack::id);
+        if (row == bag.stacks.end() || row->limit != 1 || row->count != 1 ||
+            slot->power > maximum_equipment_power)
+            return false;
+        item = EquipmentItem{row->item, slot->power};
+        return true;
+    };
+    if (!project(bag.weapon, state.weapon) || !project(bag.armor, state.armor) ||
+        (state.weapon && state.armor && state.weapon->item == state.armor->item))
+        return std::nullopt;
+    return state;
+}
+
 Result<InventoryResult> InventoryLedger::apply(const InventoryRequest& request) {
     if (auto valid = validate_inventory_request(request); !valid)
         return valid.error();

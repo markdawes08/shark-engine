@@ -19,7 +19,7 @@ authoring protocol and database versions.
 | --- | --- | --- |
 | 0 | 4 | ASCII `SHRK` magic |
 | 4 | 2 | Exact version `1` |
-| 6 | 1 | Kind: hello=1, hello_ack=2, probe=3, probe_reply=4, session_request=5, session_reply=6, replication_control=7, replication_state=8, movement_input=9, movement_state=10, combat_action=11, combat_state=12, entry_request=13, entry_reply=14 |
+| 6 | 1 | Kind: hello=1, hello_ack=2, probe=3, probe_reply=4, session_request=5, session_reply=6, replication_control=7, replication_state=8, movement_input=9, movement_state=10, combat_action=11, combat_state=12, entry_request=13, entry_reply=14, equipment_view=15 |
 | 7 | 1 | Reserved flags, must be zero |
 | 8 | 8 | Nonzero sequence |
 | 16 | 4 | Payload size, at most 4096 bytes |
@@ -35,6 +35,7 @@ M04c adds authenticated client combat action (11) and server combat state (12)
 under the independent [combat protocol](authoritative-combat.md).
 M07b reserves authenticated client entry requests (13) and server replies (14)
 for [character selection and world entry](wayfarer-entry.md).
+M07d adds [visual equipment snapshots](wayfarer-equipment.md) from authenticated servers (15).
 Unknown kinds, versions, flags, zero sequences and oversized
 claims fail before reading/allocating a body. `decode_frame` requires exactly one
 complete frame. `FrameDecoder::consume` returns one owned frame at most, a consumed
@@ -96,7 +97,7 @@ send replication_state. Session clients also send movement_input; session server
 send movement_state. Negotiation still admits only hello/hello_ack.
 Session clients additionally send combat_action; session servers send combat_state.
 Entry requests follow the same client-to-server direction as combat actions.
-Only servers send entry replies. A mutual-TLS client's `client_connection_id()`
+Only servers send entry replies and equipment views. A mutual-TLS client's `client_connection_id()`
 identifies a local transport even after close. Check readiness separately.
 Unsupported direction or mode/kind rejects. Player authorization
 uses the separate [session authority](network-sessions.md). Incoming queue

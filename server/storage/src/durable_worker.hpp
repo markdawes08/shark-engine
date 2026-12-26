@@ -57,8 +57,12 @@ struct ClaimRegion {
     RegionId region;
     RegionInstanceId instance;
 };
-struct ReadRegionOwnership {
+struct ReadRegionalState {
     net::CharacterId character;
+};
+struct RegionalState {
+    RegionOwnership ownership;
+    EquipmentState equipment;
 };
 struct CommitRegions {
     std::vector<RegionTransferRequest> requests;
@@ -79,12 +83,12 @@ using StoreCommand =
     std::variant<ReadMetadata, ReadRegistry, ProvisionAccount, EnrollCertificate, RevokeAccount,
                  RevokeCertificate, ReadRoster, ReadCharacter, CreateCharacter, SaveCharacter,
                  InitializeEconomy, ReadEconomy, ReadOperationStream, TransferRequest,
-                 FencedTransfer, ClaimRegion, ReadRegionOwnership, RegionTransferRequest,
+                 FencedTransfer, ClaimRegion, ReadRegionalState, RegionTransferRequest,
                  CommitRegions, FencedInventory>;
 using StoreValue =
     std::variant<std::monostate, StoreMetadata, DurableRegistry, AccountRecord, CharacterRoster,
                  CharacterRecord, EconomyRecord, OperationStream, TransferResult, RegionOwnership,
-                 std::optional<RegionOwnership>, RegionTransferResult,
+                 std::optional<RegionalState>, RegionTransferResult,
                  std::vector<RegionTransferResult>, InventoryResult>;
 using StoreResult = Result<StoreValue>;
 [[nodiscard]] StoreResult execute_store(Store& store, const StoreCommand& command);

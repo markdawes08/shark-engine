@@ -100,6 +100,7 @@ TEST_CASE("mutual TLS exposes only verified live server-side certificate identit
     CHECK_FALSE(pair.server->client_connection_id());
     CHECK_FALSE(pair.server->send(MessageKind::entry_request, {}));
     CHECK_FALSE(pair.client->send(MessageKind::entry_reply, {}));
+    CHECK_FALSE(pair.client->send(MessageKind::equipment_view, {}));
     REQUIRE(pair.client->send(MessageKind::session_request, {}));
     CHECK_FALSE(pair.client->send(MessageKind::probe, {}));
     CHECK_FALSE(pair.server->send(MessageKind::session_request, {}));
@@ -152,6 +153,7 @@ TEST_CASE("diagnostic TLS cannot furnish a player identity or admit session traf
     CHECK_FALSE(pair.client->client_connection_id());
     CHECK_FALSE(pair.client->send(MessageKind::entry_request, {}));
     CHECK_FALSE(pair.server->send(MessageKind::entry_reply, {}));
+    CHECK_FALSE(pair.server->send(MessageKind::equipment_view, {}));
 }
 
 TEST_CASE("mutual TLS replication channels preserve server and client message directions",

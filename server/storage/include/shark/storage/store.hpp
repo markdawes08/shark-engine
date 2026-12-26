@@ -157,6 +157,7 @@ struct OperationId {
 // The older single-item economy has an independent account-wide ledger.
 inline constexpr std::uint16_t inventory_slots = 16;
 inline constexpr std::uint32_t maximum_stack_units = 999;
+inline constexpr std::uint32_t maximum_equipment_power = 100;
 inline constexpr std::size_t inventory_history = 8;
 using ItemDefinitionId = TypedId<struct ItemDefinitionIdDomain>;
 
@@ -174,12 +175,24 @@ struct ItemStack {
     std::uint32_t limit;
     bool operator==(const ItemStack&) const = default;
 };
+// Equipped items keep their bag slots. Each reference names a distinct owned
+// singleton and carries the trusted rule resolved when it was equipped.
+enum class EquipmentSlot : std::uint8_t { weapon = 1, armor = 2 };
+struct EquippedStack {
+    std::uint64_t stack;
+    std::uint32_t power;
+    bool operator==(const EquippedStack&) const = default;
+};
 struct Inventory {
     InventoryOwner owner;
     std::uint64_t revision{1};
     std::uint64_t high_watermark{};
     std::uint64_t last_stack{};
     std::vector<ItemStack> stacks{};
+    std::optional<EquippedStack> weapon{};
+    std::optional<EquippedStack> armor{};
+    // Public visual sequence. Bag edits and same-definition replacements are private.
+    std::uint64_t equipment_revision{1};
     bool operator==(const Inventory&) const = default;
 };
 
@@ -205,23 +218,39 @@ struct MergeStacks {
     std::uint32_t count;
     bool operator==(const MergeStacks&) const = default;
 };
+// The trusted host resolves item, slot and power from the catalog. Equipping
+// another stack in the same slot replaces the reference atomically.
+struct EquipStack {
+    std::uint64_t stack;
+    ItemDefinitionId item;
+    EquipmentSlot slot;
+    std::uint32_t power;
+    bool operator==(const EquipStack&) const = default;
+};
+struct UnequipStack {
+    std::uint64_t stack;
+    EquipmentSlot slot;
+    bool operator==(const UnequipStack&) const = default;
+};
 struct InventoryRequest {
     InventoryOwner owner;
     std::uint64_t sequence;
     std::uint64_t expected_revision;
-    std::variant<InspectInventory, GrantItem, SplitStack, MergeStacks> action;
+    std::variant<InspectInventory, GrantItem, SplitStack, MergeStacks, EquipStack, UnequipStack>
+        action;
     bool operator==(const InventoryRequest&) const = default;
 };
+// These values are persisted with the operation history.
 enum class InventoryStatus : std::uint8_t {
-    observed,
-    committed,
-    stale_revision,
-    exhausted,
-    missing_stack,
-    insufficient_units,
-    occupied_slot,
-    incompatible_item,
-    capacity_exceeded
+    observed = 0,
+    committed = 1,
+    stale_revision = 2,
+    exhausted = 3,
+    missing_stack = 4,
+    insufficient_units = 5,
+    occupied_slot = 6,
+    incompatible_item = 7,
+    capacity_exceeded = 8
 };
 struct InventoryResult {
     InventoryStatus status;
@@ -230,6 +259,20 @@ struct InventoryResult {
     bool operator==(const InventoryResult&) const = default;
 };
 [[nodiscard]] Result<void> validate_inventory_request(const InventoryRequest& request);
+
+// Trusted server observation. The revision tracks visible definition changes
+// only. Replacing a stack of the same item can still change its resolved power.
+struct EquipmentItem {
+    ItemDefinitionId item;
+    std::uint32_t power;
+    bool operator==(const EquipmentItem&) const = default;
+};
+struct EquipmentState {
+    std::uint64_t revision{1};
+    std::optional<EquipmentItem> weapon{};
+    std::optional<EquipmentItem> armor{};
+    bool operator==(const EquipmentState&) const = default;
+};
 
 struct TransferRequest {
     OperationId operation;
@@ -369,6 +412,9 @@ class Store final {
     // operation, including reads and retries. Unwritten bags start empty.
     [[nodiscard]] Result<InventoryResult> inventory(const InventoryRequest& request,
                                                     const RegionWriter& writer);
+    // Startup observation for a claimed character, including retained data
+    // after account revocation. This grants no session or inventory access.
+    [[nodiscard]] Result<EquipmentState> equipment(const RegionWriter& writer) const;
 
     // Trusted provisioning only, once per character. No arbitrary later grants.
     [[nodiscard]] Result<EconomyRecord> initialize_economy(net::AccountId account,

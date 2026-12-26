@@ -888,7 +888,7 @@
       "planned_fixture": "MMOWorld/QuestTradePartyLoop, ConcurrentTradeDisconnect, CharacterReconnectUI and BoundedChat fixtures.",
       "verification": {
         "status": "NOT_RUN",
-        "reason": "M07a through M07c supply Wayfarer authoring, authenticated entry, reconnect and durable inventory. Equipment, quest rewards, trade, social features, client UI and two-player acceptance remain open. Native authoring interaction is deferred under BL-M07A-UI-01."
+        "reason": "M07a through M07d supply Wayfarer authoring, authenticated entry, reconnect, durable inventory, equipped combat modifiers and replicated appearance. Quest rewards, trade, social features, client UI and two-player acceptance remain open. Native authoring interaction is deferred under BL-M07A-UI-01."
       }
     },
     {
@@ -1012,6 +1012,17 @@
   ],
   "implemented_surface": {
     "features": [
+      {
+        "id": "wayfarer.equipment",
+        "name": "Owned weapons and armor, server combat power and replicated visual choices",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.equipment", "shark.storage.inventory", "shark.storage.recovery", "shark.core.combat-rules", "shark.core.character-appearance", "shark.core.net-mtls"],
+        "test_sources": ["tests/wayfarer_equipment_cases.hpp", "tests/wayfarer_equipment_visual_tests.cpp", "tests/storage_inventory_tests.cpp", "tests/storage_recovery_tests.cpp", "tests/combat_rule_tests.cpp", "tests/character_appearance_tests.cpp", "tests/core_net_mtls_tests.cpp"],
+        "fixtures": ["games/wayfarer/server/src/equipment_server.cpp", "games/wayfarer/src/equipment.cpp", "server/storage/src/inventory_codec.cpp", "server/storage/src/combat.cpp", "tests/server_region_cases.hpp", "docs/wayfarer-equipment.md"],
+        "fixture_reason": "Exercise ownership, historic retries and writer changes with real server combat, authenticated delivery and prepared rigid attachments.",
+        "external_fixture_reason": "These commands require live mTLS sessions, a persistent regional writer and owned SQLite inventory.",
+        "featureworld_cases": []
+      },
       {
         "id": "wayfarer.inventory",
         "name": "Durable character inventory and inventory operation history",
@@ -4417,6 +4428,50 @@
         "fixtures": ["docs/character-authoring.md", "tests/fixtures/gltf_character/rig.gltf", "tests/fixtures/gltf_character/rig.bin", "editor/asset_widget.cpp"],
         "fixture_reason": "Public discovery and a fresh terminal process inspect the same saved rig, clip phase, attachment and LOD through retained imports. The Editor adapter exercises typed preparation, ownable pose data and stale dependency rejection.",
         "external_fixture_reason": "The asset inventory, cache and exact metadata revisions need real project files and process owners. They do not mutate a FeatureWorld Scene.",
+        "featureworld_cases": []
+      },
+      {
+        "id": "wayfarer.inventory.equip",
+        "name": "Equip or replace a stack using trusted catalog power",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.equipment", "shark.storage.inventory"],
+        "test_sources": ["tests/wayfarer_equipment_cases.hpp", "tests/storage_inventory_tests.cpp"],
+        "fixtures": ["games/wayfarer/server/src/equipment_server.cpp", "server/storage/src/inventory.cpp", "docs/wayfarer-equipment.md"],
+        "fixture_reason": "Check the owned singleton, exact revision, atomic replacement, current writer and committed combat effects.",
+        "external_fixture_reason": "These commands require live mTLS sessions, a persistent regional writer and owned SQLite inventory.",
+        "featureworld_cases": []
+      },
+      {
+        "id": "wayfarer.inventory.unequip",
+        "name": "Remove the exact equipped stack",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.equipment", "shark.storage.inventory"],
+        "test_sources": ["tests/wayfarer_equipment_cases.hpp", "tests/storage_inventory_tests.cpp"],
+        "fixtures": ["games/wayfarer/server/src/equipment_server.cpp", "server/storage/src/inventory.cpp", "docs/wayfarer-equipment.md"],
+        "fixture_reason": "Check stale removals, full bags, retained launches, regional handoff and historical retries.",
+        "external_fixture_reason": "These commands require live mTLS sessions, a persistent regional writer and owned SQLite inventory.",
+        "featureworld_cases": []
+      },
+      {
+        "id": "wayfarer.equipment.publish",
+        "name": "Replicate visual choices for one visible character life",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.equipment", "shark.core.net-mtls"],
+        "test_sources": ["tests/wayfarer_equipment_cases.hpp", "tests/wayfarer_equipment_visual_tests.cpp", "tests/core_net_mtls_tests.cpp"],
+        "fixtures": ["games/wayfarer/server/src/equipment_server.cpp", "games/wayfarer/src/equipment.cpp", "docs/wayfarer-equipment.md"],
+        "fixture_reason": "Verify visibility, session, direction and payload limits on the existing player transport.",
+        "external_fixture_reason": "Publication and rig replacement require a connected player view and a prepared appearance.",
+        "featureworld_cases": []
+      },
+      {
+        "id": "wayfarer.equipment.apply",
+        "name": "Replace equipment on the bound character appearance",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.equipment"],
+        "test_sources": ["tests/wayfarer_equipment_visual_tests.cpp"],
+        "fixtures": ["games/wayfarer/src/equipment.cpp", "engine/core/src/character_appearance.cpp", "docs/wayfarer-equipment.md"],
+        "fixture_reason": "Check local mesh resolution, tint preservation, stale and duplicate views and complete removal.",
+        "external_fixture_reason": "Publication and rig replacement require a connected player view and a prepared appearance.",
         "featureworld_cases": []
       },
       {
@@ -7941,17 +7996,19 @@
       },
       {
         "id": "lua.combat-rule",
-        "name": "on_combat(kind,tick,actor_health,target_health,distance)",
+        "name": "on_combat(kind,tick,actor_health,target_health,distance[,state,attack,defense])",
         "requirement_ids": [
-          "REQ-M04"
+          "REQ-M04", "REQ-M07"
         ],
         "test_ids": [
           "shark.core.combat-rules",
-          "shark.server.combat"
+          "shark.server.combat",
+          "shark.wayfarer.equipment"
         ],
         "test_sources": [
           "tests/combat_rule_tests.cpp",
-          "tests/server_movement_tests.cpp"
+          "tests/server_movement_tests.cpp",
+          "tests/wayfarer_equipment_cases.hpp"
         ],
         "fixtures": [
           "engine/core/src/combat_rules.cpp",

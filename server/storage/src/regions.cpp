@@ -159,6 +159,16 @@ void encode(CutEncoder& out, const storage::MergeStacks& value) {
     out.value(value.destination);
     out.value(value.count);
 }
+void encode(CutEncoder& out, const storage::EquipStack& value) {
+    out.value(value.stack);
+    out.value(value.item);
+    out.value(value.slot);
+    out.value(value.power);
+}
+void encode(CutEncoder& out, const storage::UnequipStack& value) {
+    out.value(value.stack);
+    out.value(value.slot);
+}
 void encode(CutEncoder& out, const storage::InventoryRequest& value) {
     encode(out, value.owner);
     out.value(value.sequence);
@@ -180,6 +190,12 @@ void encode(CutEncoder& out, const storage::InventoryResult& value) {
         out.value(stack.count);
         out.value(stack.limit);
     }
+    out.value(value.snapshot.equipment_revision);
+    for (const auto* slot : {&value.snapshot.weapon, &value.snapshot.armor})
+        optional(out, *slot, [&](const auto& equipped) {
+            out.value(equipped.stack);
+            out.value(equipped.power);
+        });
     out.value(value.replayed);
 }
 void encode(CutEncoder& out, const storage::CharacterRecord& value) {
@@ -239,7 +255,7 @@ void encode(CutEncoder& out, const RegionGrant& value) {
 }
 ContentDigest fingerprint(RegionCut& cut, const RegionHandoff& handoff) {
     CutEncoder out;
-    out.value(std::uint32_t{4});
+    out.value(std::uint32_t{5});
     out.value(handoff.id);
     encode(out, handoff.source);
     out.value(handoff.destination);
@@ -298,6 +314,12 @@ ContentDigest fingerprint(RegionCut& cut, const RegionHandoff& handoff) {
         out.value(actor.connection);
         out.value(actor.attached);
         optional(out, actor.writer, [&](const auto& writer) { encode(out, writer); });
+        out.value(actor.equipment.revision);
+        for (const auto* slot : {&actor.equipment.weapon, &actor.equipment.armor})
+            optional(out, *slot, [&](const auto& equipped) {
+                out.value(equipped.item);
+                out.value(equipped.power);
+            });
     }
     if (out.bytes.size() > region_handoff_maximum_cut_bytes)
         fail("Regional cut exceeds its bounded encoded reservation");
@@ -900,8 +922,20 @@ Result<RegionTick> RegionWorld::step(storage::CharacterAuthority& authority,
     return boundary<RegionTick>("server.regions.step", [&] {
         impl_->clock(now);
         impl_->owner_authority(authority);
-        for (const auto& actor : impl_->actors)
-            impl_->writer(actor, authority);
+        // Read a complete, settled equipment snapshot before the first native
+        // write. No worker wait or inventory lookup occurs inside Lua.
+        static_assert(storage::maximum_equipment_power <= combat_maximum_power);
+        std::vector<CharacterCombat::Loadout> loadouts;
+        if (impl_->persistent) {
+            loadouts.reserve(impl_->actors.size());
+            for (const auto& actor : impl_->actors) {
+                impl_->writer(actor, authority);
+                const auto gear = require_value(authority.equipment(*actor.writer));
+                loadouts.push_back(
+                    {actor.character,
+                     {gear.weapon ? gear.weapon->power : 0, gear.armor ? gear.armor->power : 0}});
+            }
+        }
         if (transports.size() > movement_maximum_characters ||
             std::any_of(transports.begin(), transports.end(),
                         [](const auto* transport) { return transport == nullptr; }))
@@ -987,9 +1021,11 @@ Result<RegionTick> RegionWorld::step(storage::CharacterAuthority& authority,
             }
             ++report.npc_velocity_writes;
         }
-        auto stepped =
-            impl_->combat->step(authority, *impl_->movement, impl_->scene, impl_->physics,
-                                transports, now, scripts, &impl_->traversal);
+        LocalGameplayAccess access{authority, transports};
+        auto stepped = impl_->combat->step_impl(
+            access, *impl_->movement, impl_->scene, impl_->physics,
+            std::span<const std::uint64_t>{connections}.first(transports.size()), now, scripts,
+            &impl_->traversal, loadouts);
         if (!stepped) {
             const auto movement = impl_->movement->stats();
             const auto combat = impl_->combat->stats();
@@ -1374,11 +1410,13 @@ Result<RegionHandoff> RegionWorld::cut_handoff(storage::RegionTransferId id,
             cut->writers.reserve(impl_->actors.size());
             cut->players.reserve(impl_->actors.size());
             for (const auto& actor : impl_->actors) {
+                if (!actor.writer)
+                    fail("Cannot capture equipment without a regional writer");
                 cut->players.push_back({actor.grant, actor.entity, actor.character, actor.binding,
                                         actor.session, actor.connection, actor.attached,
-                                        actor.writer});
-                if (actor.writer)
-                    cut->writers.push_back(*actor.writer);
+                                        actor.writer,
+                                        require_value(authority.equipment(*actor.writer))});
+                cut->writers.push_back(*actor.writer);
             }
             cut->scope = impl_->scope;
             cut->next_grant = impl_->next_grant;

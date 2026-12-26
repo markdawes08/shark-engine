@@ -15,6 +15,8 @@ adds [authenticated character selection and reconnect](../wayfarer-entry.md)
 on a prepared regional world. [M07c](../handoffs/M07c-wayfarer-inventory.md)
 adds [durable character inventory](../wayfarer-inventory.md) with trusted grants,
 split and merge, plus schema 5 migration and retry coverage.
+[M07d](../handoffs/M07d-wayfarer-equipment.md) adds [equipment](../wayfarer-equipment.md),
+server combat power and replicated weapon and armor choices.
 Full REQ-M07 remains NOT_RUN pending the
 [remaining checkpoints](../roadmap/reference-game-plan.md).
 

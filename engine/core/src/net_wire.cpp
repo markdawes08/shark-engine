@@ -49,6 +49,7 @@ Result<void> validate_fields(const MessageKind kind, const std::uint64_t sequenc
     case MessageKind::combat_state:
     case MessageKind::entry_request:
     case MessageKind::entry_reply:
+    case MessageKind::equipment_view:
         break;
     default:
         return wire_error(operation, "Unknown wire message kind");

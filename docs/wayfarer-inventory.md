@@ -13,8 +13,8 @@ its ID until consumed. A later stack in a vacated slot gets a fresh ID.
 The [Wayfarer server adapter](../games/wayfarer/server/include/shark/wayfarer/inventory.hpp)
 prepares a typed [storage request](../server/storage/include/shark/storage/store.hpp).
 Use the store, account and character of the authenticated regional actor as
-the owner. The client may ask to inspect, split or merge. Only the trusted
-server can prepare a grant. Neither the Editor nor SharkAuthor can issue one.
+the owner. The player may ask to inspect, split, merge, equip or remove gear.
+Only the trusted server can prepare a grant. Neither the Editor nor SharkAuthor can issue one.
 
 | Action | Rule |
 | --- | --- |
@@ -22,6 +22,8 @@ server can prepare a grant. Neither the Editor nor SharkAuthor can issue one.
 | Grant | Validate the trusted catalog and resolve the item once. Fill partial stacks of that item in slot order, then use the lowest empty slots. The whole grant must fit. |
 | Split | Move a positive quantity smaller than the source stack into the specified empty slot. Preserve the source ID and allocate a new ID for the split. |
 | Merge | Move the requested positive quantity between distinct matching stacks. The destination must fit the entire amount. A fully consumed source ID retires. |
+| [Equip](wayfarer-equipment.md) | Use the server catalog to resolve a singleton stack's slot and power. Replace any prior reference in that slot atomically. |
+| Unequip | Clear the matching slot and stack reference. The stack stays in the bag. |
 
 A stack holds 1 through its declared limit, at most 999. Equipment has limit 1.
 A grant can request up to 15,984 units. Split and merge counts cannot exceed
@@ -75,7 +77,8 @@ No legacy balance becomes an item. The generic engine has no dependency on
 Wayfarer content, UI or authoring APIs.
 
 The [private payload codec](../server/storage/src/inventory_codec.cpp) uses
-version 1. It writes big-endian integers and canonical 36-byte UUID text.
+v1 for ordinary bags and v2 for [equipment history](wayfarer-equipment.md#compatibility).
+It writes big-endian integers and canonical 36-byte UUID text.
 The payload holds the store, account and character IDs, a base bag, up to eight
 ordered requests and terminal statuses, the latest bag and a SHA-256 checksum.
 The checksum detects corruption. Authority comes from session and writer checks.

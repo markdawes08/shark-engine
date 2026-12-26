@@ -842,7 +842,15 @@ struct LuaVm::Impl {
         lua_pushnumber(state, input->distance);
         if (portable)
             lua_pushvalue(state, 1);
-        lua_call(state, portable ? 6 : 5, LUA_MULTRET);
+        // Keep the portable state at argument six and preserve both original
+        // arities when the server supplied no equipment observations.
+        if (input->power) {
+            if (!portable)
+                lua_pushnil(state);
+            lua_pushinteger(state, input->power->attack);
+            lua_pushinteger(state, input->power->defense);
+        }
+        lua_call(state, input->power ? 8 : (portable ? 6 : 5), LUA_MULTRET);
         const int first = portable ? 2 : 1;
         if (lua_gettop(state) != first + 2 || lua_type(state, first) != LUA_TBOOLEAN ||
             !lua_isinteger(state, first + 1) || !lua_isinteger(state, first + 2))

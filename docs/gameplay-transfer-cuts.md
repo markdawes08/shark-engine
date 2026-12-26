@@ -105,10 +105,13 @@ writer, timed-out state and any observed outcome. A regional commit changes the
 completion route, not the original operation or its admission writer. An uncertain
 result retains that identity for reconciliation.
 
-M07c advances the co-located cut encoding to version 4. It binds each route
+M07c introduced co-located cut encoding version 4. It binds each route
 to its operation kind and includes the complete [inventory](wayfarer-inventory.md)
 request and any observed outcome, including the returned stacks. The portable
-child image, durable writer comparison and player wire format are unchanged.
+child image and durable writer comparison stay unchanged.
+M07d version 5 also covers each player's drained [equipment](wayfarer-equipment.md),
+including power, visual revision, original equip or unequip request and any
+observed result with its historical stack references.
 
 ## Commit and recovery boundary
 

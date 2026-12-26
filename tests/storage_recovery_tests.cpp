@@ -294,6 +294,55 @@ RegionTransferRequest regional_cut(const RegionWriter& source) {
 }
 } // namespace
 
+TEST_CASE("equipment publishes on drain and historical retries cannot undo a replacement",
+          "[storage-recovery]") {
+    Fixture f;
+    const auto writer = regional_writer(f);
+    const InventoryOwner bag{writer.store, account(), writer.character};
+    const ItemDefinitionId axe{value(generate_stable_id())};
+    const InventoryRequest first{bag, 2, 2, EquipStack{1, axe, EquipmentSlot::weapon, 4}};
+    const EquipmentState initial{2, EquipmentItem{axe, 4}};
+    {
+        auto store = value(Store::open(f.path, world()));
+        REQUIRE(value(store->inventory({bag, 1, 1, GrantItem{axe, 2, 1}}, writer)).status ==
+                InventoryStatus::committed);
+        REQUIRE(value(store->inventory(first, writer)).status == InventoryStatus::committed);
+    }
+    f.start();
+    Pair pair;
+    const auto session = f.login(pair);
+    const InventoryRequest swap{bag, 3, 3, EquipStack{2, axe, EquipmentSlot::weapon, 7}};
+    const auto ticket = value(f.owner->submit_inventory(
+        *pair.server, envelope(session, 2), *f.scene, f.entity, swap, 10s, 0ns, writer));
+    CHECK(value(f.owner->equipment(writer)) == initial);
+    REQUIRE(value(f.owner->revoke_session(session.session)));
+    f.settled();
+    // The same visible item has a fresh power. Fencing delivery cannot roll
+    // back the durable choice, even before the host takes the old ticket.
+    const EquipmentState current{2, EquipmentItem{axe, 7}};
+    CHECK(value(f.owner->equipment(writer)) == current);
+    CHECK(value(f.owner->take(ticket, *pair.server, *f.scene, 0ns, writer)).delivery ==
+          RuntimeDelivery::fenced);
+    value(f.owner->recover());
+    CHECK(value(f.owner->equipment(writer)) == current);
+    Pair fresh;
+    const auto next = f.login(fresh);
+    const auto retry = value(f.owner->submit_inventory(*fresh.server, envelope(next, 2), *f.scene,
+                                                       f.entity, first, 10s, 0ns, writer));
+    f.settled();
+    const auto reply = value(f.owner->take(retry, *fresh.server, *f.scene, 0ns, writer));
+    REQUIRE(reply.outcome);
+    const auto historical = std::get<InventoryResult>(value(*reply.outcome));
+    CHECK(historical.replayed);
+    CHECK(historical.snapshot.weapon == EquippedStack{1, 4});
+    CHECK(value(f.owner->equipment(writer)) == current);
+
+    value(f.owner->revoke_account(account()));
+    value(f.owner->recover());
+    CHECK(value(f.owner->equipment(writer)) == current);
+    rejected(f.owner->apply(*fresh.server, LoginRequest{account(), writer.character}, 0ns));
+}
+
 TEST_CASE("regional CAS fences a previously admitted stale worker write at its SQL boundary",
           "[storage-recovery]") {
     Fixture f;
@@ -306,6 +355,7 @@ TEST_CASE("regional CAS fences a previously admitted stale worker write at its S
     CHECK(value(f.owner->region_ownership(f.first.character))->writer == original);
     const auto control = value(f.owner->submit_region_commit(cut, 10s, 0ns));
     gate.entered();
+    rejected(f.owner->equipment(original));
     const auto request = f.transfer();
     const auto pending = value(f.owner->submit_transfer(
         *pair.server, envelope(session, 2), *f.scene, f.entity, request, 10s, 0ns, original));
@@ -319,6 +369,8 @@ TEST_CASE("regional CAS fences a previously admitted stale worker write at its S
     REQUIRE(*committed.outcome);
     const auto next = std::get<RegionTransferResult>(committed.outcome->value()).writer;
     CHECK(next.epoch == original.epoch + 1);
+    rejected(f.owner->equipment(original));
+    CHECK(value(f.owner->equipment(next)) == EquipmentState{});
     rejected(f.owner->take(pending, *pair.server, *f.scene, 0ns, original));
     CHECK(value(f.owner->runtime_stats()).retained == 1);
     const auto fenced = value(f.owner->take(pending, *pair.server, *f.scene, 0ns, next));

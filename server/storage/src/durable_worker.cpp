@@ -72,9 +72,18 @@ StoreResult execute_store(Store& store, const StoreCommand& command) {
             else if constexpr (std::is_same_v<T, ClaimRegion>)
                 return boxed(store.claim_region(value.character, value.entity, value.region,
                                                 value.instance));
-            else if constexpr (std::is_same_v<T, ReadRegionOwnership>)
-                return boxed(store.region_ownership(value.character));
-            else if constexpr (std::is_same_v<T, RegionTransferRequest>)
+            else if constexpr (std::is_same_v<T, ReadRegionalState>) {
+                auto ownership = store.region_ownership(value.character);
+                if (!ownership)
+                    return ownership.error();
+                if (!ownership.value())
+                    return StoreValue{std::optional<RegionalState>{}};
+                auto equipment = store.equipment(ownership.value()->writer);
+                if (!equipment)
+                    return equipment.error();
+                return StoreValue{std::optional<RegionalState>{
+                    RegionalState{*ownership.value(), equipment.value()}}};
+            } else if constexpr (std::is_same_v<T, RegionTransferRequest>)
                 return boxed(store.commit_region(value));
             else if constexpr (std::is_same_v<T, CommitRegions>)
                 return boxed(store.commit_regions(value.requests));

@@ -7,15 +7,24 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 
 namespace shark {
 
+// Optional, trusted server observations. The rules choose how they affect
+// damage within the existing combat bounds.
+struct CombatPower {
+    std::uint32_t attack;
+    std::uint32_t defense;
+};
+inline constexpr std::uint32_t combat_maximum_power = 100;
 struct CombatRuleInput {
     CombatActionKind kind;
     std::uint64_t tick;
     std::uint16_t actor_health;
     std::uint16_t target_health;
     double distance;
+    std::optional<CombatPower> power{};
 };
 struct CombatRuleDecision {
     bool allowed;

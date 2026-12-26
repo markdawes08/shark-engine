@@ -109,6 +109,9 @@ class CharacterAuthority final {
     // Entry needs a settled writer. Even a completed ownership control can
     // have changed the database before the host has taken its receipt.
     [[nodiscard]] Result<RegionWriter> entry_writer(net::CharacterId character) const;
+    // Last committed equipment drained on this owner, including outcomes
+    // whose delivery was fenced. Requires a settled current writer. No I/O.
+    [[nodiscard]] Result<EquipmentState> equipment(const RegionWriter& writer) const;
     [[nodiscard]] Result<std::vector<RuntimePendingCut>> runtime_pending() const;
     // Trusted host controls, not player intents. They share the sixteen-slot
     // worker budget; one control and one gameplay operation per account may

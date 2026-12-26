@@ -116,6 +116,7 @@ struct RegionPlayerCut {
     std::uint64_t connection;
     bool attached;
     std::optional<storage::RegionWriter> writer;
+    storage::EquipmentState equipment{};
 };
 // Owned observations, not a portable native/Lua image or an install credential.
 // Exact native, Lua, session, interest and worker owners remain retained locally.

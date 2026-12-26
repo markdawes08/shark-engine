@@ -28,6 +28,25 @@ std::unique_ptr<CombatRules> rules(const std::string& body) {
 }
 } // namespace
 
+TEST_CASE("Equipment observations preserve portable state and reject excess power before Lua",
+          "[combat-rules]") {
+    auto owner = take(CombatRules::create_portable({"scripts/power.lua", R"lua(
+        function on_combat(k, t, a, b, d, state, attack, defense)
+            state[1] = state[1] + 1
+            return true, 10 + attack - defense, 10
+        end
+    )lua"}));
+    auto request = input();
+    request.power = CombatPower{combat_maximum_power + 1, 0};
+    CHECK_FALSE(owner->evaluate(request));
+    request.power = CombatPower{0, combat_maximum_power + 1};
+    CHECK_FALSE(owner->evaluate(request));
+    CHECK(take(owner->stats()).evaluations == 0);
+    request.power = CombatPower{6, 3};
+    CHECK(take(owner->evaluate(request)).damage == 13);
+    CHECK(take(owner->capture_portable()).state[0] == 1);
+}
+
 TEST_CASE("Portable combat rules retain only explicit value slots across fresh VMs and restore",
           "[combat-rules][portable-combat-rules]") {
     const ScriptSourceSnapshot source{"scripts/portable-combat.lua", R"lua(

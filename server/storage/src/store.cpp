@@ -2695,6 +2695,20 @@ Result<void> validate_transfer_request(const TransferRequest& request) {
     return {};
 }
 
+Result<EquipmentState> Store::equipment(const RegionWriter& writer) const {
+    if (auto checked = impl_->guard("storage.equipment"); !checked)
+        return checked.error();
+    if (auto valid = impl_->check_writer_sql(writer.character, writer); !valid)
+        return valid.error();
+    const auto row = impl_->inventory(writer.character);
+    if (row == impl_->inventories.end())
+        return EquipmentState{};
+    const auto state = detail::project_equipment(row->current());
+    if (!state)
+        return impl_->connection->invalid("Invalid inventory equipment references");
+    return *state;
+}
+
 Result<InventoryResult> Store::inventory(const InventoryRequest& request,
                                          const RegionWriter& writer) {
     if (auto checked = impl_->guard("storage.inventory"); !checked)

@@ -89,6 +89,13 @@ function on_combat(kind, tick, actor_health, target_health, distance)
 end
 ```
 
+When supplied, `CombatRuleInput::power` adds the attacker's weapon power and
+target's armor power as integer arguments seven and eight. Both are in 0..100.
+Argument six is the portable state table or nil for an ordinary VM. Without
+power the original five or six arguments are unchanged. Persistent RegionWorld
+ticks supply these values from committed [equipment](wayfarer-equipment.md).
+The Snow Pass formula lives in the Wayfarer server module.
+
 Kinds are strike 1, interaction 2 and projectile 3. Inputs are bounded owned server observations;
 tick fits a signed Lua integer and both participants are alive. Exactly three
 returns are required: boolean allowed, integer damage and integer cooldown ticks.

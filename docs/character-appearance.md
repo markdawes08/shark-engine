@@ -4,7 +4,9 @@
 the displayed pose from a `CharacterAnimator` that uses the same immutable
 `CharacterAnimation` instance. Use it from the serialized caller of the
 animator. Inventory, equipment ownership and gameplay effects belong to
-gameplay services. [Core appearance API](../engine/core/include/shark/character_appearance.hpp)
+gameplay services. [Wayfarer](wayfarer-equipment.md#replication-and-appearance)
+maps replicated definition IDs to a complete local attachment set.
+[Core appearance API](../engine/core/include/shark/character_appearance.hpp)
 
 ## Sockets and transforms
 

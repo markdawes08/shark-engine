@@ -4,6 +4,9 @@
 
 namespace shark::storage::detail {
 
+// Validate all references before deriving the public choices and server modifiers.
+[[nodiscard]] std::optional<EquipmentState> project_equipment(const Inventory& bag);
+
 // One checkpoint and at most eight transitions. Each retained result is
 // reconstructed on load, so historical reads never use today's bag.
 struct InventoryReceipt {

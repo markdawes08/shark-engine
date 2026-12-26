@@ -20,6 +20,9 @@ bool valid_input(const CombatRuleInput& input) {
     if (input.kind != CombatActionKind::strike && input.kind != CombatActionKind::interact &&
         input.kind != CombatActionKind::projectile)
         return false;
+    if (input.power &&
+        (input.power->attack > combat_maximum_power || input.power->defense > combat_maximum_power))
+        return false;
     const double range = input.kind == CombatActionKind::strike       ? combat_strike_range
                          : input.kind == CombatActionKind::projectile ? combat_projectile_range
                                                                       : combat_interaction_range;
