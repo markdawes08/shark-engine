@@ -32,7 +32,8 @@ enum class MessageKind : std::uint8_t {
     combat_state = 12,
     entry_request = 13,
     entry_reply = 14,
-    equipment_view = 15
+    equipment_view = 15,
+    quest_view = 16
 };
 
 // Hello/hello_ack are empty. Diagnostic and independently versioned session

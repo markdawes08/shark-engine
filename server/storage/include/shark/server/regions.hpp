@@ -259,6 +259,10 @@ class RegionWorld final {
     [[nodiscard]] Result<storage::RuntimeCompletion>
     take_inventory(const RegionGrant& grant, storage::CharacterAuthority& authority,
                    net::TlsTransport& transport, storage::RuntimeTicket ticket, MonotonicTime now);
+    // Host-only settlement after loss of the recipient connection.
+    [[nodiscard]] Result<storage::RuntimeCompletion>
+    take_inventory_fenced(storage::CharacterAuthority& authority, storage::RuntimeTicket ticket,
+                          MonotonicTime now);
     // Trusted game host only. Both participants must have confirmed the
     // same immutable request before submit. A ticket settles without peers.
     [[nodiscard]] Result<TradeParticipant>

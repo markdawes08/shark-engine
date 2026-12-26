@@ -37,6 +37,13 @@ pair to the trusted owner without requiring live connections. Drain even
 after a timeout or disconnect. After recovery, use the same immutable pair
 and both current writers. Never retry one side independently.
 
+The trusted regional host can also collect an inventory ticket through
+`take_inventory_fenced` after the original connection is lost. It returns
+the original request, session, entity, writer and settled result to the host
+with fenced delivery. It does not authorize player delivery. Ordinary and
+fenced takes consume the same ticket, and a frozen regional cut blocks the
+regional drain.
+
 Each accepted submission returns `(RuntimeId, sequence)`. The owner incarnation
 is a fresh UUID and the ticket sequence never wraps. These ephemeral tickets are
 distinct from durable economic operation IDs and cannot authorize a retry.

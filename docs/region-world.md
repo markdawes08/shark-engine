@@ -161,6 +161,9 @@ claimed.
 [Inventory](wayfarer-inventory.md) shares these ticket slots and requires a
 persisted writer. Use `submit_inventory` and `take_inventory` for bag requests.
 A take with the wrong operation kind leaves the original ticket available.
+The trusted host can use `take_inventory_fenced` to settle that original
+ticket after disconnect without delivering it to a stale session. This and
+the ordinary take share one retained route.
 
 [Trade](wayfarer-trade.md) uses two current grants and transports. The
 host checks each living participant with `trade_participant`. After both

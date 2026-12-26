@@ -149,6 +149,7 @@ not establish file or gameplay-wire formats.
 | [0094](0094-wayfarer-quests.md) | NPC combat, persistent quest credit and one-time loot |
 | [0095](0095-wayfarer-trade.md) | Two-player trade and paired inventory receipts |
 | [0096](0096-wayfarer-social.md) | Party membership and authenticated bounded chat |
+| [0097](0097-wayfarer-connected-hud.md) | Connected HUD state, quest views and viewport overlay |
 
 The [machine-readable requirements](../coverage/requirements.json) assign
 implementation and verification ownership. A later assignment may refine an

@@ -241,6 +241,10 @@ class CharacterAuthority final {
     submit_inventory(net::TlsTransport& transport, const net::SessionEnvelope& authority,
                      Scene& scene, EntityHandle entity, const InventoryRequest& request,
                      MonotonicTime deadline, MonotonicTime now, const RegionWriter& writer);
+    // Trusted settlement only. The outcome is never authorized for player
+    // delivery and consumes the same retained slot as an ordinary take.
+    [[nodiscard]] Result<RuntimeCompletion> take_inventory_fenced(RuntimeTicket ticket,
+                                                                  MonotonicTime now);
     // The trusted host has retained the other participant's confirmation for
     // this exact offer revision. Recheck both live owners and spend only the
     // final confirmation. One worker ticket occupies both accounts.

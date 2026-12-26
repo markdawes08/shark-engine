@@ -15,7 +15,7 @@ service. Keep player input separate from those development commands.
 | [M07e](../handoffs/M07e-wayfarer-quests.md) | [NPC combat and quest loot](../wayfarer-quests.md) with enemy respawn, durable progress and one-time rewards across handoff, retries and reconnect. |
 | [M07f](../handoffs/M07f-wayfarer-trade.md) | [Two-player trade](../wayfarer-trade.md) with revised offers, two confirmations and atomic settlement. Both inventories retain the original exchange for recovery. |
 | [M07g](../handoffs/M07g-wayfarer-social.md) | [Party membership and chat](../wayfarer-social.md), with visibility across a regional handoff and bounded authenticated delivery. |
-| M07h | Connected HUD for health, targets, actions, quest progress and recovery. Distinguish prediction, pending commands and confirmed results. Keep the world running while UI owns input. |
+| [M07h](../handoffs/M07h-wayfarer-hud.md) | [Connected HUD](../wayfarer-connected-hud.md), quest views, target cycling and a local two-process graphical host are implemented. Dynamic replicas and actual UI focus remain open. |
 | M07i | Inventory, equipment, trade, party and chat controls. Show durable results, rejection and recovery, with keyboard and text focus. |
 | M07j | Two distinct authenticated local clients complete the loop across an internal boundary with trade in flight, party visibility and correct logout and reconnect. Exercise concurrent rewards and trades, ownership failures, full inventory, disconnects and chat limits. |
 

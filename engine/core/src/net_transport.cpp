@@ -46,7 +46,8 @@ bool allowed_message(MessageKind kind, bool from_server, bool authenticated) {
     if (from_server)
         return kind == MessageKind::session_reply || kind == MessageKind::replication_state ||
                kind == MessageKind::movement_state || kind == MessageKind::combat_state ||
-               kind == MessageKind::entry_reply || kind == MessageKind::equipment_view;
+               kind == MessageKind::entry_reply || kind == MessageKind::equipment_view ||
+               kind == MessageKind::quest_view;
     return kind == MessageKind::session_request || kind == MessageKind::replication_control ||
            kind == MessageKind::movement_input || kind == MessageKind::combat_action ||
            kind == MessageKind::entry_request;

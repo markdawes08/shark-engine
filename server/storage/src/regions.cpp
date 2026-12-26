@@ -1399,6 +1399,23 @@ RegionWorld::take_inventory(const RegionGrant& grant, storage::CharacterAuthorit
                                    ticket, now);
     });
 }
+Result<storage::RuntimeCompletion>
+RegionWorld::take_inventory_fenced(storage::CharacterAuthority& authority,
+                                   storage::RuntimeTicket ticket, MonotonicTime now) {
+    return boundary<storage::RuntimeCompletion>("server.regions.inventory.fenced_take", [&] {
+        impl_->clock(now);
+        impl_->owner_authority(authority);
+        const auto route = std::ranges::find_if(impl_->pending, [&](const auto& slot) {
+            return slot && slot->kind == RegionDurableKind::inventory && slot->ticket == ticket;
+        });
+        if (route == impl_->pending.end())
+            fail("Inventory ticket does not belong to this regional owner");
+        auto completion = require_value(authority.take_inventory_fenced(ticket, now));
+        if (completion.outcome)
+            route->reset();
+        return completion;
+    });
+}
 Result<TradeParticipant> RegionWorld::trade_participant(TradePeer peer,
                                                         storage::CharacterAuthority& authority,
                                                         MonotonicTime now) {

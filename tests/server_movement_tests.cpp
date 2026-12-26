@@ -1286,6 +1286,9 @@ function on_combat(kind,tick,actor,target,distance) return true,25,10 end
 #include "wayfarer_quest_cases.hpp"
 #include "wayfarer_social_cases.hpp"
 #include "wayfarer_chat_cases.hpp"
+#include "wayfarer_hud_cases.hpp"
+#include "wayfarer_hud_pump_cases.hpp"
+#include "wayfarer_inventory_host_cases.hpp"
 #include "wayfarer_trade_cases.hpp"
 // clang-format on
 

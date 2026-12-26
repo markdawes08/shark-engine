@@ -888,7 +888,7 @@
       "planned_fixture": "MMOWorld/QuestTradePartyLoop, ConcurrentTradeDisconnect, CharacterReconnectUI and BoundedChat fixtures.",
       "verification": {
         "status": "NOT_RUN",
-        "reason": "M07a through M07g supply Wayfarer authoring, authenticated entry, reconnect, durable inventory, equipment, quests, atomic trade, party membership and bounded authenticated chat. Client UI and full two-player acceptance remain open. Native authoring interaction is deferred under BL-M07A-UI-01."
+        "reason": "M07a through M07g supply Wayfarer authoring, authenticated entry, reconnect, durable inventory, equipment, quests, atomic trade, party membership and bounded authenticated chat. M07h adds a local connected client and host, HUD state and layout, and quest wire. The connected process uses a static scene and simulated UI capture. Dynamic replicas, visual target picking and interactive UI focus, player controls, and full two-player acceptance remain open. Native authoring interaction is deferred under BL-M07A-UI-01."
       }
     },
     {
@@ -1012,6 +1012,17 @@
   ],
   "implemented_surface": {
     "features": [
+      {
+        "id": "wayfarer.connected-hud",
+        "name": "Connected gameplay HUD state",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.hud"],
+        "test_sources": ["tests/server_movement_tests.cpp", "tests/wayfarer_hud_cases.hpp"],
+        "fixtures": ["games/wayfarer/include/shark/wayfarer/connected_hud.hpp", "games/wayfarer/src/connected_hud.cpp", "tests/server_region_cases.hpp", "tests/wayfarer_connected_process.py", "games/wayfarer/client/src/connected_runtime.cpp", "games/wayfarer/client/src/connected_main.cpp", "games/wayfarer/server/src/dev_host_main.cpp"],
+        "fixture_reason": "Use real connected entry and gameplay owners to check confirmed, pending and recovery state. The standalone local process fixture passed with validation on both available GPUs. It renders a static scene and uses host-simulated UI capture.",
+        "external_fixture_reason": "Connected gameplay observations require authenticated sessions, a regional owner and an available client package for the standalone process fixture.",
+        "featureworld_cases": []
+      },
       {
         "id": "wayfarer.party",
         "name": "Authenticated party membership and visibility",
@@ -4463,6 +4474,160 @@
       }
     ],
     "commands": [
+      {
+        "id": "storage.runtime.inventory.take-fenced",
+        "name": "Drain a retained inventory completion through the trusted runtime owner",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.hud"],
+        "test_sources": ["tests/server_movement_tests.cpp", "tests/wayfarer_inventory_host_cases.hpp"],
+        "fixtures": ["server/storage/include/shark/storage/characters.hpp", "server/storage/src/characters.cpp", "server/storage/include/shark/server/regions.hpp", "server/storage/src/regions.cpp", "tests/server_region_cases.hpp"],
+        "fixture_reason": "Retain original ticket, writer and request across disconnect and handoff while restricting settlement to the trusted host.",
+        "external_fixture_reason": "Settlement requires an authenticated regional owner and durable worker.",
+        "featureworld_cases": []
+      },
+      {
+        "id": "server.regions.inventory.take-fenced",
+        "name": "Drain a retained inventory completion through the regional host",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.hud"],
+        "test_sources": ["tests/server_movement_tests.cpp", "tests/wayfarer_inventory_host_cases.hpp"],
+        "fixtures": ["server/storage/include/shark/storage/characters.hpp", "server/storage/src/characters.cpp", "server/storage/include/shark/server/regions.hpp", "server/storage/src/regions.cpp", "tests/server_region_cases.hpp"],
+        "fixture_reason": "Retain original ticket, writer and request across disconnect and handoff while restricting settlement to the trusted host.",
+        "external_fixture_reason": "Settlement requires an authenticated regional owner and durable worker.",
+        "featureworld_cases": []
+      },
+      {
+        "id": "wayfarer.hud.pump",
+        "name": "Pump connected HUD frames from the bound transport",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.hud"],
+        "test_sources": ["tests/server_movement_tests.cpp", "tests/wayfarer_hud_pump_cases.hpp"],
+        "fixtures": ["games/wayfarer/include/shark/wayfarer/connected_hud_pump.hpp", "games/wayfarer/src/connected_hud_pump.cpp", "tests/server_region_cases.hpp"],
+        "fixture_reason": "Exercise authenticated frame dispatch, gameplay updates, unhandled frames and recovery using the current client transport.",
+        "external_fixture_reason": "The connected pump requires actual player session, transport and gameplay owners.",
+        "featureworld_cases": []
+      },
+      {
+        "id": "wayfarer.hud.render",
+        "name": "Append connected HUD to the client viewport",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.hud-layout"],
+        "test_sources": ["tests/wayfarer_hud_layout_tests.cpp", "tests/wayfarer_connected_input_tests.cpp"],
+        "fixtures": ["games/wayfarer/client/include/shark/wayfarer/hud_viewport.hpp", "games/wayfarer/client/src/hud_viewport.cpp", "games/wayfarer/client/src/connected_input.hpp", "tests/wayfarer_connected_input_tests.cpp"],
+        "fixture_reason": "Check HUD overlay geometry, text, clipping and validation using the client viewport request. Exercise connected input capture and cycling through confirmed targets.",
+        "external_fixture_reason": "The connected HUD uses the engine client rendering boundary.",
+        "featureworld_cases": []
+      },
+      {
+        "id": "wayfarer.quest-view.encode",
+        "name": "Encode a bounded quest view",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.hud"],
+        "test_sources": ["tests/server_movement_tests.cpp", "tests/wayfarer_hud_cases.hpp"],
+        "fixtures": ["games/wayfarer/include/shark/wayfarer/connected_hud.hpp", "games/wayfarer/src/quest_view.cpp", "games/wayfarer/server/src/quest_view_server.cpp", "tests/server_region_cases.hpp"],
+        "fixture_reason": "Exercise checked quest progress using actual regional and client session owners.",
+        "external_fixture_reason": "Quest display requires authenticated gameplay and durable inventory state.",
+        "featureworld_cases": []
+      },
+      {
+        "id": "wayfarer.quest-view.decode",
+        "name": "Decode a bounded quest view",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.hud"],
+        "test_sources": ["tests/server_movement_tests.cpp", "tests/wayfarer_hud_cases.hpp"],
+        "fixtures": ["games/wayfarer/include/shark/wayfarer/connected_hud.hpp", "games/wayfarer/src/quest_view.cpp", "games/wayfarer/server/src/quest_view_server.cpp", "tests/server_region_cases.hpp"],
+        "fixture_reason": "Exercise checked quest progress using actual regional and client session owners.",
+        "external_fixture_reason": "Quest display requires authenticated gameplay and durable inventory state.",
+        "featureworld_cases": []
+      },
+      {
+        "id": "wayfarer.quest-view.publish",
+        "name": "Publish a current player quest view",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.hud"],
+        "test_sources": ["tests/server_movement_tests.cpp", "tests/wayfarer_hud_cases.hpp"],
+        "fixtures": ["games/wayfarer/include/shark/wayfarer/connected_hud.hpp", "games/wayfarer/src/quest_view.cpp", "games/wayfarer/server/src/quest_view_server.cpp", "tests/server_region_cases.hpp"],
+        "fixture_reason": "Exercise checked quest progress using actual regional and client session owners.",
+        "external_fixture_reason": "Quest display requires authenticated gameplay and durable inventory state.",
+        "featureworld_cases": []
+      },
+      {
+        "id": "wayfarer.hud.create",
+        "name": "Bind HUD to a connected session and combat life",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.hud"],
+        "test_sources": ["tests/server_movement_tests.cpp", "tests/wayfarer_hud_cases.hpp"],
+        "fixtures": ["games/wayfarer/include/shark/wayfarer/connected_hud.hpp", "games/wayfarer/src/connected_hud.cpp", "tests/server_region_cases.hpp"],
+        "fixture_reason": "Exercise connected client state with authenticated gameplay observations.",
+        "external_fixture_reason": "The connected HUD requires player session and gameplay owners.",
+        "featureworld_cases": []
+      },
+      {
+        "id": "wayfarer.hud.refresh",
+        "name": "Refresh confirmed gameplay and movement observations",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.hud"],
+        "test_sources": ["tests/server_movement_tests.cpp", "tests/wayfarer_hud_cases.hpp"],
+        "fixtures": ["games/wayfarer/include/shark/wayfarer/connected_hud.hpp", "games/wayfarer/src/connected_hud.cpp", "tests/server_region_cases.hpp"],
+        "fixture_reason": "Exercise connected client state with authenticated gameplay observations.",
+        "external_fixture_reason": "The connected HUD requires player session and gameplay owners.",
+        "featureworld_cases": []
+      },
+      {
+        "id": "wayfarer.hud.select",
+        "name": "Select an observed combat target",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.hud"],
+        "test_sources": ["tests/server_movement_tests.cpp", "tests/wayfarer_hud_cases.hpp"],
+        "fixtures": ["games/wayfarer/include/shark/wayfarer/connected_hud.hpp", "games/wayfarer/src/connected_hud.cpp", "tests/server_region_cases.hpp"],
+        "fixture_reason": "Exercise connected client state with authenticated gameplay observations.",
+        "external_fixture_reason": "The connected HUD requires player session and gameplay owners.",
+        "featureworld_cases": []
+      },
+      {
+        "id": "wayfarer.hud.pending",
+        "name": "Track an admitted action awaiting confirmation",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.hud"],
+        "test_sources": ["tests/server_movement_tests.cpp", "tests/wayfarer_hud_cases.hpp"],
+        "fixtures": ["games/wayfarer/include/shark/wayfarer/connected_hud.hpp", "games/wayfarer/src/connected_hud.cpp", "tests/server_region_cases.hpp"],
+        "fixture_reason": "Exercise connected client state with authenticated gameplay observations.",
+        "external_fixture_reason": "The connected HUD requires player session and gameplay owners.",
+        "featureworld_cases": []
+      },
+      {
+        "id": "wayfarer.hud.receive_quests",
+        "name": "Receive an authenticated quest observation",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.hud"],
+        "test_sources": ["tests/server_movement_tests.cpp", "tests/wayfarer_hud_cases.hpp"],
+        "fixtures": ["games/wayfarer/include/shark/wayfarer/connected_hud.hpp", "games/wayfarer/src/connected_hud.cpp", "tests/server_region_cases.hpp"],
+        "fixture_reason": "Exercise connected client state with authenticated gameplay observations.",
+        "external_fixture_reason": "The connected HUD requires player session and gameplay owners.",
+        "featureworld_cases": []
+      },
+      {
+        "id": "wayfarer.hud.recover",
+        "name": "Retain the last display during recovery",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.hud"],
+        "test_sources": ["tests/server_movement_tests.cpp", "tests/wayfarer_hud_cases.hpp"],
+        "fixtures": ["games/wayfarer/include/shark/wayfarer/connected_hud.hpp", "games/wayfarer/src/connected_hud.cpp", "tests/server_region_cases.hpp"],
+        "fixture_reason": "Exercise connected client state with authenticated gameplay observations.",
+        "external_fixture_reason": "The connected HUD requires player session and gameplay owners.",
+        "featureworld_cases": []
+      },
+      {
+        "id": "wayfarer.hud.snapshot",
+        "name": "Inspect the connected HUD state",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.hud"],
+        "test_sources": ["tests/server_movement_tests.cpp", "tests/wayfarer_hud_cases.hpp"],
+        "fixtures": ["games/wayfarer/include/shark/wayfarer/connected_hud.hpp", "games/wayfarer/src/connected_hud.cpp", "tests/server_region_cases.hpp"],
+        "fixture_reason": "Exercise connected client state with authenticated gameplay observations.",
+        "external_fixture_reason": "The connected HUD requires player session and gameplay owners.",
+        "featureworld_cases": []
+      },
       {
         "id": "terminal.character.prepare",
         "name": "SharkAuthor JSON-RPC character.prepare",

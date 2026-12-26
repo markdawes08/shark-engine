@@ -451,6 +451,10 @@ Both players confirm the same revision. A single ticket follows the exchange
 across a regional handoff.
 [Party membership and chat](../wayfarer-social.md) use authenticated regional
 sessions and remain available across co-located handoffs.
+[Connected HUD components](../wayfarer-connected-hud.md) observe confirmed
+combat, quest progress and recovery separately from predicted input. A local
+two-process host draws the HUD over a static prepared scene. Dynamic replicas
+and actual UI focus remain open.
 Build a small game module and data set covering character selection,
 equipment/inventory, a combat/loot/quest loop, death/respawn, atomic two-player
 trade, party and bounded authenticated chat. Add HUD/input focus for health,

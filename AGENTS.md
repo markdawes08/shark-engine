@@ -54,14 +54,22 @@ native interactive checks to [BL-20D-UI-01](docs/backlog.md#deferred-items) and
 authorized 20e; unperformed checks remain NOT_RUN and full REQ-20 stays NOT_RUN.
 Preserve prior evidence and failures.
 
-**Current handoff: [M07g, Wayfarer party and chat](docs/handoffs/M07g-wayfarer-social.md).**
+**Current handoff: [M07h, Wayfarer connected HUD](docs/handoffs/M07h-wayfarer-hud.md).**
+Follow [ADR 0097](docs/architecture/0097-wayfarer-connected-hud.md) and the
+[connected HUD contract](docs/wayfarer-connected-hud.md). The state adapter,
+quest-view wire and client viewport overlay are implemented. Retain their session,
+life, revision, verified-frame and prediction boundaries. The local connected
+host currently draws a static prepared scene. M07h remains open for dynamic
+replicas and actual UI focus behavior.
+Full REQ-M07 remains NOT_RUN. Manual UI and audible checks remain paused.
+
+The [M07g handoff](docs/handoffs/M07g-wayfarer-social.md) remains applicable.
 Follow [ADR 0096](docs/architecture/0096-wayfarer-social.md) and the
 [social contract](docs/wayfarer-social.md). Preserve authenticated party
 membership across reconnect and co-located handoff, and bind invitations to
 the invitee's session and life. Chat checks both participants and party
 revision at delivery. Preserve bounded queues and account rate limits.
-M07h adds the connected HUD. Full REQ-M07 remains NOT_RUN. Manual UI and
-audible checks remain paused.
+Full REQ-M07 remains NOT_RUN. Manual UI and audible checks remain paused.
 
 The [M07f handoff](docs/handoffs/M07f-wayfarer-trade.md) remains applicable.
 Follow [ADR 0095](docs/architecture/0095-wayfarer-trade.md) and the
@@ -786,7 +794,9 @@ allocation boundary.
 | EngineCore | Shared scene/math/timing/networking and CPU contracts; no presentation/authoring dependencies |
 | EngineClient / Engine | Client presentation; Engine is the client composition interface |
 | SharkWayfarer | Game definitions, entry and visual equipment protocols and client state using only Core |
+| SharkWayfarerClient / WayfarerConnected | Client-only HUD and local connected development presentation |
 | SharkWayfarerServer | Authenticated entry, inventory, equipment, combat rules, quests, trading, parties and chat using SharkWayfarer and EngineStorage |
+| WayfarerDevHost | Loopback-only disposable development world using explicit test credentials |
 | EngineTools | CPU authoring and imports using Core, with private Wayfarer validation, independently buildable without Client or Editor |
 | Editor | Tools and Client; adapters use shared authoring services |
 | Runtime | Engine only; no Editor, Tools, ImGui/ImGuizmo, source parsers/decoders or offline shader compiler |

@@ -73,6 +73,20 @@ LUA_CASES = {
     'lua.input.action': 'featureworld.input-actions',
 }
 GAMEPLAY_SURFACES = {
+    'storage.runtime.inventory.take-fenced': 'shark.wayfarer.hud',
+    'server.regions.inventory.take-fenced': 'shark.wayfarer.hud',
+    'wayfarer.hud.pump': 'shark.wayfarer.hud',
+    'wayfarer.hud.render': 'shark.wayfarer.hud-layout',
+    'wayfarer.quest-view.encode': 'shark.wayfarer.hud',
+    'wayfarer.quest-view.decode': 'shark.wayfarer.hud',
+    'wayfarer.quest-view.publish': 'shark.wayfarer.hud',
+    'wayfarer.hud.create': 'shark.wayfarer.hud',
+    'wayfarer.hud.refresh': 'shark.wayfarer.hud',
+    'wayfarer.hud.select': 'shark.wayfarer.hud',
+    'wayfarer.hud.pending': 'shark.wayfarer.hud',
+    'wayfarer.hud.receive_quests': 'shark.wayfarer.hud',
+    'wayfarer.hud.recover': 'shark.wayfarer.hud',
+    'wayfarer.hud.snapshot': 'shark.wayfarer.hud',
     'wayfarer.party.shared_revision': 'shark.wayfarer.social',
     'wayfarer.party.forget': 'shark.wayfarer.social',
     'wayfarer.chat.send': 'shark.wayfarer.social',
@@ -199,7 +213,7 @@ def audit(manifest, cpu, gpu, registered, declared):
     # These tests share CMake target guards with the respective profile markers.
     # A disabled target still needs its literal CTest declaration below.
     server_tests = {'shark.server.movement', 'shark.server.combat', 'shark.server.gameplay-lifecycle',
-                    'shark.wayfarer.entry', 'shark.wayfarer.quests', 'shark.wayfarer.trade', 'shark.wayfarer.social',
+                    'shark.wayfarer.entry', 'shark.wayfarer.quests', 'shark.wayfarer.trade', 'shark.wayfarer.social', 'shark.wayfarer.hud',
                     'shark.storage.characters',
                     'shark.wayfarer.inventory', 'shark.storage.inventory', 'shark.wayfarer.equipment'}
     other_profile = {}
@@ -210,6 +224,8 @@ def audit(manifest, cpu, gpu, registered, declared):
         other_profile['terminal.scene.physics'] = {'shark.server.play-acceptance'}
     if 'shark.editor.dependencies' not in registered:
         other_profile.setdefault('terminal.scene.physics', set()).add('shark.editor.gui-adapter')
+    if 'shark.wayfarer.hud-layout' not in registered:
+        other_profile.setdefault('wayfarer.hud.render', set()).add('shark.wayfarer.hud-layout')
     if 'shark.client.offscreen-cli' not in registered:
         other_profile['graphics.prefab-lifetimes'] = {'shark.client.scene-render-cli'}
     rows = []

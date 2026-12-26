@@ -101,6 +101,7 @@ TEST_CASE("mutual TLS exposes only verified live server-side certificate identit
     CHECK_FALSE(pair.server->send(MessageKind::entry_request, {}));
     CHECK_FALSE(pair.client->send(MessageKind::entry_reply, {}));
     CHECK_FALSE(pair.client->send(MessageKind::equipment_view, {}));
+    CHECK_FALSE(pair.client->send(MessageKind::quest_view, {}));
     REQUIRE(pair.client->send(MessageKind::session_request, {}));
     CHECK_FALSE(pair.client->send(MessageKind::probe, {}));
     CHECK_FALSE(pair.server->send(MessageKind::session_request, {}));
@@ -154,6 +155,31 @@ TEST_CASE("diagnostic TLS cannot furnish a player identity or admit session traf
     CHECK_FALSE(pair.client->send(MessageKind::entry_request, {}));
     CHECK_FALSE(pair.server->send(MessageKind::entry_reply, {}));
     CHECK_FALSE(pair.server->send(MessageKind::equipment_view, {}));
+    CHECK_FALSE(pair.server->send(MessageKind::quest_view, {}));
+}
+
+TEST_CASE("authenticated quest views are server-to-client only", "[net-mtls]") {
+    MutualPair pair;
+    REQUIRE(pair.ready());
+    CHECK_FALSE(pair.client->send(MessageKind::quest_view, {}));
+    const std::vector<std::byte> body{std::byte{9}, std::byte{16}};
+    REQUIRE(pair.server->send(MessageKind::quest_view, body));
+    bool received = false;
+    const auto deadline = std::chrono::steady_clock::now() + 5s;
+    while (!received && std::chrono::steady_clock::now() < deadline) {
+        pair.now += 1us;
+        REQUIRE(pair.client->poll(pair.now));
+        REQUIRE(pair.server->poll(pair.now));
+        auto frame = pair.client->receive();
+        REQUIRE(frame);
+        if (frame.value()) {
+            CHECK(frame.value()->kind == MessageKind::quest_view);
+            CHECK(frame.value()->payload == body);
+            received = true;
+        }
+        std::this_thread::yield();
+    }
+    CHECK(received);
 }
 
 TEST_CASE("mutual TLS replication channels preserve server and client message directions",

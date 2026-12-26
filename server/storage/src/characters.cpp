@@ -1377,6 +1377,39 @@ Result<RuntimeCompletion> CharacterAuthority::take(RuntimeTicket ticket,
     return completion;
 }
 
+Result<RuntimeCompletion> CharacterAuthority::take_inventory_fenced(RuntimeTicket ticket,
+                                                                    MonotonicTime now) {
+    constexpr auto operation = "storage.runtime.inventory_fenced_take";
+    if (auto checked = impl_->owner(operation); !checked)
+        return checked.error();
+    if (!impl_->runtime_id || ticket.owner != *impl_->runtime_id || ticket.sequence == 0)
+        return rejected(operation, "Unknown inventory owner or ticket");
+    const auto position =
+        std::find_if(impl_->pending.begin(), impl_->pending.end(),
+                     [&](const auto& slot) { return slot && slot->ticket == ticket; });
+    if (position == impl_->pending.end() || !(**position).inventory)
+        return rejected(operation, "Ticket is not a retained inventory operation");
+    if (auto observed = poll(now); !observed)
+        return observed.error();
+    auto& slot = **position;
+    RuntimeCompletion completion{
+        ticket, slot.timed_out ? RuntimeDelivery::timed_out : RuntimeDelivery::pending,
+        std::nullopt, std::nullopt};
+    completion.writer = slot.writer;
+    completion.session = slot.session;
+    completion.entity = slot.entity;
+    completion.inventory = slot.inventory;
+    if (!slot.outcome)
+        return completion;
+    if (!slot.timed_out)
+        completion.delivery = !*slot.outcome && needs_reconciliation(slot.outcome->error())
+                                  ? RuntimeDelivery::reconciliation_required
+                                  : RuntimeDelivery::fenced;
+    completion.outcome = std::move(slot.outcome);
+    position->reset();
+    return completion;
+}
+
 Result<RuntimeCompletion> CharacterAuthority::take_trade(RuntimeTicket ticket, MonotonicTime now) {
     constexpr auto operation = "storage.runtime.trade_take";
     if (auto checked = impl_->owner(operation); !checked)
