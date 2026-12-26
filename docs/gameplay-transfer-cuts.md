@@ -112,6 +112,9 @@ child image and durable writer comparison stay unchanged.
 M07d version 5 also covers each player's drained [equipment](wayfarer-equipment.md),
 including power, visual revision, original equip or unequip request and any
 observed result with its historical stack references.
+M07e version 6 includes [quest](wayfarer-quests.md) rules, credit, claims,
+progress and committed events. It captures NPC roles, spawn settings and
+combat lives, including a dead enemy's deadline without a live native body.
 
 ## Commit and recovery boundary
 

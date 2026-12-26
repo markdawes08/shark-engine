@@ -106,8 +106,12 @@ additional post-step readiness check described below.
 The host can register at most 16 separate NPC roots using `bind_npc`. Registration
 requires a world identity, a checked live dynamic primitive body and a ready
 bounded footprint. Body/entity generation and captured primitive settings remain
-fenced. NPCs have no fake CharacterId, login session, combat target or durable
-economy access.
+fenced. NPCs have no CharacterId, session or durable writer. By default they
+remain passive. Explicit giver and enemy roles add opaque combat lives to
+the nearby target list. See [NPC combat and loot](wayfarer-quests.md).
+A dead enemy has an empty body handle and a retained respawn deadline.
+It rejects velocity writes until the native owner creates a new body.
+Respawn issues a fresh grant even within the same region.
 
 `submit_npc_velocity` accepts one finite horizontal intent per tick, with zero Y
 and XZ speed at most movement_speed (6 m/s). Omission stops horizontal motion;
@@ -128,7 +132,7 @@ required. Player ownership remains the actual CharacterId; only the exact
 recipient row is the observer. NPC rows have no owner or observer identity.
 
 M06e adds [motion and completed tick](character-motion.md) for each present
-player and NPC from its checked native body. Private player life changes
+player and NPC from its checked native body. Player and combat NPC life changes
 force a fresh replica even when a death and respawn fall between two sends.
 
 Dead/detached player rows remain legally public catalog entries with
@@ -190,7 +194,8 @@ The cut contains final movement streams, accepted/applied watermarks and origina
 FIFO inputs; complete combat health/cooldown/death/detach state, pending action,
 global order and retained outcomes; original in-flight projectile requests,
 evaluated decisions, life/body/target references, trajectory and remaining ticks;
-and NPC native pose, velocity and pending intent. It also captures current actual
+and NPC roles, lives, spawn settings, pending intents and last committed events.
+Live NPCs retain native pose and velocity. The cut also captures current actual
 session sequences, worker tickets/deadlines/admission writers, original transfers,
 inventory requests and save revision/state, settled values/errors, regional routing and binding
 shadows, execution/counter state, frame and exact resident generations.

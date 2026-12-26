@@ -143,11 +143,12 @@ struct Fixture {
     PhysicsBodyHandle peer_body;
     EntityHandle npc_entity{};
     PhysicsBodyHandle npc_body{};
+    EntityHandle enemy_entity{};
 
     explicit Fixture(bool bind = true, bool wall = false,
                      const RigidBody& settings = character_body(), bool duel = false,
                      bool scripted = false, bool npc = false,
-                     std::optional<WorldPosition> initial_origin = {}) {
+                     std::optional<WorldPosition> initial_origin = {}, bool quest_pair = false) {
         if (initial_origin)
             origin = *initial_origin;
         const fs::path parent{SHARK_MOVEMENT_SCRATCH};
@@ -209,10 +210,18 @@ struct Fixture {
         if (npc) {
             EntitySeed npc_seed{id<WorldEntityId>(40)};
             npc_seed.name = Name{"Regional NPC"};
-            npc_seed.transform.translation = {-2, -origin.offset[1] + .5, 4};
+            npc_seed.transform.translation = {-2, -origin.offset[1] + .5, quest_pair ? 0.0 : 4.0};
             npc_seed.rigid_body = character_body();
             npc_entity = take(scene->create_entity(npc_seed));
             npc_body = take(physics->create_body(*scene, npc_entity));
+            if (quest_pair) {
+                EntitySeed enemy{id<WorldEntityId>(41)};
+                enemy.name = Name{"Frost wolf"};
+                enemy.transform.translation = {1, -origin.offset[1] + .5, 1.7};
+                enemy.rigid_body = character_body();
+                enemy_entity = take(scene->create_entity(enemy));
+                take(physics->create_body(*scene, enemy_entity));
+            }
         }
         take(physics->begin_simulation(*scene));
         movement = take(CharacterMovement::create(*scene, *physics, origin));

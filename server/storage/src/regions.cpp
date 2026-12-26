@@ -169,6 +169,22 @@ void encode(CutEncoder& out, const storage::UnequipStack& value) {
     out.value(value.stack);
     out.value(value.slot);
 }
+void encode(CutEncoder& out, const storage::StartQuest& value) {
+    out.value(value.quest);
+    out.value(value.giver);
+    out.value(value.target);
+    out.value(value.required);
+    encode(out, value.reward);
+}
+void encode(CutEncoder& out, const storage::CreditDefeat& value) {
+    out.value(value.quest);
+    out.value(value.target);
+    out.value(value.life);
+    out.value(value.expected_defeats);
+}
+void encode(CutEncoder& out, const storage::ClaimQuest& value) {
+    out.value(value.quest);
+}
 void encode(CutEncoder& out, const storage::InventoryRequest& value) {
     encode(out, value.owner);
     out.value(value.sequence);
@@ -196,6 +212,13 @@ void encode(CutEncoder& out, const storage::InventoryResult& value) {
             out.value(equipped.stack);
             out.value(equipped.power);
         });
+    out.value(static_cast<std::uint64_t>(value.snapshot.quests.size()));
+    for (const auto& progress : value.snapshot.quests) {
+        encode(out, progress.rule);
+        out.value(progress.defeats);
+        out.value(progress.last_life);
+        out.value(progress.claimed);
+    }
     out.value(value.replayed);
 }
 void encode(CutEncoder& out, const storage::CharacterRecord& value) {
@@ -255,7 +278,7 @@ void encode(CutEncoder& out, const RegionGrant& value) {
 }
 ContentDigest fingerprint(RegionCut& cut, const RegionHandoff& handoff) {
     CutEncoder out;
-    out.value(std::uint32_t{5});
+    out.value(std::uint32_t{6});
     out.value(handoff.id);
     encode(out, handoff.source);
     out.value(handoff.destination);
@@ -287,6 +310,23 @@ ContentDigest fingerprint(RegionCut& cut, const RegionHandoff& handoff) {
         out.value(npc.native);
         out.value(npc.velocity);
         out.value(npc.pending);
+        out.value(npc.role);
+        optional(out, npc.combat, [&](const auto& life) {
+            out.value(life.id);
+            out.value(life.health);
+            out.value(life.respawn_tick);
+        });
+        out.value(npc.settings);
+        out.value(npc.spawn);
+        out.value(npc.radius);
+    }
+    out.value(static_cast<std::uint64_t>(cut.npc_events.size()));
+    for (const auto& event : cut.npc_events) {
+        out.value(event.character);
+        out.value(event.npc);
+        out.value(event.life);
+        out.value(event.kind);
+        out.value(event.tick);
     }
     out.value(cut.sessions);
     out.value(static_cast<std::uint64_t>(cut.runtime.size()));
@@ -377,11 +417,9 @@ struct RegionWorld::Impl {
         bool attached;
         std::optional<storage::RegionWriter> writer{};
     };
-    struct Npc {
+    struct Npc : CharacterCombat::Npc {
         RegionGrant grant;
-        EntityReference entity;
-        PhysicsBodyHandle body;
-        RigidBody settings;
+        double radius;
         std::optional<math::Vec3> pending{};
     };
     Scene& scene;
@@ -406,6 +444,7 @@ struct RegionWorld::Impl {
     bool faulted{false};
     std::vector<Actor> actors;
     std::vector<Npc> npcs;
+    std::vector<NpcEvent> npc_events;
     std::array<std::optional<RegionDurableRouteCut>, storage::maximum_runtime_pending> pending{};
     std::vector<RegionHandoff> handoffs;
 
@@ -420,6 +459,7 @@ struct RegionWorld::Impl {
           persistent(durable) {
         actors.reserve(movement_maximum_characters);
         npcs.reserve(region_world_maximum_npcs);
+        npc_events.reserve(movement_maximum_characters);
         handoffs.reserve(8);
         domains.reserve(regions.size());
         for (const auto& region : regions)
@@ -549,9 +589,17 @@ struct RegionWorld::Impl {
             fail("NPC region grant is stale or foreign");
         return *found;
     }
-    PhysicsBodyState npc_body(const Npc& npc) const {
+    std::optional<PhysicsBodyState> npc_body(const Npc& npc) const {
         require_value(scene.resolve(npc.entity));
-        const auto body = require_value(physics.body_state(scene, npc.body));
+        if (!npc.health) {
+            const auto state = require_value(scene.entity_state(npc.entity.handle));
+            if (npc.body || state.rigid_body || state.parent)
+                fail("Dead NPC cannot adopt a replacement body");
+            return {};
+        }
+        if (!npc.body)
+            fail("Live NPC lost its native body");
+        const auto body = require_value(physics.body_state(scene, *npc.body));
         if (body.entity != npc.entity || body.geometry != PhysicsBodyGeometry::primitive ||
             !body.settings || *body.settings != npc.settings ||
             body.motion != BodyMotion::dynamic_body)
@@ -658,12 +706,15 @@ struct RegionWorld::Impl {
             result.push_back(row);
         }
         for (const auto& npc : npcs) {
-            static_cast<void>(npc_body(npc));
-            const auto velocity = require_value(physics.velocity(scene, npc.body));
-            result.push_back(
-                {npc.entity.handle, net::InterestVisibility::public_pose, std::nullopt, 0, true,
-                 false, true,
-                 net::InterestAnimation{net::movement_animation(tick, velocity.linear)}});
+            net::InterestEntry row{npc.entity.handle, net::InterestVisibility::public_pose,
+                                   std::nullopt, 0, true};
+            row.present = npc_body(npc).has_value();
+            if (row.present) {
+                const auto velocity = require_value(physics.velocity(scene, *npc.body));
+                row.animation = net::InterestAnimation{
+                    net::movement_animation(tick, velocity.linear), npc.target};
+            }
+            result.push_back(row);
         }
         return result;
     }
@@ -813,11 +864,13 @@ Result<std::vector<RegionActor>> RegionWorld::actors() const {
         return result;
     });
 }
-Result<RegionGrant> RegionWorld::bind_npc(EntityHandle entity) {
+Result<RegionGrant> RegionWorld::bind_npc(EntityHandle entity, NpcRole role) {
     return boundary<RegionGrant>("server.regions.npc.bind", [&] {
         impl_->check();
         if (impl_->npcs.size() == region_world_maximum_npcs)
             fail("Region NPC inventory is full");
+        if (role != NpcRole::passive && role != NpcRole::giver && role != NpcRole::enemy)
+            fail("Region NPC role is invalid");
         const auto state = require_value(impl_->scene.entity_state(entity));
         const auto* identity = std::get_if<WorldEntityId>(&state.reference.identity);
         if (!identity || state.parent || !state.rigid_body ||
@@ -841,8 +894,15 @@ Result<RegionGrant> RegionWorld::bind_npc(EntityHandle entity) {
         if (!require_value(impl_->traversal.allows_motion(position, position, radius)))
             fail("Region NPC registration requires a ready content footprint");
         const auto& region = impl_->locate(native.pose.translation);
+        std::optional<net::CombatTargetId> life;
+        if (role != NpcRole::passive) {
+            if (native.is_trigger)
+                fail("An NPC combat target requires a non-trigger body");
+            life.emplace(require_value(generate_stable_id()));
+        }
         const auto grant = impl_->issue(*identity, region.id);
-        impl_->npcs.push_back({grant, state.reference, body, *native.settings, {}});
+        impl_->npcs.push_back(
+            {{state.reference, body, *native.settings, native.pose, role, life}, grant, radius});
         return grant;
     });
 }
@@ -851,7 +911,8 @@ Result<void> RegionWorld::submit_npc_velocity(const RegionGrant& grant,
     return boundary<void>("server.regions.npc.velocity", [&] {
         impl_->check();
         auto& npc = impl_->lookup_npc(grant);
-        static_cast<void>(impl_->npc_body(npc));
+        if (!impl_->npc_body(npc))
+            fail("Dead NPCs cannot receive velocity intents");
         if (npc.pending)
             fail("NPC already has a pending velocity intent for this tick");
         for (int axis = 0; axis < 3; ++axis)
@@ -875,9 +936,19 @@ Result<std::vector<RegionNpcActor>> RegionWorld::npcs() const {
         result.reserve(impl_->npcs.size());
         for (const auto& npc : impl_->npcs) {
             static_cast<void>(impl_->npc_body(npc));
-            result.push_back({npc.grant, npc.entity, npc.body});
+            result.push_back({npc.grant, npc.entity, npc.body.value_or(PhysicsBodyHandle{}),
+                              npc.role, npc.state()});
         }
         return result;
+    });
+}
+Result<std::vector<NpcEvent>> RegionWorld::npc_events() const {
+    return boundary<std::vector<NpcEvent>>("server.regions.npc.events", [&] {
+        impl_->check();
+        if (require_value(impl_->physics.stats()).completed_ticks !=
+            require_value(impl_->combat->stats()).completed_ticks)
+            fail("Regional NPC events no longer match the completed tick");
+        return impl_->npc_events;
     });
 }
 Result<RegionId> RegionWorld::region_at(WorldPosition position) const {
@@ -912,8 +983,13 @@ Result<void> RegionWorld::submit_combat(const RegionGrant& grant,
         static_cast<void>(impl_->authorize(actor, authority, transport, now));
         if (action.stream != actor.binding.stream)
             fail("Combat stream does not match its regional actor");
-        require_value(
-            impl_->combat->submit(authority, transport, impl_->scene, impl_->physics, action, now));
+        const auto npc = std::ranges::find_if(
+            impl_->npcs, [&](const auto& candidate) { return candidate.target == action.target; });
+        net::TlsTransport* peer = &transport;
+        LocalGameplayAccess access{authority, std::span{&peer, 1}};
+        require_value(impl_->combat->submit_impl(
+            access, LocalGameplayAccess::connection_id(transport), impl_->scene, impl_->physics,
+            action, now, npc == impl_->npcs.end() ? nullptr : &*npc));
     });
 }
 Result<RegionTick> RegionWorld::step(storage::CharacterAuthority& authority,
@@ -979,18 +1055,34 @@ Result<RegionTick> RegionWorld::step(storage::CharacterAuthority& authority,
         struct NpcPlan {
             PhysicsBodyVelocity velocity{};
             math::Vec3 from{};
-            double radius{0};
+            bool alive{false};
         };
         std::array<NpcPlan, region_world_maximum_npcs> plans{};
+        std::array<CharacterCombat::Npc*, region_world_maximum_npcs> targets{};
+        std::size_t target_count = 0;
         // Every NPC candidate is checked before the first native velocity write.
         for (std::size_t i = 0; i < impl_->npcs.size(); ++i) {
-            const auto& npc = impl_->npcs[i];
+            auto& npc = impl_->npcs[i];
             const auto body = impl_->npc_body(npc);
-            static_cast<void>(impl_->locate(body.pose.translation));
             auto& plan = plans[i];
-            plan.from = body.pose.translation;
-            plan.radius = Impl::npc_radius(body);
-            plan.velocity = require_value(impl_->physics.velocity(impl_->scene, npc.body));
+            if (!body) {
+                // A new life starts at its original spawn, never along a segment
+                // from the previous death. Check readiness before native work.
+                plan.from = npc.spawn.translation;
+                if (npc.respawn_tick <= report.gameplay.movement.completed_tick + 1) {
+                    const auto spawn = require_value(translate_world_position(
+                        impl_->frame.origin, {plan.from.x, plan.from.y, plan.from.z}));
+                    if (require_value(impl_->traversal.allows_motion(spawn, spawn, npc.radius)))
+                        targets[target_count++] = &npc;
+                }
+                continue;
+            }
+            if (npc.target)
+                targets[target_count++] = &npc;
+            plan.alive = true;
+            static_cast<void>(impl_->locate(body->pose.translation));
+            plan.from = body->pose.translation;
+            plan.velocity = require_value(impl_->physics.velocity(impl_->scene, *npc.body));
             const auto horizontal = npc.pending.value_or(math::Vec3{});
             plan.velocity.linear.x = horizontal.x;
             plan.velocity.linear.z = horizontal.z;
@@ -1005,7 +1097,7 @@ Result<RegionTick> RegionWorld::step(storage::CharacterAuthority& authority,
                 impl_->frame.origin, {intended.x, intended.y, intended.z}));
             const auto covered =
                 require_value(movement_coverage(impl_->domains, plan.from, intended));
-            const auto ready = require_value(impl_->traversal.allows_motion(from, to, plan.radius));
+            const auto ready = require_value(impl_->traversal.allows_motion(from, to, npc.radius));
             if (!covered || !ready) {
                 plan.velocity.linear.x = 0;
                 plan.velocity.linear.z = 0;
@@ -1013,8 +1105,10 @@ Result<RegionTick> RegionWorld::step(storage::CharacterAuthority& authority,
         }
         impl_->faulted = true;
         for (std::size_t i = 0; i < impl_->npcs.size(); ++i) {
+            if (!plans[i].alive)
+                continue;
             auto written =
-                impl_->physics.set_velocity(impl_->scene, impl_->npcs[i].body, plans[i].velocity);
+                impl_->physics.set_velocity(impl_->scene, *impl_->npcs[i].body, plans[i].velocity);
             if (!written) {
                 report.error = std::move(written).error();
                 return report;
@@ -1025,7 +1119,7 @@ Result<RegionTick> RegionWorld::step(storage::CharacterAuthority& authority,
         auto stepped = impl_->combat->step_impl(
             access, *impl_->movement, impl_->scene, impl_->physics,
             std::span<const std::uint64_t>{connections}.first(transports.size()), now, scripts,
-            &impl_->traversal, loadouts);
+            &impl_->traversal, loadouts, std::span{targets}.first(target_count), impl_->npc_events);
         if (!stepped) {
             const auto movement = impl_->movement->stats();
             const auto combat = impl_->combat->stats();
@@ -1067,16 +1161,24 @@ Result<RegionTick> RegionWorld::step(storage::CharacterAuthority& authority,
                 impl_->actors[i].attached = attached[i];
             }
             for (std::size_t i = 0; i < impl_->npcs.size(); ++i) {
-                const auto body = impl_->npc_body(impl_->npcs[i]);
-                npc_regions[i] = impl_->locate(body.pose.translation).id;
+                const auto& npc = impl_->npcs[i];
+                const auto body = impl_->npc_body(npc);
+                if (!body && !plans[i].alive) {
+                    npc_regions[i] = npc.grant.region;
+                    continue;
+                }
+                // On the lethal tick the checked body has been removed but
+                // its committed final pose remains on the root entity.
+                const auto end = body ? body->pose.translation
+                                      : require_value(impl_->scene.entity_state(npc.entity.handle))
+                                            .local_transform.translation;
+                npc_regions[i] = impl_->locate(end).id;
                 const auto from = require_value(translate_world_position(
                     impl_->frame.origin, {plans[i].from.x, plans[i].from.y, plans[i].from.z}));
-                const auto to = require_value(translate_world_position(
-                    impl_->frame.origin,
-                    {body.pose.translation.x, body.pose.translation.y, body.pose.translation.z}));
-                if (!require_value(
-                        movement_coverage(impl_->domains, plans[i].from, body.pose.translation)) ||
-                    !require_value(impl_->traversal.allows_motion(from, to, plans[i].radius)))
+                const auto to = require_value(
+                    translate_world_position(impl_->frame.origin, {end.x, end.y, end.z}));
+                if (!require_value(movement_coverage(impl_->domains, plans[i].from, end)) ||
+                    !require_value(impl_->traversal.allows_motion(from, to, npc.radius)))
                     fail("NPC native movement left the ready regional coverage");
             }
             for (auto& actor : impl_->actors) {
@@ -1105,7 +1207,8 @@ Result<RegionTick> RegionWorld::step(storage::CharacterAuthority& authority,
             for (std::size_t i = 0; i < impl_->npcs.size(); ++i) {
                 auto& npc = impl_->npcs[i];
                 npc.pending.reset();
-                if (npc.grant.region == *npc_regions[i])
+                const bool respawned = !plans[i].alive && npc.body;
+                if (!respawned && npc.grant.region == *npc_regions[i])
                     continue;
                 const auto before = npc.grant;
                 npc.grant = impl_->issue(before.entity, *npc_regions[i]);
@@ -1146,8 +1249,24 @@ Result<net::CombatState> RegionWorld::view(const RegionGrant& grant,
             if (glm::dot(delta, delta) <= radius * radius)
                 visible.push_back(actor.binding.target);
         }
-        return require_value(
+        auto result = require_value(
             impl_->combat->view(authority, transport, impl_->scene, impl_->physics, visible, now));
+        for (const auto& npc : impl_->npcs) {
+            if (!npc.target)
+                continue;
+            const auto body = impl_->npc_body(npc);
+            if (!body)
+                continue;
+            const auto delta = body->pose.translation - focus;
+            if (glm::dot(delta, delta) <= radius * radius) {
+                if (result.targets.size() == net::combat_maximum_targets)
+                    fail("Combat visibility selection exceeds its bound");
+                result.targets.push_back(*npc.state());
+            }
+        }
+        std::ranges::sort(result.targets, {}, &net::CombatTargetState::id);
+        require_value(net::validate_combat_state(result));
+        return result;
     });
 }
 Result<RegionReconnect> RegionWorld::reconnect(const RegionGrant& grant,
@@ -1399,10 +1518,16 @@ Result<RegionHandoff> RegionWorld::cut_handoff(storage::RegionTransferId id,
                             [](const auto& pending) { return pending.control; }))
                 fail("Handoff cannot capture concurrent ownership-control work");
             cut->npcs.reserve(impl_->npcs.size());
-            for (const auto& npc : impl_->npcs)
-                cut->npcs.push_back({npc.grant, npc.entity, npc.body, impl_->npc_body(npc),
-                                     require_value(impl_->physics.velocity(impl_->scene, npc.body)),
-                                     npc.pending});
+            for (const auto& npc : impl_->npcs) {
+                auto native = impl_->npc_body(npc);
+                std::optional<PhysicsBodyVelocity> velocity;
+                if (native)
+                    velocity = require_value(impl_->physics.velocity(impl_->scene, *npc.body));
+                cut->npcs.push_back({npc.grant, npc.entity, npc.body.value_or(PhysicsBodyHandle{}),
+                                     native, velocity, npc.pending, npc.role, npc.state(),
+                                     npc.settings, npc.spawn, npc.radius});
+            }
+            cut->npc_events = impl_->npc_events;
             cut->routes.reserve(impl_->pending.size());
             for (const auto& pending : impl_->pending)
                 if (pending)

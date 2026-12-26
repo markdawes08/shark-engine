@@ -50,8 +50,9 @@ cooldowns remain 10 and 5 ticks respectively.
 
 ## Replication and appearance
 
-Call `publish_equipment` on the server for each newly visible life, on a gear
-change and when resynchronizing. Send the current combat baseline first.
+Call `publish_equipment` on the server for each newly visible player life,
+on a gear change and when resynchronizing. Skip NPCs, which have no inventory
+writer. Send the current combat baseline first.
 Every call rechecks the actual recipient connection and regional grant. Only
 the observer and targets in that recipient's current combat view are eligible.
 A successful call queues one full snapshot. If the transport is full, publish
@@ -89,11 +90,12 @@ changes. The client owns no gameplay modifiers.
 The database remains at schema 5. Existing inventory payloads (v1) read as
 unequipped. Payload v2 adds the visual revision and both stack references
 with power to each bag, plus equip and unequip requests to the history.
-The store writes v2 when equipment history is needed. Earlier binaries reject
-v2 rows. Keep a verified backup before enabling equipment. All rows retain
+The store writes v2 for equipment history without [quest data](wayfarer-quests.md).
+Earlier binaries reject v2 rows. Keep a verified backup before enabling
+equipment. All rows retain
 the existing checksum, validation and 3,072-byte limit.
 
-Co-located [cut encoding](gameplay-transfer-cuts.md) v5 includes the current
+Co-located [cut encoding](gameplay-transfer-cuts.md) v5 and later include the current
 gear, requests and outcomes. The portable child image and the existing
 inventory, combat and entry commands retain their roles. Use matching peers
 for visual messages. M07i owns the player-facing equipment controls.

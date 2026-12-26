@@ -7,6 +7,7 @@
 #include <cmath>
 #include <limits>
 #include <thread>
+#include <type_traits>
 
 namespace shark::server {
 namespace {
@@ -120,7 +121,7 @@ struct CharacterCombat::Impl {
         last_time = now;
         return {};
     }
-    Result<PhysicsBodyState> live_body(const Actor& actor, const Scene& scene,
+    Result<PhysicsBodyState> live_body(const auto& actor, const Scene& scene,
                                        const PhysicsWorld& physics) const {
         if (!actor.body || !scene.resolve(actor.entity))
             return rejected("server.combat.body", "Combat actor has no checked live body");
@@ -212,16 +213,17 @@ struct CharacterCombat::Impl {
         }
         return {};
     }
-    Result<void> suspend(Actor& actor, Scene& scene, PhysicsWorld& physics, ScriptRuntime* scripts,
-                         CombatTick& report) {
+    Result<void> lifecycle(const EntityReference& entity, Scene& scene, PhysicsWorld& physics,
+                           ScriptRuntime* scripts, CombatTick& report, bool resume) {
         if (!scripts)
             return {};
         if (auto valid = executing(); !valid)
             return valid;
-        auto stopped = scripts->suspend_entity(scene, physics, actor.entity);
-        if (!stopped)
-            return stopped.error();
-        report.script_lifecycles.push_back(std::move(stopped).value());
+        auto result = resume ? scripts->resume_entity(scene, physics, entity)
+                             : scripts->suspend_entity(scene, physics, entity);
+        if (!result)
+            return result.error();
+        report.script_lifecycles.push_back(std::move(result).value());
         if (auto retained = mutations(scripts, report); !retained)
             return retained;
         if (report.script_lifecycles.back().error)
@@ -234,7 +236,8 @@ struct CharacterCombat::Impl {
             return {};
         if (auto valid = executing(); !valid)
             return valid;
-        if (auto stopped = suspend(actor, scene, physics, scripts, report); !stopped)
+        if (auto stopped = lifecycle(actor.entity, scene, physics, scripts, report, false);
+            !stopped)
             return stopped;
         if (actor.health != 0) {
             auto current = live_body(actor, scene, physics);
@@ -256,7 +259,8 @@ struct CharacterCombat::Impl {
         ++report.fenced;
         return {};
     }
-    Result<void> damage(Actor& actor, Actor& target, std::uint16_t amount,
+    template <class Target>
+    Result<void> damage(Actor& actor, Target& target, std::uint16_t amount,
                         net::CombatActionResult& outcome, CharacterMovement& movement, Scene& scene,
                         PhysicsWorld& physics, ScriptRuntime* scripts, CombatTick& report,
                         bool& recorded) {
@@ -276,17 +280,36 @@ struct CharacterCombat::Impl {
         actor.pending.reset();
         actor.projectile.reset();
         recorded = true;
-        if (auto stopped = suspend(target, scene, physics, scripts, report); !stopped)
+        if (auto stopped = lifecycle(target.entity, scene, physics, scripts, report, false);
+            !stopped)
             return stopped;
-        if (auto released = movement.release(scene, physics, target.movement.stream); !released)
-            return released;
-        ++report.released_movements;
+        if constexpr (std::is_same_v<Target, Actor>) {
+            if (auto released = movement.release(scene, physics, target.movement.stream); !released)
+                return released;
+            ++report.released_movements;
+        }
         if (auto valid = executing(); !valid)
             return valid;
         if (auto removed = physics.remove_body(scene, *target.body); !removed)
             return removed;
         ++report.removed_bodies;
         target.body.reset();
+        return {};
+    }
+    Result<void> restore_body(auto& actor, Scene& scene, PhysicsWorld& physics,
+                              CombatTick& report) {
+        if (auto valid = executing(); !valid)
+            return valid;
+        auto body = physics.create_runtime_body(scene, actor.entity, actor.settings);
+        if (!body)
+            return body.error();
+        actor.body = body.value();
+        ++report.created_bodies;
+        if (auto valid = executing(); !valid)
+            return valid;
+        if (auto placed = physics.teleport(scene, *actor.body, actor.spawn); !placed)
+            return placed.error();
+        ++report.teleported_bodies;
         return {};
     }
 };
@@ -404,6 +427,13 @@ Result<void> CharacterCombat::submit(storage::CharacterAuthority& authority,
 Result<void> CharacterCombat::submit_host(GameplayAccess& access, std::uint64_t connection_id,
                                           const Scene& scene, const PhysicsWorld& physics,
                                           const net::CombatAction& action, MonotonicTime now) {
+    return submit_impl(access, connection_id, scene, physics, action, now, nullptr);
+}
+
+Result<void> CharacterCombat::submit_impl(GameplayAccess& access, std::uint64_t connection_id,
+                                          const Scene& scene, const PhysicsWorld& physics,
+                                          const net::CombatAction& action, MonotonicTime now,
+                                          const Npc* npc) {
     constexpr auto operation = "server.combat.submit";
     if (auto valid = impl_->context(scene, physics, now, operation); !valid)
         return valid;
@@ -425,12 +455,19 @@ Result<void> CharacterCombat::submit_host(GameplayAccess& access, std::uint64_t 
         return rejected(operation, "Combat action belongs to a different session");
     auto target = std::find_if(impl_->actors.begin(), impl_->actors.end(),
                                [&](const auto& value) { return value.target == action.target; });
-    if (target == impl_->actors.end() || target == actor || target->health == 0 || target->fenced ||
-        target->detached)
+    if (npc) {
+        if (target != impl_->actors.end() || npc->target != action.target || !npc->health ||
+            !((npc->role == NpcRole::giver && action.kind == CombatActionKind::interact) ||
+              (npc->role == NpcRole::enemy && action.kind == CombatActionKind::strike)))
+            return rejected(operation, "NPC life or action is unavailable");
+    } else if (target == impl_->actors.end() || target == actor || target->health == 0 ||
+               target->fenced || target->detached)
         return rejected(operation, "Combat target is stale or unavailable");
     if (auto body = impl_->live_body(*actor, scene, physics); !body)
         return body.error();
-    if (auto body = impl_->live_body(*target, scene, physics); !body)
+    if (auto body = npc ? impl_->live_body(*npc, scene, physics)
+                        : impl_->live_body(*target, scene, physics);
+        !body)
         return body.error();
     if (auto valid = impl_->executing(); !valid)
         return valid;
@@ -476,16 +513,17 @@ Result<CombatTick> CharacterCombat::step_host(GameplayAccess& access, CharacterM
                                               std::span<const std::uint64_t> live_connections,
                                               MonotonicTime now, ScriptRuntime* scripts,
                                               const WorldTraversal* traversal) {
+    std::vector<NpcEvent> events;
     return step_impl(access, movement, scene, physics, live_connections, now, scripts, traversal,
-                     {});
+                     {}, {}, events);
 }
 
-Result<CombatTick> CharacterCombat::step_impl(GameplayAccess& access, CharacterMovement& movement,
-                                              Scene& scene, PhysicsWorld& physics,
-                                              std::span<const std::uint64_t> live_connections,
-                                              MonotonicTime now, ScriptRuntime* scripts,
-                                              const WorldTraversal* traversal,
-                                              std::span<const Loadout> loadouts) {
+Result<CombatTick>
+CharacterCombat::step_impl(GameplayAccess& access, CharacterMovement& movement, Scene& scene,
+                           PhysicsWorld& physics, std::span<const std::uint64_t> live_connections,
+                           MonotonicTime now, ScriptRuntime* scripts,
+                           const WorldTraversal* traversal, std::span<const Loadout> loadouts,
+                           std::span<Npc* const> npcs, std::vector<NpcEvent>& events) {
     constexpr auto operation = "server.combat.step";
     if (auto checked = movement.check_traversal(traversal); !checked)
         return checked.error();
@@ -508,10 +546,12 @@ Result<CombatTick> CharacterCombat::step_impl(GameplayAccess& access, CharacterM
                                   return loadout(actor) == loadouts.end();
                               })))
         return rejected(operation, "Equipment does not cover this combat island");
-    const auto power = [&](const auto& actor, const auto& target) -> std::optional<CombatPower> {
+    const auto power = [&](const auto& actor,
+                           const Impl::Actor* target) -> std::optional<CombatPower> {
         if (loadouts.empty())
             return std::nullopt;
-        return CombatPower{loadout(actor)->power.attack, loadout(target)->power.defense};
+        return CombatPower{loadout(actor)->power.attack,
+                           target ? loadout(*target)->power.defense : 0};
     };
     CombatTick report{{impl_->ticks, 0, {}, {}}, {}, {}};
     report.outcomes.reserve(impl_->actors.size());
@@ -534,6 +574,9 @@ Result<CombatTick> CharacterCombat::step_impl(GameplayAccess& access, CharacterM
     }
     impl_->script_instance = checked_scripts.value();
     impl_->script_mode_bound = true;
+    // Reserved by the regional owner and inaccessible until it publishes the
+    // entire tick. Preserve the previous tick's events on preflight rejection.
+    events.clear();
     // Revoke old callbacks and movement before another fixed/native tick.
     for (auto& actor : impl_->actors) {
         if (actor.detached)
@@ -710,15 +753,20 @@ Result<CombatTick> CharacterCombat::step_impl(GameplayAccess& access, CharacterM
         auto target =
             std::find_if(impl_->actors.begin(), impl_->actors.end(),
                          [&](const auto& value) { return value.target == request.target; });
+        const auto found = std::ranges::find_if(
+            npcs, [&](const auto* npc) { return npc->target == request.target; });
+        auto* npc = found == npcs.end() ? nullptr : *found;
         if (!actor.fenced && !actor.detached && actor.health != 0) {
-            if (target == impl_->actors.end() || target->fenced || target->detached ||
-                target->health == 0) {
+            if (npc ? npc->health == 0 || request.kind == CombatActionKind::projectile
+                    : target == impl_->actors.end() || target->fenced || target->detached ||
+                          target->health == 0) {
                 outcome.outcome = CombatOutcome::target_unavailable;
             } else if (actor.ready_tick > impl_->ticks) {
                 outcome.outcome = CombatOutcome::cooldown;
             } else {
                 auto source_body = impl_->live_body(actor, scene, physics);
-                auto target_body = impl_->live_body(*target, scene, physics);
+                auto target_body = npc ? impl_->live_body(*npc, scene, physics)
+                                       : impl_->live_body(*target, scene, physics);
                 if (!source_body || !target_body)
                     return fail(!source_body ? source_body.error() : target_body.error());
                 const auto from = source_body.value().pose.translation;
@@ -735,7 +783,7 @@ Result<CombatTick> CharacterCombat::step_impl(GameplayAccess& access, CharacterM
                         return fail(valid.error());
                     auto decision =
                         impl_->rules->evaluate({request.kind, impl_->ticks, actor.health,
-                                                target->health, distance, power(actor, *target)});
+                                                target->health, distance, power(actor, &*target)});
                     if (!decision) {
                         auto error = decision.error();
                         error.context.request_id = std::to_string(request.action_sequence);
@@ -761,14 +809,15 @@ Result<CombatTick> CharacterCombat::step_impl(GameplayAccess& access, CharacterM
                                               actor.settings.collision_mask, false, *actor.body};
                     const auto ray = physics.raycast(scene, from, to, filter, 32);
                     if (!ray || ray.value().hits.empty() ||
-                        ray.value().hits.front().body != *target->body) {
+                        ray.value().hits.front().body != (npc ? *npc->body : *target->body)) {
                         outcome.outcome = CombatOutcome::blocked;
                     } else {
                         if (auto valid = impl_->executing(); !valid)
                             return fail(valid.error());
-                        auto decision = impl_->rules->evaluate({request.kind, impl_->ticks,
-                                                                actor.health, target->health,
-                                                                distance, power(actor, *target)});
+                        auto decision =
+                            impl_->rules->evaluate({request.kind, impl_->ticks, actor.health,
+                                                    npc ? npc->health : target->health, distance,
+                                                    power(actor, npc ? nullptr : &*target)});
                         if (!decision) {
                             auto error = decision.error();
                             error.context.request_id = std::to_string(request.action_sequence);
@@ -784,12 +833,19 @@ Result<CombatTick> CharacterCombat::step_impl(GameplayAccess& access, CharacterM
                             if (request.kind == CombatActionKind::interact) {
                                 outcome.outcome = CombatOutcome::interacted;
                             } else {
-                                if (auto hit = impl_->damage(
-                                        actor, *target, decision.value().damage, outcome, movement,
-                                        scene, physics, scripts, report, recorded);
-                                    !hit)
+                                const auto damage = [&](auto& victim) {
+                                    return impl_->damage(actor, victim, decision.value().damage,
+                                                         outcome, movement, scene, physics, scripts,
+                                                         report, recorded);
+                                };
+                                if (auto hit = npc ? damage(*npc) : damage(*target); !hit)
                                     return fail(hit.error());
                             }
+                            if (npc &&
+                                (outcome.outcome == CombatOutcome::interacted || !npc->health))
+                                events.push_back({actor.session.character,
+                                                  std::get<WorldEntityId>(npc->entity.identity),
+                                                  request.target, request.kind, impl_->ticks});
                         }
                     }
                 }
@@ -818,18 +874,8 @@ Result<CombatTick> CharacterCombat::step_impl(GameplayAccess& access, CharacterM
         auto target = generate_stable_id();
         if (!stream || !target)
             return fail(!stream ? stream.error() : target.error());
-        if (auto valid = impl_->executing(); !valid)
-            return fail(valid.error());
-        auto body = physics.create_runtime_body(scene, actor.entity, actor.settings);
-        if (!body)
-            return fail(body.error());
-        actor.body = body.value();
-        ++report.created_bodies;
-        if (auto valid = impl_->executing(); !valid)
-            return fail(valid.error());
-        if (auto placed = physics.teleport(scene, *actor.body, actor.spawn); !placed)
-            return fail(placed.error());
-        ++report.teleported_bodies;
+        if (auto restored = impl_->restore_body(actor, scene, physics, report); !restored)
+            return fail(restored.error());
         auto bound =
             movement.bind_host(access, actor.connection, scene, physics, actor.entity.handle, now);
         if (!bound)
@@ -849,18 +895,25 @@ Result<CombatTick> CharacterCombat::step_impl(GameplayAccess& access, CharacterM
             retained.reset();
         report.rebindings.push_back({previous, {actor.stream, actor.target, actor.movement}});
         ++report.respawns;
-        if (scripts) {
-            if (auto valid = impl_->executing(); !valid)
-                return fail(valid.error());
-            auto resumed = scripts->resume_entity(scene, physics, actor.entity);
-            if (!resumed)
-                return fail(resumed.error());
-            report.script_lifecycles.push_back(std::move(resumed).value());
-            if (auto retained = impl_->mutations(scripts, report); !retained)
-                return fail(retained.error());
-            if (report.script_lifecycles.back().error)
-                return fail(*report.script_lifecycles.back().error);
-        }
+        if (auto resumed = impl_->lifecycle(actor.entity, scene, physics, scripts, report, true);
+            !resumed)
+            return fail(resumed.error());
+    }
+    for (auto* npc : npcs) {
+        if (npc->health || npc->respawn_tick > impl_->ticks)
+            continue;
+        auto target = generate_stable_id();
+        if (!target)
+            return fail(target.error());
+        if (auto restored = impl_->restore_body(*npc, scene, physics, report); !restored)
+            return fail(restored.error());
+        npc->target = net::CombatTargetId{target.value()};
+        npc->health = combat_maximum_health;
+        npc->respawn_tick = 0;
+        ++report.respawns;
+        if (auto resumed = impl_->lifecycle(npc->entity, scene, physics, scripts, report, true);
+            !resumed)
+            return fail(resumed.error());
     }
     // Preserve body-removal exits after the already-owned native tick contacts.
     auto exits = physics.take_events(scene, 65536);

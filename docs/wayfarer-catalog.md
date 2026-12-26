@@ -3,7 +3,8 @@
 In [Snow Pass](../assets/Wayfarer/Wayfarer.sharkproject), Warden Mira asks
 the player to defeat a frost wolf for two trail rations. The catalog also
 defines an iron axe and a snowhide coat. M07a provides the source content
-and editing tools. Playing the quest and receiving rewards come later.
+and editing tools. [M07e](wayfarer-quests.md) connects the quest and its
+reward to server combat and inventory.
 
 ## Create a fresh example
 

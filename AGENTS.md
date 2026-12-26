@@ -54,13 +54,21 @@ native interactive checks to [BL-20D-UI-01](docs/backlog.md#deferred-items) and
 authorized 20e; unperformed checks remain NOT_RUN and full REQ-20 stays NOT_RUN.
 Preserve prior evidence and failures.
 
-**Current handoff: [M07d, Wayfarer equipment](docs/handoffs/M07d-wayfarer-equipment.md).**
+**Current handoff: [M07e, Wayfarer quests](docs/handoffs/M07e-wayfarer-quests.md).**
+Follow [ADR 0094](docs/architecture/0094-wayfarer-quests.md) and the
+[quest contract](docs/wayfarer-quests.md). Capture only the regional owner's
+committed giver interactions and lethal strikes. Keep the original accepted
+rule and enemy life while earlier bag operations settle. Preserve prepared
+requests, claimed flags and inventory v1/v2/v3 reads. M07f adds atomic
+two-player trade. Full REQ-M07 remains NOT_RUN. Manual UI and audible checks
+remain paused.
+
+The [M07d handoff](docs/handoffs/M07d-wayfarer-equipment.md) remains applicable.
 Follow [ADR 0093](docs/architecture/0093-wayfarer-equipment.md) and the
 [equipment contract](docs/wayfarer-equipment.md). Keep equipped singletons
 in the bag. Preserve resolved power on retries and apply fresh commits only
 on drain. Use the current writer for combat and replicate only visual choices
-to eligible lives. M07e adds quest progress and rewards from committed outcomes.
-Full REQ-M07 remains NOT_RUN. Manual UI and audible checks remain paused.
+to eligible player lives.
 
 The [M07c handoff](docs/handoffs/M07c-wayfarer-inventory.md) remains applicable.
 Follow [ADR 0092](docs/architecture/0092-wayfarer-inventory.md) and the

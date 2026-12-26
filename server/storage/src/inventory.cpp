@@ -111,6 +111,45 @@ Status unequip(Inventory& bag, const UnequipStack& request) {
     return Status::committed;
 }
 
+auto find_quest(Inventory& bag, QuestDefinitionId id) {
+    return std::ranges::find_if(bag.quests, [id](const auto& row) { return row.rule.quest == id; });
+}
+
+Status start_quest(Inventory& bag, const StartQuest& rule) {
+    if (find_quest(bag, rule.quest) != bag.quests.end())
+        return Status::quest_conflict;
+    if (bag.quests.size() == maximum_quests)
+        return Status::capacity_exceeded;
+    bag.quests.push_back({rule});
+    return Status::committed;
+}
+
+Status credit_defeat(Inventory& bag, const CreditDefeat& event) {
+    const auto quest = find_quest(bag, event.quest);
+    if (quest == bag.quests.end())
+        return Status::missing_quest;
+    if (quest->rule.target != event.target || quest->defeats != event.expected_defeats ||
+        quest->defeats == quest->rule.required || quest->last_life == event.life)
+        return Status::quest_conflict;
+    ++quest->defeats;
+    quest->last_life = event.life;
+    return Status::committed;
+}
+
+Status claim_quest(Inventory& bag, const ClaimQuest& request) {
+    const auto quest = find_quest(bag, request.quest);
+    if (quest == bag.quests.end())
+        return Status::missing_quest;
+    if (quest->claimed)
+        return Status::already_claimed;
+    if (quest->defeats != quest->rule.required)
+        return Status::quest_incomplete;
+    const auto status = add(bag, quest->rule.reward);
+    if (status == Status::committed)
+        quest->claimed = true;
+    return status;
+}
+
 Status change(Inventory& bag, const InventoryRequest& request) {
     if (request.expected_revision != bag.revision)
         return Status::stale_revision;
@@ -124,7 +163,13 @@ Status change(Inventory& bag, const InventoryRequest& request) {
         return merge(bag, *combine);
     if (const auto* equip_request = std::get_if<EquipStack>(&request.action))
         return equip(bag, *equip_request);
-    return unequip(bag, std::get<UnequipStack>(request.action));
+    if (const auto* removal = std::get_if<UnequipStack>(&request.action))
+        return unequip(bag, *removal);
+    if (const auto* start = std::get_if<StartQuest>(&request.action))
+        return start_quest(bag, *start);
+    if (const auto* event = std::get_if<CreditDefeat>(&request.action))
+        return credit_defeat(bag, *event);
+    return claim_quest(bag, std::get<ClaimQuest>(request.action));
 }
 } // namespace
 
@@ -159,13 +204,25 @@ Result<void> validate_inventory_request(const InventoryRequest& request) {
     } else if (const auto* removal = std::get_if<UnequipStack>(&request.action)) {
         if (!valid_number(removal->stack) || !valid_slot(removal->slot))
             return invalid;
-    } else {
+    } else if (const auto* start = std::get_if<StartQuest>(&request.action)) {
+        if (!detail::valid_quest_rule(*start))
+            return invalid;
+    } else if (const auto* event = std::get_if<CreditDefeat>(&request.action)) {
+        if (event->expected_defeats >= maximum_defeats)
+            return invalid;
+    } else if (!std::holds_alternative<ClaimQuest>(request.action)) {
         return invalid;
     }
     return {};
 }
 
 namespace detail {
+bool valid_quest_rule(const StartQuest& rule) {
+    return rule.giver != rule.target && rule.required && rule.required <= maximum_defeats &&
+           rule.reward.count && rule.reward.count <= rule.reward.limit &&
+           rule.reward.limit <= maximum_stack_units;
+}
+
 std::optional<EquipmentState> project_equipment(const Inventory& bag) {
     // A definition has one slot, even if the character owns multiple copies.
     // Singleton stacks cannot be split or merged out from under a reference.

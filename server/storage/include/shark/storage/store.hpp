@@ -3,6 +3,7 @@
 #include "shark/content_digest.hpp"
 #include "shark/error.hpp"
 #include "shark/name.hpp"
+#include "shark/net/combat.hpp"
 #include "shark/net/session.hpp"
 #include "shark/scene_identity.hpp"
 #include "shark/world_position.hpp"
@@ -158,8 +159,11 @@ struct OperationId {
 inline constexpr std::uint16_t inventory_slots = 16;
 inline constexpr std::uint32_t maximum_stack_units = 999;
 inline constexpr std::uint32_t maximum_equipment_power = 100;
+inline constexpr std::size_t maximum_quests = 16;
+inline constexpr std::uint32_t maximum_defeats = 100;
 inline constexpr std::size_t inventory_history = 8;
 using ItemDefinitionId = TypedId<struct ItemDefinitionIdDomain>;
+using QuestDefinitionId = TypedId<struct QuestDefinitionIdDomain>;
 
 struct InventoryOwner {
     StoreId store;
@@ -183,6 +187,30 @@ struct EquippedStack {
     std::uint32_t power;
     bool operator==(const EquippedStack&) const = default;
 };
+// Only the trusted host resolves a grant's definition and stacking rule.
+struct GrantItem {
+    ItemDefinitionId item;
+    std::uint32_t count;
+    std::uint32_t limit;
+    bool operator==(const GrantItem&) const = default;
+};
+// Pin the server's resolved rule at acceptance. A later catalog edit cannot
+// change the target or the reward of a quest already owned by this character.
+struct StartQuest {
+    QuestDefinitionId quest;
+    WorldEntityId giver;
+    WorldEntityId target;
+    std::uint32_t required;
+    GrantItem reward;
+    bool operator==(const StartQuest&) const = default;
+};
+struct QuestProgress {
+    StartQuest rule;
+    std::uint32_t defeats{};
+    std::optional<net::CombatTargetId> last_life{};
+    bool claimed{};
+    bool operator==(const QuestProgress&) const = default;
+};
 struct Inventory {
     InventoryOwner owner;
     std::uint64_t revision{1};
@@ -193,18 +221,13 @@ struct Inventory {
     std::optional<EquippedStack> armor{};
     // Public visual sequence. Bag edits and same-definition replacements are private.
     std::uint64_t equipment_revision{1};
+    // Includes claimed quests after the operation receipts expire.
+    std::vector<QuestProgress> quests{};
     bool operator==(const Inventory&) const = default;
 };
 
 struct InspectInventory {
     bool operator==(const InspectInventory&) const = default;
-};
-// Only the trusted host resolves a grant's definition and stacking rule.
-struct GrantItem {
-    ItemDefinitionId item;
-    std::uint32_t count;
-    std::uint32_t limit;
-    bool operator==(const GrantItem&) const = default;
 };
 struct SplitStack {
     std::uint64_t source;
@@ -232,11 +255,25 @@ struct UnequipStack {
     EquipmentSlot slot;
     bool operator==(const UnequipStack&) const = default;
 };
+// The trusted server binds the committed target life and the observed
+// progress together once. Preserve both when retrying this event.
+struct CreditDefeat {
+    QuestDefinitionId quest;
+    WorldEntityId target;
+    net::CombatTargetId life;
+    std::uint32_t expected_defeats;
+    bool operator==(const CreditDefeat&) const = default;
+};
+struct ClaimQuest {
+    QuestDefinitionId quest;
+    bool operator==(const ClaimQuest&) const = default;
+};
 struct InventoryRequest {
     InventoryOwner owner;
     std::uint64_t sequence;
     std::uint64_t expected_revision;
-    std::variant<InspectInventory, GrantItem, SplitStack, MergeStacks, EquipStack, UnequipStack>
+    std::variant<InspectInventory, GrantItem, SplitStack, MergeStacks, EquipStack, UnequipStack,
+                 StartQuest, CreditDefeat, ClaimQuest>
         action;
     bool operator==(const InventoryRequest&) const = default;
 };
@@ -250,7 +287,11 @@ enum class InventoryStatus : std::uint8_t {
     insufficient_units = 5,
     occupied_slot = 6,
     incompatible_item = 7,
-    capacity_exceeded = 8
+    capacity_exceeded = 8,
+    missing_quest = 9,
+    quest_conflict = 10,
+    quest_incomplete = 11,
+    already_claimed = 12
 };
 struct InventoryResult {
     InventoryStatus status;

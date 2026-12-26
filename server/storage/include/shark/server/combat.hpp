@@ -19,6 +19,15 @@ struct CombatRebinding {
     net::CombatTargetId previous;
     CombatBinding binding;
 };
+enum class NpcRole { passive, giver, enemy };
+// Server observations only. A failed tick never publishes a quest event.
+struct NpcEvent {
+    net::CharacterId character;
+    WorldEntityId npc;
+    net::CombatTargetId life;
+    CombatActionKind kind;
+    std::uint64_t tick;
+};
 struct CombatTick {
     MovementTick movement;
     std::vector<CombatResolution> outcomes;
@@ -190,13 +199,34 @@ class CharacterCombat final {
         net::CharacterId character;
         CombatPower power;
     };
+    // The regional owner retains the exact entity, body and life across ticks.
+    // A passive NPC has no combat identity. A dead enemy retains only its life.
+    struct Npc {
+        EntityReference entity;
+        std::optional<PhysicsBodyHandle> body;
+        RigidBody settings;
+        Transform spawn;
+        NpcRole role;
+        std::optional<net::CombatTargetId> target;
+        std::uint16_t health{combat_maximum_health};
+        std::uint64_t respawn_tick{0};
+        [[nodiscard]] std::optional<net::CombatTargetState> state() const {
+            if (!target)
+                return {};
+            return net::CombatTargetState{*target, health, respawn_tick};
+        }
+    };
+    [[nodiscard]] Result<void> submit_impl(GameplayAccess& access, std::uint64_t connection,
+                                           const Scene& scene, const PhysicsWorld& physics,
+                                           const net::CombatAction& action, MonotonicTime now,
+                                           const Npc* npc);
     // Only the regional owner supplies writer-checked equipment for this tick.
-    [[nodiscard]] Result<CombatTick> step_impl(GameplayAccess& access, CharacterMovement& movement,
-                                               Scene& scene, PhysicsWorld& physics,
-                                               std::span<const std::uint64_t> connections,
-                                               MonotonicTime now, ScriptRuntime* scripts,
-                                               const WorldTraversal* traversal,
-                                               std::span<const Loadout> loadouts);
+    [[nodiscard]] Result<CombatTick>
+    step_impl(GameplayAccess& access, CharacterMovement& movement, Scene& scene,
+              PhysicsWorld& physics, std::span<const std::uint64_t> connections, MonotonicTime now,
+              ScriptRuntime* scripts, const WorldTraversal* traversal,
+              std::span<const Loadout> loadouts, std::span<Npc* const> npcs,
+              std::vector<NpcEvent>& events);
     [[nodiscard]] Result<void> adopt_execution(ExecutionPermit permit);
     struct Impl;
     explicit CharacterCombat(std::unique_ptr<Impl> impl) noexcept;

@@ -259,6 +259,106 @@ TEST_CASE("equipment rejects mismatches and stale operations without displacing 
           InventoryResult{Status::stale_revision, expected, true});
 }
 
+TEST_CASE("quest progress pins the target, defeat order and original reward",
+          "[storage-inventory]") {
+    Fixture f;
+    const QuestDefinitionId quest{identity(600)};
+    const WorldEntityId giver{identity(601)}, wolf{identity(602)};
+    const StartQuest rule{quest, giver, wolf, 2, {rations, 2, 10}};
+    const CreditDefeat first{quest, wolf, net::CombatTargetId{identity(603)}, 0};
+    const ClaimQuest claim{quest};
+    CHECK_FALSE(f.store->inventory({f.owner, 1, 1, StartQuest{quest, giver, giver, 1, rule.reward}},
+                                   f.writer));
+    CHECK_FALSE(f.store->inventory({f.owner, 1, 1, StartQuest{quest, giver, wolf, 1, {axe, 2, 1}}},
+                                   f.writer));
+    f.apply(1, 1, first, Status::missing_quest);
+    f.apply(2, 1, rule);
+    f.apply(3, 2, StartQuest{quest, giver, wolf, 1, {axe, 1, 1}}, Status::quest_conflict);
+    f.apply(4, 2, CreditDefeat{quest, giver, net::CombatTargetId{identity(603)}, 0},
+            Status::quest_conflict);
+    f.apply(5, 2, first);
+    f.apply(6, 3, claim, Status::quest_incomplete);
+    f.apply(7, 3, first, Status::quest_conflict);
+    f.apply(8, 3, CreditDefeat{quest, wolf, net::CombatTargetId{identity(603)}, 1},
+            Status::quest_conflict);
+    const auto ready =
+        f.apply(9, 3, CreditDefeat{quest, wolf, net::CombatTargetId{identity(604)}, 1});
+    CHECK(ready.quests ==
+          std::vector<QuestProgress>{{rule, 2, net::CombatTargetId{identity(604)}, false}});
+    f.reopen();
+    CHECK(f.read() == ready);
+    CHECK_FALSE(f.store->inventory(
+        {f.owner, 9, 3, CreditDefeat{quest, wolf, net::CombatTargetId{identity(605)}, 1}},
+        f.writer));
+
+    // Slot 0 has room for only one ration. The whole reward must wait.
+    const ItemDefinitionId berries{identity(606)};
+    f.apply(10, 4, GrantItem{rations, 9, 10});
+    f.apply(11, 5, GrantItem{axe, 13, 1});
+    f.apply(12, 6, GrantItem{berries, 2, 2});
+    auto full = f.apply(13, 7, SplitStack{15, 15, 1});
+    full.high_watermark = 14;
+    CHECK(f.apply(14, 8, claim, Status::capacity_exceeded) == full);
+    f.apply(15, 8, MergeStacks{16, 15, 1});
+    CHECK(take(f.store->inventory({f.owner, 14, 8, claim}, f.writer)) ==
+          InventoryResult{Status::capacity_exceeded, full, true});
+    const InventoryRequest original{f.owner, 16, 9, claim};
+    detail::set_write_fault_hook(
+        [](detail::WritePhase at) noexcept { return at == detail::WritePhase::after_commit; });
+    const auto uncertain = f.store->inventory(original, f.writer);
+    detail::set_write_fault_hook(nullptr);
+    REQUIRE_FALSE(uncertain);
+    CHECK(uncertain.error().code == ErrorCode::io_failure);
+    f.reopen();
+    const auto paid = take(f.store->inventory(original, f.writer));
+    REQUIRE(paid.replayed);
+    REQUIRE(paid.status == Status::committed);
+    CHECK(paid.snapshot.quests ==
+          std::vector<QuestProgress>{{rule, 2, net::CombatTargetId{identity(604)}, true}});
+    REQUIRE(paid.snapshot.stacks.size() == inventory_slots);
+    CHECK(paid.snapshot.stacks.front() == ItemStack{0, 1, rations, 10, 10});
+    CHECK(paid.snapshot.stacks.back() == ItemStack{15, 17, rations, 1, 10});
+    for (std::uint64_t i = 17; i <= 24; ++i)
+        f.apply(i, 10, rule, Status::quest_conflict);
+    f.reopen();
+    CHECK_FALSE(f.store->inventory(original, f.writer));
+    auto expected = paid.snapshot;
+    expected.high_watermark = 25;
+    CHECK(f.apply(25, 10, claim, Status::already_claimed) == expected);
+}
+
+TEST_CASE("a full quest journal fits alongside full equipment, stacks and history",
+          "[storage-inventory]") {
+    Fixture f;
+    f.apply(1, 1, GrantItem{axe, 15, 1});
+    f.apply(2, 2, GrantItem{coat, 1, 1});
+    f.apply(3, 3, EquipStack{1, axe, EquipmentSlot::weapon, 6});
+    f.apply(4, 4, EquipStack{16, coat, EquipmentSlot::armor, 3});
+    const auto rule = [](unsigned i) {
+        return StartQuest{QuestDefinitionId{identity(610 + i)},
+                          WorldEntityId{identity(701)},
+                          WorldEntityId{identity(702)},
+                          maximum_defeats,
+                          {rations, 10, 10}};
+    };
+    std::uint64_t seq = 5;
+    for (unsigned i = 0; i < maximum_quests; ++i) {
+        const auto start = rule(i);
+        f.apply(seq, seq, start);
+        ++seq;
+        f.apply(seq, seq,
+                CreditDefeat{start.quest, start.target, net::CombatTargetId{identity(730 + i)}, 0});
+        ++seq;
+    }
+    auto expected = f.read();
+    CHECK(expected.quests.size() == maximum_quests);
+    for (unsigned i = 0; i < inventory_history; ++i)
+        f.apply(seq + i, seq, rule(30 + i), Status::capacity_exceeded);
+    expected.high_watermark += inventory_history;
+    f.reopen();
+    CHECK(f.read() == expected);
+}
+
 TEST_CASE("inventory commit uncertainty resolves to one durable grant", "[storage-inventory]") {
     for (const auto phase : {detail::WritePhase::after_write, detail::WritePhase::after_commit}) {
         CAPTURE(phase);

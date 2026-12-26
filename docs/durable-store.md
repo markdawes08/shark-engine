@@ -19,7 +19,8 @@ process-local grants and economic operation identities. The migration preserves
 schema-3 economic history and initially assigns no regional ownership.
 
 M07c advances the active schema to 5. The `shark_inventories` table holds
-one bounded payload per character with inventory history. [Inventory](wayfarer-inventory.md)
+one bounded payload per character with inventory history, equipment and
+[quest progress](wayfarer-quests.md). [Inventory](wayfarer-inventory.md)
 requires the current persisted writer for reads, writes and retries. Migration
 leaves this table empty and preserves every existing writer and last cut.
 

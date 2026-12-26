@@ -11,7 +11,7 @@ struct BagIntent {
     std::uint64_t sequence;
     std::uint64_t expected_revision;
     std::variant<storage::InspectInventory, storage::SplitStack, storage::MergeStacks,
-                 storage::UnequipStack>
+                 storage::UnequipStack, storage::ClaimQuest>
         action;
 };
 

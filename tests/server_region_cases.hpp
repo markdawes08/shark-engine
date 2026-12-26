@@ -17,8 +17,9 @@ struct RegionalFixture {
     std::optional<StoreMetadata> durable;
 
     explicit RegionalFixture(bool runtime = false, bool npc = false, bool persistent = false,
-                             const char* rules_source = nullptr, bool await_player_entry = false)
-        : base{false, false, character_body(), true, false, npc} {
+                             const char* rules_source = nullptr, bool await_player_entry = false,
+                             bool quest_pair = false)
+        : base{false, false, character_body(), true, false, npc, {}, quest_pair} {
         base.movement.reset(); // The regional host privately owns the gameplay owners.
         if (runtime) {
             durable = take(base.authority->metadata());

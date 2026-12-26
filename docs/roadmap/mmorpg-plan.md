@@ -444,6 +444,8 @@ Follow the [Wayfarer checkpoints](reference-game-plan.md) after 23/24 and M03-M0
 [Inventory](../wayfarer-inventory.md) uses the same writer and stores each character's
 stacks and retry history in schema 5. [Equipment](../wayfarer-equipment.md)
 feeds server combat rules and replicates visible choices to the client.
+[Quests](../wayfarer-quests.md) use confirmed NPC interactions and lethal
+strikes. A claim commits the item and completion flag together.
 Build a small game module and data set covering character selection,
 equipment/inventory, a combat/loot/quest loop, death/respawn, atomic two-player
 trade, party and bounded authenticated chat. Add HUD/input focus for health,

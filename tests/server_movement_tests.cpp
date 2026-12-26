@@ -1281,5 +1281,6 @@ function on_combat(kind,tick,actor,target,distance) return true,25,10 end
 #include "wayfarer_entry_cases.hpp"
 #include "wayfarer_equipment_cases.hpp"
 #include "wayfarer_inventory_cases.hpp"
+#include "wayfarer_quest_cases.hpp"
 
 #include "server_region_process_cases.hpp"

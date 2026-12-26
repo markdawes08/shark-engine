@@ -68,7 +68,9 @@ struct RegionActor {
 struct RegionNpcActor {
     RegionGrant grant;
     EntityReference entity;
-    PhysicsBodyHandle body;
+    PhysicsBodyHandle body; // Empty handle while dead.
+    NpcRole role{NpcRole::passive};
+    std::optional<net::CombatTargetState> combat{};
 };
 struct RegionReconnect {
     RegionGrant grant;
@@ -96,9 +98,14 @@ struct RegionNpcCut {
     RegionGrant grant;
     EntityReference entity;
     PhysicsBodyHandle body;
-    PhysicsBodyState native;
-    PhysicsBodyVelocity velocity;
+    std::optional<PhysicsBodyState> native;
+    std::optional<PhysicsBodyVelocity> velocity;
     std::optional<math::Vec3> pending;
+    NpcRole role;
+    std::optional<net::CombatTargetState> combat;
+    RigidBody settings;
+    Transform spawn;
+    double radius;
 };
 enum class RegionDurableKind { transfer, inventory };
 struct RegionDurableRouteCut {
@@ -138,6 +145,7 @@ struct RegionCut {
     MonotonicTime clock{};
     ExecutionPermit execution{};
     std::vector<RegionPlayerCut> players{};
+    std::vector<NpcEvent> npc_events{};
 };
 struct RegionHandoff {
     storage::RegionTransferId id;
@@ -185,10 +193,14 @@ class RegionWorld final {
     // Trusted host registration of a precreated live root dynamic primitive.
     // NPCs have no player/session/economic identity. One horizontal intent per
     // tick is allowed; omission stops horizontal motion, preserving physics Y.
-    [[nodiscard]] Result<RegionGrant> bind_npc(EntityHandle entity);
+    [[nodiscard]] Result<RegionGrant> bind_npc(EntityHandle entity,
+                                               NpcRole role = NpcRole::passive);
     [[nodiscard]] Result<void> submit_npc_velocity(const RegionGrant& grant,
                                                    math::Vec3 horizontal_velocity);
     [[nodiscard]] Result<std::vector<RegionNpcActor>> npcs() const;
+    // Successful giver interactions and lethal enemy strikes in admission order.
+    // Read before the next tick. Only this owner supplies trusted observations.
+    [[nodiscard]] Result<std::vector<NpcEvent>> npc_events() const;
     [[nodiscard]] Result<RegionId> region_at(WorldPosition position) const;
     [[nodiscard]] Result<void> submit_movement(const RegionGrant& grant,
                                                storage::CharacterAuthority& authority,

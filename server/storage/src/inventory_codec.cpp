@@ -1,6 +1,7 @@
 #include "inventory.hpp"
 
 #include <algorithm>
+#include <array>
 #include <string_view>
 
 namespace shark::storage::detail {
@@ -16,17 +17,62 @@ static_assert(maximum_equipment_power <= 255);
 static_assert(1 + 3 * 36 + 2 * bag_bytes + 1 + inventory_history * receipt_bytes + 32 <=
               maximum_inventory_bytes);
 
+// Version 3 packs UUIDs into 16 bytes and verifies the replayed bag by digest.
+// The largest receipt starts a quest. A checkpoint can hold all 16 quests,
+// each with its own resolved reward and last credited life.
+constexpr std::size_t rule_bytes = 4 * 16 + 1 + 2 + 2;
+constexpr std::size_t checkpoint_bytes = 25 + inventory_slots * (1 + 8 + 16 + 2 + 2) + 8 +
+                                         2 * (8 + 1) + 1 +
+                                         maximum_quests * (rule_bytes + 1 + 16 + 1);
+static_assert(maximum_defeats <= 255 && maximum_quests <= 255);
+static_assert(1 + 3 * 16 + checkpoint_bytes + 1 + inventory_history * (8 + 8 + 1 + rule_bytes + 1) +
+                  2 * 32 <=
+              maximum_inventory_bytes);
+
+unsigned payload_version(const InventoryLedger& ledger) {
+    if (!ledger.base.quests.empty())
+        return 3;
+    bool equipment = ledger.base.equipment_revision != 1;
+    for (const auto& row : ledger.receipts) {
+        const auto& action = row.request.action;
+        if (std::holds_alternative<StartQuest>(action) ||
+            std::holds_alternative<CreditDefeat>(action) ||
+            std::holds_alternative<ClaimQuest>(action))
+            return 3;
+        if (std::holds_alternative<EquipStack>(action) ||
+            std::holds_alternative<UnequipStack>(action))
+            equipment = true;
+    }
+    return equipment ? 2U : 1U;
+}
+
 struct Writer {
     Bytes bytes;
-    bool equipment;
+    unsigned version;
     void number(std::uint64_t value, unsigned width) {
         while (width)
             bytes.push_back(static_cast<std::byte>((value >> (8 * --width)) & 255));
     }
-    void id(const auto& value) {
-        const auto text = value.value().to_string();
+    void identity(const StableId& value) {
+        if (version == 3) {
+            bytes.insert(bytes.end(), value.bytes().begin(), value.bytes().end());
+            return;
+        }
+        const auto text = value.to_string();
         const auto raw = std::as_bytes(std::span{text});
         bytes.insert(bytes.end(), raw.begin(), raw.end());
+    }
+    void id(const auto& value) {
+        identity(value.value());
+    }
+    void rule(const StartQuest& start) {
+        id(start.quest);
+        id(start.giver);
+        id(start.target);
+        number(start.required, 1);
+        id(start.reward.item);
+        number(start.reward.count, 2);
+        number(start.reward.limit, 2);
     }
     void bag(const Inventory& value) {
         number(value.revision, 8);
@@ -40,12 +86,22 @@ struct Writer {
             number(row.count, 2);
             number(row.limit, 2);
         }
-        if (equipment) {
+        if (version >= 2) {
             number(value.equipment_revision, 8);
             for (const auto* slot : {&value.weapon, &value.armor}) {
                 number(*slot ? (*slot)->stack : 0, 8);
                 if (*slot)
                     number((*slot)->power, 1);
+            }
+        }
+        if (version == 3) {
+            number(value.quests.size(), 1);
+            for (const auto& progress : value.quests) {
+                rule(progress.rule);
+                number(progress.defeats, 1);
+                if (progress.last_life)
+                    id(*progress.last_life);
+                number(progress.claimed, 1);
             }
         }
     }
@@ -73,19 +129,37 @@ struct Writer {
             id(equip->item);
             number(static_cast<std::uint8_t>(equip->slot), 1);
             number(equip->power, 1);
-        } else {
-            const auto& unequip = std::get<UnequipStack>(request.action);
+        } else if (const auto* unequip = std::get_if<UnequipStack>(&request.action)) {
             number(5, 1);
-            number(unequip.stack, 8);
-            number(static_cast<std::uint8_t>(unequip.slot), 1);
+            number(unequip->stack, 8);
+            number(static_cast<std::uint8_t>(unequip->slot), 1);
+        } else if (const auto* start = std::get_if<StartQuest>(&request.action)) {
+            number(6, 1);
+            rule(*start);
+        } else if (const auto* credit = std::get_if<CreditDefeat>(&request.action)) {
+            number(7, 1);
+            id(credit->quest);
+            id(credit->target);
+            id(credit->life);
+            number(credit->expected_defeats, 1);
+        } else {
+            number(8, 1);
+            id(std::get<ClaimQuest>(request.action).quest);
         }
     }
 };
 
+Result<ContentDigest> bag_digest(const Inventory& bag) {
+    Writer canonical{{}, 3};
+    canonical.bytes.reserve(checkpoint_bytes);
+    canonical.bag(bag);
+    return sha256(canonical.bytes);
+}
+
 struct Malformed {};
 struct Reader {
     View bytes;
-    bool equipment{};
+    unsigned version{};
     View consume(std::size_t count) {
         if (bytes.size() < count)
             throw Malformed{};
@@ -103,12 +177,33 @@ struct Reader {
         return static_cast<std::uint16_t>(number(2));
     }
     template <typename T> T id() {
-        const auto raw = consume(36);
-        const auto value = StableId::parse(
-            std::string_view{reinterpret_cast<const char*>(raw.data()), raw.size()});
+        std::array<char, 36> text{};
+        if (version == 3) {
+            // Keep UUIDv4 and variant checks in StableId::parse for every version.
+            constexpr char digits[] = "0123456789abcdef";
+            std::size_t pos = 0;
+            for (const auto byte : consume(16)) {
+                if (pos == 8 || pos == 13 || pos == 18 || pos == 23)
+                    text[pos++] = '-';
+                const auto n = std::to_integer<unsigned>(byte);
+                text[pos++] = digits[n >> 4];
+                text[pos++] = digits[n & 15];
+            }
+        } else {
+            const auto raw = consume(text.size());
+            std::copy_n(reinterpret_cast<const char*>(raw.data()), raw.size(), text.begin());
+        }
+        const auto value = StableId::parse(std::string_view{text.data(), text.size()});
         if (!value)
             throw Malformed{};
         return T{value.value()};
+    }
+    StartQuest rule() {
+        return {id<QuestDefinitionId>(),
+                id<WorldEntityId>(),
+                id<WorldEntityId>(),
+                static_cast<std::uint32_t>(number(1)),
+                {id<ItemDefinitionId>(), units(), units()}};
     }
     Inventory bag(InventoryOwner owner) {
         Inventory result{owner, number(8), number(8), number(8)};
@@ -117,8 +212,7 @@ struct Reader {
             result.revision > maximum_durable_revision ||
             result.high_watermark > maximum_durable_revision ||
             result.last_stack > maximum_durable_revision ||
-            result.revision - 1 > result.high_watermark || (size == 0) != (result.revision == 1) ||
-            (size == 0 && result.last_stack))
+            result.revision - 1 > result.high_watermark || (size == 0 && result.last_stack))
             throw Malformed{};
         for (std::uint64_t i = 0; i < size; ++i) {
             const ItemStack row{static_cast<std::uint16_t>(number(1)), number(8),
@@ -132,7 +226,7 @@ struct Reader {
                     throw Malformed{};
             result.stacks.push_back(row);
         }
-        if (equipment) {
+        if (version >= 2) {
             result.equipment_revision = number(8);
             for (auto* slot : {&result.weapon, &result.armor}) {
                 if (const auto stack = number(8))
@@ -144,18 +238,46 @@ struct Reader {
                 (result.equipment_revision == 2 && !equipped) || !project_equipment(result))
                 throw Malformed{};
         }
-        // Grants create at most one bag's worth of IDs per revision. A visible
-        // equipment change must have consumed a separate inventory revision.
-        const auto minimum_grants = (result.last_stack + inventory_slots - 1) / inventory_slots;
-        if (result.equipment_revision > result.revision ||
-            minimum_grants > result.revision - result.equipment_revision)
+        std::uint64_t quest_edits = 0;
+        std::uint64_t rewards = 0;
+        if (version == 3) {
+            const auto count = number(1);
+            if (count > maximum_quests)
+                throw Malformed{};
+            for (std::uint64_t i = 0; i < count; ++i) {
+                QuestProgress progress{rule(), static_cast<std::uint32_t>(number(1))};
+                if (progress.defeats)
+                    progress.last_life = id<net::CombatTargetId>();
+                const auto claimed = number(1);
+                if (!valid_quest_rule(progress.rule) || progress.defeats > progress.rule.required ||
+                    claimed > 1 || (claimed && progress.defeats != progress.rule.required) ||
+                    std::ranges::any_of(result.quests, [&](const auto& prior) {
+                        return prior.rule.quest == progress.rule.quest;
+                    }))
+                    throw Malformed{};
+                progress.claimed = claimed != 0;
+                result.quests.push_back(progress);
+                quest_edits += 1 + progress.defeats;
+                rewards += claimed;
+            }
+        }
+        // A claim creates at most one new stack. Other grants can create a
+        // full bag. Quest starts and credits can advance even an empty bag.
+        const auto other_ids = result.last_stack - std::min(rewards, result.last_stack);
+        const auto minimum_grants = (other_ids + inventory_slots - 1) / inventory_slots;
+        if ((!size && (rewards || result.revision != 1 + quest_edits)) ||
+            result.equipment_revision > result.revision ||
+            minimum_grants + rewards + quest_edits > result.revision - result.equipment_revision)
             throw Malformed{};
         return result;
     }
     InventoryRequest request(InventoryOwner owner) {
         const auto sequence = number(8);
         const auto revision = number(8);
-        switch (number(1)) {
+        const auto kind = number(1);
+        if ((kind > 3 && version == 1) || (kind > 5 && version == 2))
+            throw Malformed{};
+        switch (kind) {
         case 1:
             return {owner, sequence, revision, GrantItem{id<ItemDefinitionId>(), units(), units()}};
         case 2:
@@ -164,17 +286,21 @@ struct Reader {
         case 3:
             return {owner, sequence, revision, MergeStacks{number(8), number(8), units()}};
         case 4:
-            if (!equipment)
-                throw Malformed{};
             return {owner, sequence, revision,
                     EquipStack{number(8), id<ItemDefinitionId>(),
                                static_cast<EquipmentSlot>(number(1)),
                                static_cast<std::uint32_t>(number(1))}};
         case 5:
-            if (!equipment)
-                throw Malformed{};
             return {owner, sequence, revision,
                     UnequipStack{number(8), static_cast<EquipmentSlot>(number(1))}};
+        case 6:
+            return {owner, sequence, revision, rule()};
+        case 7:
+            return {owner, sequence, revision,
+                    CreditDefeat{id<QuestDefinitionId>(), id<WorldEntityId>(),
+                                 id<net::CombatTargetId>(), static_cast<std::uint32_t>(number(1))}};
+        case 8:
+            return {owner, sequence, revision, ClaimQuest{id<QuestDefinitionId>()}};
         default:
             throw Malformed{};
         }
@@ -183,15 +309,9 @@ struct Reader {
 } // namespace
 
 Result<Bytes> encode_inventory(const InventoryLedger& ledger) {
-    // Preserve the original format for bags without equipment history.
-    const bool equipment = ledger.base.equipment_revision != 1 ||
-                           std::ranges::any_of(ledger.receipts, [](const auto& receipt) {
-                               return std::holds_alternative<EquipStack>(receipt.request.action) ||
-                                      std::holds_alternative<UnequipStack>(receipt.request.action);
-                           });
-    Writer out{{}, equipment};
+    Writer out{{}, payload_version(ledger)};
     out.bytes.reserve(maximum_inventory_bytes);
-    out.number(equipment ? 2 : 1, 1);
+    out.number(out.version, 1);
     out.id(ledger.base.owner.store);
     out.id(ledger.base.owner.account);
     out.id(ledger.base.owner.character);
@@ -201,7 +321,15 @@ Result<Bytes> encode_inventory(const InventoryLedger& ledger) {
         out.operation(row.request);
         out.number(static_cast<std::uint8_t>(row.result.status), 1);
     }
-    out.bag(ledger.current());
+    if (out.version == 3) {
+        const auto current = bag_digest(ledger.current());
+        if (!current)
+            return current.error();
+        out.bytes.insert(out.bytes.end(), current.value().bytes.begin(),
+                         current.value().bytes.end());
+    } else {
+        out.bag(ledger.current());
+    }
     auto digest = sha256(out.bytes);
     if (!digest)
         return digest.error();
@@ -218,13 +346,12 @@ Result<InventoryLedger> decode_inventory(InventoryOwner owner, View bytes) {
         auto digest = sha256(in.bytes);
         if (!digest)
             return digest.error();
-        const auto version = in.number(1);
-        if (!std::ranges::equal(digest.value().bytes, bytes.last(suffix)) ||
-            (version != 1 && version != 2) || in.id<StoreId>() != owner.store ||
+        in.version = static_cast<unsigned>(in.number(1));
+        if (!std::ranges::equal(digest.value().bytes, bytes.last(suffix)) || in.version < 1 ||
+            in.version > 3 || in.id<StoreId>() != owner.store ||
             in.id<net::AccountId>() != owner.account ||
             in.id<net::CharacterId>() != owner.character)
             throw Malformed{};
-        in.equipment = version == 2;
         InventoryLedger ledger{in.bag(owner)};
         const auto count = in.number(1);
         if (!count || count > inventory_history ||
@@ -236,7 +363,16 @@ Result<InventoryLedger> decode_inventory(InventoryOwner owner, View bytes) {
                 static_cast<std::uint8_t>(applied.value().status) != in.number(1))
                 throw Malformed{};
         }
-        if (ledger.current() != in.bag(owner) || !in.bytes.empty())
+        if (in.version == 3) {
+            const auto current = bag_digest(ledger.current());
+            if (!current)
+                return current.error();
+            if (!std::ranges::equal(current.value().bytes, in.consume(suffix)))
+                throw Malformed{};
+        } else if (ledger.current() != in.bag(owner)) {
+            throw Malformed{};
+        }
+        if (!in.bytes.empty())
             throw Malformed{};
         return ledger;
     } catch (const Malformed&) {

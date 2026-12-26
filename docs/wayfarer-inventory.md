@@ -13,7 +13,8 @@ its ID until consumed. A later stack in a vacated slot gets a fresh ID.
 The [Wayfarer server adapter](../games/wayfarer/server/include/shark/wayfarer/inventory.hpp)
 prepares a typed [storage request](../server/storage/include/shark/storage/store.hpp).
 Use the store, account and character of the authenticated regional actor as
-the owner. The player may ask to inspect, split, merge, equip or remove gear.
+the owner. Players can inspect the bag, split and merge stacks, equip and
+remove gear, or claim a completed quest.
 Only the trusted server can prepare a grant. Neither the Editor nor SharkAuthor can issue one.
 
 | Action | Rule |
@@ -24,6 +25,8 @@ Only the trusted server can prepare a grant. Neither the Editor nor SharkAuthor 
 | Merge | Move the requested positive quantity between distinct matching stacks. The destination must fit the entire amount. A fully consumed source ID retires. |
 | [Equip](wayfarer-equipment.md) | Use the server catalog to resolve a singleton stack's slot and power. Replace any prior reference in that slot atomically. |
 | Unequip | Clear the matching slot and stack reference. The stack stays in the bag. |
+| [Quest acceptance and credit](wayfarer-quests.md) | The host resolves the original objective and reward from a giver interaction. Each qualifying enemy life adds one defeat. |
+| Claim | Grant the entire saved reward and mark it claimed in one transaction. Full bags preserve the ready quest. |
 
 A stack holds 1 through its declared limit, at most 999. Equipment has limit 1.
 A grant can request up to 15,984 units. Split and merge counts cannot exceed
@@ -47,7 +50,8 @@ For example, granting 12 rations with a limit of 10 fills slots 0 and 1 with
    status separately. Only a ready result belongs to the current session.
    Tickets for the legacy transfer service cannot consume inventory results.
 3. For mutations use exactly the next inventory sequence and the last observed
-   bag revision. Only `committed` changes the stacks and advances the revision.
+   bag revision. Only `committed` changes items, gear or quest state and
+   advances the revision.
    A stale revision, missing stack, occupied slot, incompatible definition,
    insufficient quantity, exhausted counter or full destination consumes the
    inventory sequence and records the rejection. A malformed request, foreign
@@ -78,14 +82,16 @@ Wayfarer content, UI or authoring APIs.
 
 The [private payload codec](../server/storage/src/inventory_codec.cpp) uses
 v1 for ordinary bags and v2 for [equipment history](wayfarer-equipment.md#compatibility).
-It writes big-endian integers and canonical 36-byte UUID text.
-The payload holds the store, account and character IDs, a base bag, up to eight
-ordered requests and terminal statuses, the latest bag and a SHA-256 checksum.
+Both use canonical UUID text. [Version 3](architecture/0094-wayfarer-quests.md)
+covers any retained quest state or requests. It uses 16-byte UUIDs. All
+versions hold the store, account and character IDs, a base inventory, up to
+eight ordered requests and statuses, and a SHA-256 checksum. V1 and v2 store
+the complete latest bag. V3 stores its digest and reconstructs it on replay.
 The checksum detects corruption. Authority comes from session and writer checks.
 The 3,072-byte cap fits the existing SQLite row bound.
 
-Open, backup, restore and migration validate ownership and both snapshots.
+Open, backup, restore and migration validate ownership and inventory history.
 They replay retained requests from the base using the same inventory rules and
 require the recorded statuses and final state to match. Pruning advances the
-base and preserves both watermarks. The store commits history and stack changes
+base and preserves both watermarks. The store commits history and inventory changes
 in one transaction and rechecks the writer inside it. See [ADR 0092](architecture/0092-wayfarer-inventory.md).

@@ -888,7 +888,7 @@
       "planned_fixture": "MMOWorld/QuestTradePartyLoop, ConcurrentTradeDisconnect, CharacterReconnectUI and BoundedChat fixtures.",
       "verification": {
         "status": "NOT_RUN",
-        "reason": "M07a through M07d supply Wayfarer authoring, authenticated entry, reconnect, durable inventory, equipped combat modifiers and replicated appearance. Quest rewards, trade, social features, client UI and two-player acceptance remain open. Native authoring interaction is deferred under BL-M07A-UI-01."
+        "reason": "M07a through M07e supply Wayfarer authoring, authenticated entry, reconnect, durable inventory, equipment, NPC combat and one-time quest rewards. Trade, social features, client UI and full two-player acceptance remain open. Native authoring interaction is deferred under BL-M07A-UI-01."
       }
     },
     {
@@ -1012,6 +1012,17 @@
   ],
   "implemented_surface": {
     "features": [
+      {
+        "id": "wayfarer.quests",
+        "name": "NPC interaction, defeat credit and one-time quest loot",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.quests", "shark.storage.inventory"],
+        "test_sources": ["tests/wayfarer_quest_cases.hpp", "tests/storage_inventory_tests.cpp"],
+        "fixtures": ["server/storage/src/inventory_codec.cpp", "tests/server_region_cases.hpp", "server/storage/src/inventory.cpp", "server/storage/src/combat.cpp", "games/wayfarer/server/src/quests.cpp", "server/storage/src/regions.cpp", "docs/wayfarer-quests.md"],
+        "fixture_reason": "Cover the quest from acceptance through a contested kill, handoff, disconnect and reward recovery.",
+        "external_fixture_reason": "Quest outcomes require two authenticated players, a live regional simulation and the server inventory worker.",
+        "featureworld_cases": []
+      },
       {
         "id": "wayfarer.equipment",
         "name": "Owned weapons and armor, server combat power and replicated visual choices",
@@ -4428,6 +4439,50 @@
         "fixtures": ["docs/character-authoring.md", "tests/fixtures/gltf_character/rig.gltf", "tests/fixtures/gltf_character/rig.bin", "editor/asset_widget.cpp"],
         "fixture_reason": "Public discovery and a fresh terminal process inspect the same saved rig, clip phase, attachment and LOD through retained imports. The Editor adapter exercises typed preparation, ownable pose data and stale dependency rejection.",
         "external_fixture_reason": "The asset inventory, cache and exact metadata revisions need real project files and process owners. They do not mutate a FeatureWorld Scene.",
+        "featureworld_cases": []
+      },
+      {
+        "id": "server.regions.npc.events",
+        "name": "Read committed NPC interactions and lethal strikes",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.quests"],
+        "test_sources": ["tests/wayfarer_quest_cases.hpp"],
+        "fixtures": ["server/storage/src/combat.cpp", "server/storage/src/regions.cpp", "docs/wayfarer-quests.md"],
+        "fixture_reason": "Check role restrictions, cooldown, two competing strikes, removal from interest and fresh lives.",
+        "external_fixture_reason": "Quest outcomes require two authenticated players, a live regional simulation and the server inventory worker.",
+        "featureworld_cases": []
+      },
+      {
+        "id": "wayfarer.quest.accept",
+        "name": "Resolve a quest from a committed giver interaction",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.quests", "shark.storage.inventory"],
+        "test_sources": ["tests/wayfarer_quest_cases.hpp", "tests/storage_inventory_tests.cpp"],
+        "fixtures": ["games/wayfarer/server/src/quests.cpp", "server/storage/src/regions.cpp", "docs/wayfarer-quests.md"],
+        "fixture_reason": "Reject ambiguous bindings and foreign writers. Keep the original reward after a catalog edit.",
+        "external_fixture_reason": "Quest outcomes require two authenticated players, a live regional simulation and the server inventory worker.",
+        "featureworld_cases": []
+      },
+      {
+        "id": "wayfarer.quest.credit",
+        "name": "Credit a defeat to the character who landed the lethal strike",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.quests", "shark.storage.inventory"],
+        "test_sources": ["tests/wayfarer_quest_cases.hpp", "tests/storage_inventory_tests.cpp"],
+        "fixtures": ["games/wayfarer/server/src/quests.cpp", "server/storage/src/regions.cpp", "docs/wayfarer-quests.md"],
+        "fixture_reason": "Keep one event through an earlier bag operation, a writer change and historical retry.",
+        "external_fixture_reason": "Quest outcomes require two authenticated players, a live regional simulation and the server inventory worker.",
+        "featureworld_cases": []
+      },
+      {
+        "id": "wayfarer.quest.claim",
+        "name": "Claim the accepted reward into the character inventory",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.quests", "shark.storage.inventory"],
+        "test_sources": ["tests/wayfarer_quest_cases.hpp", "tests/storage_inventory_tests.cpp"],
+        "fixtures": ["games/wayfarer/server/include/shark/wayfarer/inventory.hpp", "server/storage/src/inventory.cpp", "docs/wayfarer-quests.md"],
+        "fixture_reason": "Check partial capacity, unknown commit, reconnect, expired receipts and a second claim.",
+        "external_fixture_reason": "Quest outcomes require two authenticated players, a live regional simulation and the server inventory worker.",
         "featureworld_cases": []
       },
       {
@@ -8003,12 +8058,14 @@
         "test_ids": [
           "shark.core.combat-rules",
           "shark.server.combat",
-          "shark.wayfarer.equipment"
+          "shark.wayfarer.equipment",
+          "shark.wayfarer.quests"
         ],
         "test_sources": [
           "tests/combat_rule_tests.cpp",
           "tests/server_movement_tests.cpp",
-          "tests/wayfarer_equipment_cases.hpp"
+          "tests/wayfarer_equipment_cases.hpp",
+          "tests/wayfarer_quest_cases.hpp"
         ],
         "fixtures": [
           "engine/core/src/combat_rules.cpp",

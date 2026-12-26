@@ -11,6 +11,12 @@ through this same owner and lifecycle. The original melee/interaction behavior
 and version-1 bytes remain compatible; projectile actions/outcomes use combat
 payload version 2.
 
+M07e extends the [regional owner](region-world.md) with opt-in giver and
+enemy targets. The same checks resolve interactions and melee, including
+the attacker's equipped power. Only the successful regional tick exposes
+its server-side [quest events](wayfarer-quests.md). Combat itself performs
+no inventory writes.
+
 ## Initial combat profile
 
 | Setting | Selected behavior |
