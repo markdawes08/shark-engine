@@ -13,10 +13,15 @@ schema to 3 with [atomic economic transactions](durable-transactions.md), follow
 [ADR 0017](architecture/0017-atomic-durable-transactions.md). Earlier handoffs
 retain their historical schema-1/2 evidence.
 
-M05e advances the active schema to 4 with persisted regional writers and exact
+M05e introduced schema 4 with persisted regional writers and exact
 last-cut reconciliation. Regional epochs are distinct from session ownership,
 process-local grants and economic operation identities. The migration preserves
 schema-3 economic history and initially assigns no regional ownership.
+
+M07c advances the active schema to 5. The `shark_inventories` table holds
+one bounded payload per character with inventory history. [Inventory](wayfarer-inventory.md)
+requires the current persisted writer for reads, writes and retries. Migration
+leaves this table empty and preserves every existing writer and last cut.
 
 M03e adds explicit [offline maintenance](durable-maintenance.md) under
 [ADR 0019](architecture/0019-durable-maintenance.md): sequential upgrades,
@@ -30,8 +35,8 @@ initialization commits. `Store::open(path, expected_world)` returns the same
 owner type after validating an existing supported database. Neither operation
 accepts SQL, credentials, source-scene files or a generic mutable record bag.
 `metadata()` returns an owned `StoreMetadata` value containing typed `StoreId`,
-typed `WorldId` and `schema_version`. Schema version is independently fixed at 4;
-source JSON, component and gameplay-wire version numbers do not set it.
+typed `WorldId` and `schema_version`. The store schema is version 5,
+independent of source JSON, component and gameplay wire versions.
 
 The store generates a new persistent store ID through the existing OS-entropy
 UUID implementation. Reopen preserves that ID and the configured world. A
@@ -81,12 +86,12 @@ the raw header must contain all of the following:
 | --- | --- |
 | SQLite file signature | `SQLite format 3` followed by NUL |
 | Application ID | `0x53484B44` |
-| User schema version | `4` |
+| User schema version | `5` |
 | Page size | `4096` bytes |
 | File read/write versions | Both `1`, the rollback-journal format |
 | Main-file size | Within `maximum_store_bytes`, 16 MiB |
 
-Foreign, legacy version-1/2/3, future headers and incomplete initialization reject without SQLite
+Foreign, legacy version-1/2/3/4, future headers and incomplete initialization reject without SQLite
 recovery or database mutation. No new database is silently substituted. A
 recognized supported header permits SQLite to recover a hot journal, after
 which the exact schema, metadata identity, expected world and integrity check
@@ -100,15 +105,15 @@ SQLite permits a read/write request to fall back to read-only, so an open return
 code alone is insufficient. [Open flags](https://www.sqlite.org/c3ref/open.html),
 [actual connection mode](https://www.sqlite.org/c3ref/db_readonly.html)
 
-Current ordinary open supports only its exact version-4 schema. Unsupported versions, additional
+Current ordinary open supports only its exact version-5 schema. Unsupported versions, additional
 schema objects or incompatible metadata reject; opening does not run a migration
 or rewrite them. Schema changes require an explicit compatibility decision and
 real-store fixtures in their owning checkpoint.
 
-The schema contains seven fixed STRICT tables: metadata, accounts, certificate
-enrollment, characters, economic records, retained transaction receipts and
-regional ownership, plus
-only their expected uniqueness autoindexes. Accounts include a durable operation
+The eight STRICT tables store metadata, accounts, certificate enrollments,
+characters, economic records, retained transaction receipts, regional ownership
+and inventories. Only their expected uniqueness autoindexes are allowed.
+Accounts include a durable operation
 high-water mark; the bounded economic contract defines receipt retention.
 Canonical DDL lives in [store.cpp](../server/storage/src/store.cpp); inspection
 compares complete stored DDL and expected indexes, not only column names.
@@ -119,7 +124,7 @@ The `shark_store` metadata table must contain exactly one row:
 | `singleton` | INTEGER primary key, value `1`, constrained to `1` |
 | `store_id` | Non-null TEXT of length 36, parsed as lowercase canonical UUIDv4 |
 | `world_id` | Non-null TEXT of length 36, parsed as lowercase canonical UUIDv4 and matched to the caller's expected world |
-| `schema_version` | Non-null INTEGER, constrained to and equal to `4` |
+| `schema_version` | Non-null INTEGER, constrained to and equal to `5` |
 
 Both IDs use the existing validated non-nil identity type. The database
 application/user versions, exact schema, `quick_check(1)` result and sole row are
@@ -129,7 +134,8 @@ enrollment and character row is bounded and validated before returning the owner
 including immutable identity uniqueness, ownership references, boolean tombstones,
 nonwrapping revisions, shared Name/WorldPosition rules and roster capacity. Economic records, high-water marks and complete contiguous
 receipt windows additionally validate bounded values, ownership, outcome semantics
-and consistent historical revisions before admission.
+and consistent historical revisions before admission. Inventory validation
+replays the retained requests and checks the resulting bag and watermarks.
 The complete validated registry is held as bounded owned values; no borrowed
 database value or native handle crosses a public call.
 
@@ -152,7 +158,7 @@ without Server do not populate the SQLite archive.
 | Mapped database I/O | Disabled |
 | Temporary storage | Memory, without a claim of a separate hard heap cap |
 | Foreign-key enforcement | Enabled |
-| Public query surface | Fixed typed metadata, registry, character and economic operations; no SQL |
+| Public query surface | Typed metadata, registry, character, economic, regional and inventory operations only |
 
 Verify effective settings rather than trusting that a PRAGMA was accepted.
 Setting a maximum page count cannot shrink an already larger database. Exclusive

@@ -67,6 +67,8 @@ StoreResult execute_store(Store& store, const StoreCommand& command) {
                 return boxed(store.operation_stream(value.account));
             else if constexpr (std::is_same_v<T, FencedTransfer>)
                 return boxed(store.transfer(value.request, value.writer));
+            else if constexpr (std::is_same_v<T, FencedInventory>)
+                return boxed(store.inventory(value.request, value.writer));
             else if constexpr (std::is_same_v<T, ClaimRegion>)
                 return boxed(store.claim_region(value.character, value.entity, value.region,
                                                 value.instance));

@@ -5,7 +5,7 @@ shark_configure_target(SharkWayfarer)
 shark_classify_target(SharkWayfarer reference)
 
 if(TARGET EngineStorage)
-    add_library(SharkWayfarerServer STATIC server/src/entry_server.cpp)
+    add_library(SharkWayfarerServer STATIC server/src/entry_server.cpp server/src/inventory.cpp)
     target_include_directories(SharkWayfarerServer PUBLIC server/include)
     target_link_libraries(SharkWayfarerServer PUBLIC SharkWayfarer EngineStorage)
     shark_configure_target(SharkWayfarerServer)

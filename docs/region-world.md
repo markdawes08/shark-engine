@@ -154,6 +154,10 @@ Settled historical outcomes can still require reconciliation and do not grant
 authority to apply them to an old session/Scene. No exactly-once networking is
 claimed.
 
+[Inventory](wayfarer-inventory.md) shares these ticket slots and requires a
+persisted writer. Use `submit_inventory` and `take_inventory` for bag requests.
+A take with the wrong operation kind leaves the original ticket available.
+
 ## Persistent prepare, cut and commit
 
 The persistent profile allows one active handoff and at most eight retained
@@ -187,8 +191,8 @@ FIFO inputs; complete combat health/cooldown/death/detach state, pending action,
 global order and retained outcomes; original in-flight projectile requests,
 evaluated decisions, life/body/target references, trajectory and remaining ticks;
 and NPC native pose, velocity and pending intent. It also captures current actual
-session sequences, worker tickets/deadlines/admission writers, original transfers
-and save revision/state, settled values/errors, regional routing and binding
+session sequences, worker tickets/deadlines/admission writers, original transfers,
+inventory requests and save revision/state, settled values/errors, regional routing and binding
 shadows, execution/counter state, frame and exact resident generations.
 
 Canonical explicit values and lower-owner cut bytes form the SHA256 digest used

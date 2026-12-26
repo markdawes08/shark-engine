@@ -47,6 +47,10 @@ struct FencedTransfer {
     TransferRequest request;
     std::optional<RegionWriter> writer{};
 };
+struct FencedInventory {
+    InventoryRequest request;
+    RegionWriter writer;
+};
 struct ClaimRegion {
     net::CharacterId character;
     WorldEntityId entity;
@@ -71,15 +75,17 @@ struct ReadEconomy {
 struct ReadOperationStream {
     net::AccountId account;
 };
-using StoreCommand = std::variant<ReadMetadata, ReadRegistry, ProvisionAccount, EnrollCertificate,
-                                  RevokeAccount, RevokeCertificate, ReadRoster, ReadCharacter,
-                                  CreateCharacter, SaveCharacter, InitializeEconomy, ReadEconomy,
-                                  ReadOperationStream, TransferRequest, FencedTransfer, ClaimRegion,
-                                  ReadRegionOwnership, RegionTransferRequest, CommitRegions>;
-using StoreValue = std::variant<std::monostate, StoreMetadata, DurableRegistry, AccountRecord,
-                                CharacterRoster, CharacterRecord, EconomyRecord, OperationStream,
-                                TransferResult, RegionOwnership, std::optional<RegionOwnership>,
-                                RegionTransferResult, std::vector<RegionTransferResult>>;
+using StoreCommand =
+    std::variant<ReadMetadata, ReadRegistry, ProvisionAccount, EnrollCertificate, RevokeAccount,
+                 RevokeCertificate, ReadRoster, ReadCharacter, CreateCharacter, SaveCharacter,
+                 InitializeEconomy, ReadEconomy, ReadOperationStream, TransferRequest,
+                 FencedTransfer, ClaimRegion, ReadRegionOwnership, RegionTransferRequest,
+                 CommitRegions, FencedInventory>;
+using StoreValue =
+    std::variant<std::monostate, StoreMetadata, DurableRegistry, AccountRecord, CharacterRoster,
+                 CharacterRecord, EconomyRecord, OperationStream, TransferResult, RegionOwnership,
+                 std::optional<RegionOwnership>, RegionTransferResult,
+                 std::vector<RegionTransferResult>, InventoryResult>;
 using StoreResult = Result<StoreValue>;
 [[nodiscard]] StoreResult execute_store(Store& store, const StoreCommand& command);
 

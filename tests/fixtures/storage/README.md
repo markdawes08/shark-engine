@@ -11,6 +11,7 @@ retains the exact SQL spelling accepted by its historical store owner.
 | `schema-2.sql` | `64ffe0b8b2a00d4bbf75ef54c0562148b0ac69e1`, same path | Three accounts, four certificate enrollments and three owned character checkpoints. |
 | `schema-3.sql` | `9dd0a925981c844f751abe8144a1ff204da404c8`, same path | The same character state plus two economic records and eight retained outcomes after nine consumed operations. |
 | `schema-4.sql` | Independently authored for M05e against the reviewed version-4 format | The same economic history with an empty regional-ownership table. Migration does not invent a writer grant. |
+| `schema-5.sql` | M07c fixture based on schema 4 and the reviewed inventory DDL | The same character and economic history with empty regional ownership and inventory tables. |
 
 All fixtures use distinct fixed UUIDv4 values: StoreId suffix 700, WorldId 900,
 accounts 1/2/3, characters 101/102/103 and world entities 201/202/203 (decimal

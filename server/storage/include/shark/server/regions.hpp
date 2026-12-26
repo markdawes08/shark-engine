@@ -100,10 +100,12 @@ struct RegionNpcCut {
     PhysicsBodyVelocity velocity;
     std::optional<math::Vec3> pending;
 };
+enum class RegionDurableKind { transfer, inventory };
 struct RegionDurableRouteCut {
     storage::RuntimeTicket ticket;
     WorldEntityId entity;
     net::CharacterId character;
+    RegionDurableKind kind{RegionDurableKind::transfer};
 };
 struct RegionPlayerCut {
     RegionGrant grant;
@@ -222,6 +224,16 @@ class RegionWorld final {
     [[nodiscard]] Result<storage::RuntimeCompletion>
     take_transfer(const RegionGrant& grant, storage::CharacterAuthority& authority,
                   net::TlsTransport& transport, storage::RuntimeTicket ticket, MonotonicTime now);
+    // A trusted host may submit resolved grants. Player requests must pass
+    // through the game adapter and cannot choose item grants or stack rules.
+    [[nodiscard]] Result<storage::RuntimeTicket>
+    submit_inventory(const RegionGrant& grant, storage::CharacterAuthority& authority,
+                     net::TlsTransport& transport, const net::SessionEnvelope& envelope,
+                     const storage::InventoryRequest& request, MonotonicTime deadline,
+                     MonotonicTime now);
+    [[nodiscard]] Result<storage::RuntimeCompletion>
+    take_inventory(const RegionGrant& grant, storage::CharacterAuthority& authority,
+                   net::TlsTransport& transport, storage::RuntimeTicket ticket, MonotonicTime now);
     [[nodiscard]] Result<RegionWorldStats> stats() const;
     [[nodiscard]] Result<storage::RegionWriter> current_writer(const RegionGrant& grant) const;
     // One active handoff; at most eight exact terminal receipts are retained.

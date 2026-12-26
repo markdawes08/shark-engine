@@ -144,6 +144,7 @@ not establish file or gameplay-wire formats.
 | [0089](0089-audio-output.md) | Windows audio playback, bounded delivery and endpoint recovery |
 | [0090](0090-wayfarer-catalog.md) | Wayfarer reference game and project-scoped item and quest authoring |
 | [0091](0091-wayfarer-entry.md) | Wayfarer character selection, world entry and reconnect |
+| [0092](0092-wayfarer-inventory.md) | Durable character inventories, catalog grants and retry history |
 
 The [machine-readable requirements](../coverage/requirements.json) assign
 implementation and verification ownership. A later assignment may refine an

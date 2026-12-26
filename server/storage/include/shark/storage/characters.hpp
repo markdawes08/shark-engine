@@ -18,8 +18,9 @@ struct RuntimeTicket {
     bool operator==(const RuntimeTicket&) const = default;
 };
 enum class RuntimeDelivery { pending, ready, timed_out, fenced, reconciliation_required };
-using RuntimeValue = std::variant<CharacterRecord, TransferResult, RegionOwnership,
-                                  RegionTransferResult, std::vector<RegionTransferResult>>;
+using RuntimeValue =
+    std::variant<CharacterRecord, TransferResult, RegionOwnership, RegionTransferResult,
+                 std::vector<RegionTransferResult>, InventoryResult>;
 struct RuntimeSaveRequest {
     std::uint64_t expected_revision;
     CharacterState state;
@@ -39,6 +40,7 @@ struct RuntimeCompletion {
     std::optional<RegionTransferRequest> region_transfer{};
     std::optional<RuntimeSaveRequest> save{};
     std::vector<RegionTransferRequest> region_transfers{};
+    std::optional<InventoryRequest> inventory{};
 };
 struct RuntimePendingCut {
     RuntimeTicket ticket;
@@ -53,6 +55,7 @@ struct RuntimePendingCut {
     std::optional<Result<RuntimeValue>> outcome;
     std::optional<RuntimeSaveRequest> save{};
     std::vector<RegionTransferRequest> region_transfers{};
+    std::optional<InventoryRequest> inventory{};
 };
 struct RuntimeStats {
     std::size_t capacity;
@@ -216,12 +219,18 @@ class CharacterAuthority final {
                                                         const TransferRequest& request,
                                                         MonotonicTime deadline, MonotonicTime now,
                                                         std::optional<RegionWriter> writer = {});
+    // Trusted server request. Every inventory operation requires the current
+    // settled writer, including reads and retries of earlier sessions' work.
+    [[nodiscard]] Result<RuntimeTicket>
+    submit_inventory(net::TlsTransport& transport, const net::SessionEnvelope& authority,
+                     Scene& scene, EntityHandle entity, const InventoryRequest& request,
+                     MonotonicTime deadline, MonotonicTime now, const RegionWriter& writer);
     [[nodiscard]] Result<RuntimeStats> poll(MonotonicTime now);
     [[nodiscard]] Result<RuntimeStats> runtime_stats() const;
     // Rechecks live transport/session and the exact Scene EntityReference. Never
     // mutates Scene. A settled take consumes the slot, including fenced/expired
     // delivery; an unsettled timeout remains retained. Keep original save inputs
-    // and use the returned transfer request for explicit durable reconciliation.
+    // and use the returned transfer or inventory request for reconciliation.
     [[nodiscard]] Result<RuntimeCompletion> take(RuntimeTicket ticket, net::TlsTransport& transport,
                                                  Scene& scene, MonotonicTime now,
                                                  std::optional<RegionWriter> current_writer = {});

@@ -441,6 +441,8 @@ that hides gameplay-relevant entities. Original static assets remain supported.
 
 Follow the [Wayfarer checkpoints](reference-game-plan.md) after 23/24 and M03-M06.
 [World entry](../wayfarer-entry.md) uses the account's roster and the retained regional actor.
+[Inventory](../wayfarer-inventory.md) uses the same writer and stores each character's
+stacks and retry history in schema 5.
 Build a small game module and data set covering character selection,
 equipment/inventory, a combat/loot/quest loop, death/respawn, atomic two-player
 trade, party and bounded authenticated chat. Add HUD/input focus for health,

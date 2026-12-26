@@ -54,13 +54,21 @@ native interactive checks to [BL-20D-UI-01](docs/backlog.md#deferred-items) and
 authorized 20e; unperformed checks remain NOT_RUN and full REQ-20 stays NOT_RUN.
 Preserve prior evidence and failures.
 
-**Current handoff: [M07b, Wayfarer entry](docs/handoffs/M07b-wayfarer-entry.md).**
+**Current handoff: [M07c, Wayfarer inventory](docs/handoffs/M07c-wayfarer-inventory.md).**
+Follow [ADR 0092](docs/architecture/0092-wayfarer-inventory.md) and the
+[inventory contract](docs/wayfarer-inventory.md). Use the actual session and
+persisted writer. Preserve character-scoped stack IDs, revision and sequence,
+the original prepared request and its historical result through reconnect
+and handoff. Grants require trusted catalog resolution. Upgrade to schema 5
+only through offline migration with a verified backup. M07d adds equipment.
+Full REQ-M07 remains NOT_RUN. Manual UI and audible checks remain paused.
+
+The [M07b handoff](docs/handoffs/M07b-wayfarer-entry.md) remains applicable.
 Follow [ADR 0091](docs/architecture/0091-wayfarer-entry.md) and the
 [entry contract](docs/wayfarer-entry.md). Recheck the authenticated roster and
 settled regional writer before login. Only explicit reconnect can restore a
 detached actor. Preserve life and original pending operations across fresh
-session and stream identities. M07c adds durable inventory. Full REQ-M07
-remains NOT_RUN. Manual UI and audible checks remain paused.
+session and stream identities.
 
 The [M07a handoff](docs/handoffs/M07a-wayfarer-catalog.md) remains applicable.
 Follow the [reference game plan](docs/roadmap/reference-game-plan.md),
@@ -747,7 +755,7 @@ allocation boundary.
 | EngineCore | Shared scene/math/timing/networking and CPU contracts; no presentation/authoring dependencies |
 | EngineClient / Engine | Client presentation; Engine is the client composition interface |
 | SharkWayfarer | Reference game definitions, entry protocol and client state using only Core |
-| SharkWayfarerServer | Authenticated player entry using SharkWayfarer and EngineStorage |
+| SharkWayfarerServer | Authenticated entry and inventory requests using SharkWayfarer and EngineStorage |
 | EngineTools | CPU authoring and imports using Core, with private Wayfarer validation, independently buildable without Client or Editor |
 | Editor | Tools and Client; adapters use shared authoring services |
 | Runtime | Engine only; no Editor, Tools, ImGui/ImGuizmo, source parsers/decoders or offline shader compiler |

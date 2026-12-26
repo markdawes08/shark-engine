@@ -1,5 +1,6 @@
 #include "shark/storage/store.hpp"
 
+#include "inventory.hpp"
 #include "maintenance_test_hooks.hpp"
 #include "shark/project_path.hpp"
 #include "store_test_hooks.hpp"
@@ -44,11 +45,20 @@ constexpr std::string_view table_v3_sql =
     "store_id TEXT NOT NULL CHECK(length(store_id)=36),"
     "world_id TEXT NOT NULL CHECK(length(world_id)=36),"
     "schema_version INTEGER NOT NULL CHECK(schema_version=3)) STRICT";
-constexpr std::string_view table_sql =
+constexpr std::string_view table_v4_sql =
     "CREATE TABLE shark_store(singleton INTEGER PRIMARY KEY CHECK(singleton=1),"
     "store_id TEXT NOT NULL CHECK(length(store_id)=36),"
     "world_id TEXT NOT NULL CHECK(length(world_id)=36),"
     "schema_version INTEGER NOT NULL CHECK(schema_version=4)) STRICT";
+constexpr std::string_view table_sql =
+    "CREATE TABLE shark_store(singleton INTEGER PRIMARY KEY CHECK(singleton=1),"
+    "store_id TEXT NOT NULL CHECK(length(store_id)=36),"
+    "world_id TEXT NOT NULL CHECK(length(world_id)=36),"
+    "schema_version INTEGER NOT NULL CHECK(schema_version=5)) STRICT";
+constexpr std::string_view inventory_sql =
+    "CREATE TABLE shark_inventories(character_id TEXT PRIMARY KEY NOT NULL "
+    "REFERENCES shark_characters(character_id),"
+    "payload BLOB NOT NULL CHECK(length(payload) BETWEEN 1 AND 3072)) STRICT";
 constexpr std::string_view region_ownership_sql =
     "CREATE TABLE shark_region_ownership(character_id TEXT PRIMARY KEY NOT NULL "
     "REFERENCES shark_characters(character_id),"
@@ -473,6 +483,9 @@ Result<void> create_schema(Connection& connection, const StoreMetadata& metadata
     if (version >= 4)
         if (auto created = connection.execute(region_ownership_sql.data()); !created)
             return created.error();
+    if (version >= 5)
+        if (auto created = connection.execute(inventory_sql.data()); !created)
+            return created.error();
     if (notify_creation && create_hook != nullptr) {
         create_hook(detail::CreatePhase::schema_written);
     }
@@ -500,7 +513,7 @@ Result<void> create_schema(Connection& connection, const StoreMetadata& metadata
     }
     return connection.execute(version == 3
                                   ? "PRAGMA application_id=1397246788; PRAGMA user_version=3"
-                                  : "PRAGMA application_id=1397246788; PRAGMA user_version=4");
+                                  : "PRAGMA application_id=1397246788; PRAGMA user_version=5");
 }
 
 Result<StoreMetadata> inspect(Connection& connection, WorldId expected_world,
@@ -528,6 +541,7 @@ Result<StoreMetadata> inspect(Connection& connection, WorldId expected_world,
     const auto metadata_sql = version == 1   ? table_v1_sql
                               : version == 2 ? table_v2_sql
                               : version == 3 ? table_v3_sql
+                              : version == 4 ? table_v4_sql
                                              : table_sql;
     const std::array objects{
         SchemaObject{"table", "shark_accounts", "shark_accounts",
@@ -535,6 +549,7 @@ Result<StoreMetadata> inspect(Connection& connection, WorldId expected_world,
         SchemaObject{"table", "shark_certificates", "shark_certificates", certificates_sql},
         SchemaObject{"table", "shark_characters", "shark_characters", characters_sql},
         SchemaObject{"table", "shark_economy", "shark_economy", economy_sql},
+        SchemaObject{"table", "shark_inventories", "shark_inventories", inventory_sql},
         SchemaObject{"table", "shark_region_ownership", "shark_region_ownership",
                      region_ownership_sql},
         SchemaObject{"table", "shark_store", "shark_store", metadata_sql},
@@ -544,13 +559,15 @@ Result<StoreMetadata> inspect(Connection& connection, WorldId expected_world,
         SchemaObject{"index", "sqlite_autoindex_shark_characters_1", "shark_characters", {}},
         SchemaObject{"index", "sqlite_autoindex_shark_characters_2", "shark_characters", {}},
         SchemaObject{"index", "sqlite_autoindex_shark_economy_1", "shark_economy", {}},
+        SchemaObject{"index", "sqlite_autoindex_shark_inventories_1", "shark_inventories", {}},
         SchemaObject{
             "index", "sqlite_autoindex_shark_region_ownership_1", "shark_region_ownership", {}},
         SchemaObject{
             "index", "sqlite_autoindex_shark_transfer_receipts_1", "shark_transfer_receipts", {}},
     };
     for (const auto& object : objects) {
-        if ((version < 4 && object.table == "shark_region_ownership") ||
+        if ((version < 5 && object.table == "shark_inventories") ||
+            (version < 4 && object.table == "shark_region_ownership") ||
             (version == 1 && object.table != "shark_store") ||
             (version < 3 &&
              (object.table == "shark_economy" || object.table == "shark_transfer_receipts"))) {
@@ -1283,11 +1300,49 @@ Result<std::vector<RegionOwnership>> read_regions(const Connection& connection,
     return result;
 }
 
+using Inventories = std::vector<detail::InventoryLedger>;
+
+Result<Inventories> read_inventories(const Connection& connection, const StoreMetadata& metadata,
+                                     const DurableRegistry& registry,
+                                     const std::vector<RegionOwnership>& regions) {
+    Inventories result;
+    result.reserve(maximum_durable_characters);
+    auto read = read_rows(
+        connection, "SELECT character_id,payload FROM shark_inventories ORDER BY character_id",
+        maximum_durable_characters, [&](sqlite3_stmt* row) -> Result<void> {
+            auto id = read_id(connection, row, 0);
+            if (!id)
+                return id.error();
+            const net::CharacterId character{id.value()};
+            const auto owner =
+                std::ranges::find(registry.characters, character, &CharacterRecord::character);
+            const auto size = sqlite3_column_bytes(row, 1);
+            const auto* payload = static_cast<const std::byte*>(sqlite3_column_blob(row, 1));
+            if (owner == registry.characters.end() || sqlite3_column_type(row, 1) != SQLITE_BLOB ||
+                !payload || size <= 0 ||
+                static_cast<std::size_t>(size) > detail::maximum_inventory_bytes ||
+                std::ranges::none_of(regions, [&](const auto& region) {
+                    return region.writer.character == character;
+                }))
+                return connection.invalid("Missing inventory ownership or invalid payload");
+            auto ledger = detail::decode_inventory({metadata.id, owner->account, character},
+                                                   {payload, static_cast<std::size_t>(size)});
+            if (!ledger)
+                return ledger.error();
+            result.push_back(std::move(ledger).value());
+            return {};
+        });
+    if (!read)
+        return read.error();
+    return result;
+}
+
 struct SnapshotData {
     StoreMetadata metadata;
     DurableRegistry records;
     EconomyLedger economy;
     std::vector<RegionOwnership> regions{};
+    Inventories inventories{};
     bool operator==(const SnapshotData&) const = default;
 };
 
@@ -1343,6 +1398,13 @@ Result<SnapshotData> read_snapshot(Connection& connection, StoreId expected_stor
         if (!regions)
             return regions.error();
         snapshot.regions = std::move(regions).value();
+    }
+    if (version >= 5) {
+        auto inventories =
+            read_inventories(connection, snapshot.metadata, snapshot.records, snapshot.regions);
+        if (!inventories)
+            return inventories.error();
+        snapshot.inventories = std::move(inventories).value();
     }
     return snapshot;
 }
@@ -1664,16 +1726,23 @@ Result<void> migrate_v2_to_v3(Connection& connection, const SnapshotData& after)
     return {};
 }
 
-Result<void> migrate_v3_to_v4(Connection& connection, const StoreMetadata& metadata) {
+// These upgrades add only an empty table and replace the versioned identity.
+// All previously committed records and their ownership stay in place.
+Result<void> add_store_table(Connection& connection, const StoreMetadata& metadata,
+                             std::uint32_t version) {
     if (auto changed = connection.execute("DROP TABLE shark_store"); !changed)
         return changed.error();
-    if (auto created = connection.execute(table_sql.data()); !created)
+    const auto identity = version == 4 ? table_v4_sql : table_sql;
+    const auto additional = version == 4 ? region_ownership_sql : inventory_sql;
+    if (auto created = connection.execute(identity.data()); !created)
         return created.error();
-    if (auto created = connection.execute(region_ownership_sql.data()); !created)
+    if (auto created = connection.execute(additional.data()); !created)
         return created.error();
     auto inserted = change(
-        connection, "INSERT INTO shark_store VALUES(1,?1,?2,4)",
+        connection, "INSERT INTO shark_store VALUES(1,?1,?2,?3)",
         [&](Statement& statement) -> Result<void> {
+            if (auto bound = bind_integer(connection, statement, 3, version); !bound)
+                return bound.error();
             if (auto bound = bind_text(connection, statement, 1, metadata.id.value().to_string());
                 !bound)
                 return bound.error();
@@ -1681,7 +1750,7 @@ Result<void> migrate_v3_to_v4(Connection& connection, const StoreMetadata& metad
         });
     if (!inserted)
         return inserted.error();
-    return connection.execute("PRAGMA user_version=4");
+    return connection.execute(version == 4 ? "PRAGMA user_version=4" : "PRAGMA user_version=5");
 }
 } // namespace
 
@@ -1692,6 +1761,7 @@ struct Store::Impl {
     DurableRegistry records;
     EconomyLedger economy;
     std::vector<RegionOwnership> regions;
+    Inventories inventories;
     bool faulted{false};
 
     Result<void> guard(std::string_view operation) const {
@@ -1730,6 +1800,21 @@ struct Store::Impl {
 
     void publish(std::vector<RegionOwnership>& candidate) noexcept {
         regions.swap(candidate);
+    }
+
+    auto inventory(net::CharacterId character) {
+        return std::ranges::find_if(inventories, [&](const auto& ledger) {
+            return ledger.base.owner.character == character;
+        });
+    }
+
+    void publish(detail::InventoryLedger& candidate) noexcept {
+        // read_inventories reserves one row for every possible character.
+        auto row = inventory(candidate.base.owner.character);
+        if (row == inventories.end())
+            inventories.push_back(std::move(candidate));
+        else
+            *row = std::move(candidate);
     }
 
     // Re-read the persisted writer from this transaction, rather than treating
@@ -1911,9 +1996,16 @@ Result<MigrationResult> Store::migrate(const std::filesystem::path& source,
             !phase)
             return phase.error();
     }
-    if (auto migrated = migrate_v3_to_v4(connection, after.metadata); !migrated)
+    if (before.metadata.schema_version < 4) {
+        if (auto migrated = add_store_table(connection, after.metadata, 4); !migrated)
+            return migrated.error();
+        if (auto phase = maintenance_phase(connection, detail::MaintenancePhase::after_v3_to_v4);
+            !phase)
+            return phase.error();
+    }
+    if (auto migrated = add_store_table(connection, after.metadata, 5); !migrated)
         return migrated.error();
-    if (auto phase = maintenance_phase(connection, detail::MaintenancePhase::after_v3_to_v4);
+    if (auto phase = maintenance_phase(connection, detail::MaintenancePhase::after_v4_to_v5);
         !phase)
         return phase.error();
     auto candidate = read_snapshot(connection, expected_store, expected_world);
@@ -2016,6 +2108,10 @@ Result<std::unique_ptr<Store>> Store::acquire(const std::filesystem::path& path,
     auto regions = read_regions(*connection, inspected.value(), records.value());
     if (!regions)
         return regions.error();
+    auto inventories =
+        read_inventories(*connection, inspected.value(), records.value(), regions.value());
+    if (!inventories)
+        return inventories.error();
     if (create_new && create_hook != nullptr) {
         create_hook(detail::CreatePhase::before_commit);
     }
@@ -2027,9 +2123,10 @@ Result<std::unique_ptr<Store>> Store::acquire(const std::filesystem::path& path,
     if (create_new && create_hook != nullptr) {
         create_hook(detail::CreatePhase::after_commit);
     }
-    auto impl = std::make_unique<Impl>(
-        Impl{std::move(connection), inspected.value(), std::this_thread::get_id(),
-             std::move(records).value(), std::move(economy).value(), std::move(regions).value()});
+    auto impl = std::make_unique<Impl>(Impl{std::move(connection), inspected.value(),
+                                            std::this_thread::get_id(), std::move(records).value(),
+                                            std::move(economy).value(), std::move(regions).value(),
+                                            std::move(inventories).value()});
     return std::unique_ptr<Store>(new Store(std::move(impl)));
 }
 
@@ -2596,6 +2693,53 @@ Result<void> validate_transfer_request(const TransferRequest& request) {
                        {});
     }
     return {};
+}
+
+Result<InventoryResult> Store::inventory(const InventoryRequest& request,
+                                         const RegionWriter& writer) {
+    if (auto checked = impl_->guard("storage.inventory"); !checked)
+        return checked.error();
+    const auto& owner = request.owner;
+    const auto account = impl_->account(owner.account);
+    if (owner.store != impl_->metadata.id || account == impl_->records.accounts.end() ||
+        account->revoked || std::ranges::none_of(impl_->records.characters, [&](const auto& row) {
+            return row.account == owner.account && row.character == owner.character &&
+                   row.entity == writer.entity;
+        }))
+        return impl_->reject("Inventory requires an active account and its owned character");
+    if (auto valid = impl_->check_writer_sql(owner.character, writer); !valid)
+        return valid.error();
+
+    const auto row = impl_->inventory(owner.character);
+    const bool create = row == impl_->inventories.end();
+    auto candidate = create ? detail::InventoryLedger{Inventory{owner}} : *row;
+    auto result = candidate.apply(request);
+    if (!result || result.value().replayed || result.value().status == InventoryStatus::observed)
+        return result;
+    const auto bytes = detail::encode_inventory(candidate);
+    if (!bytes)
+        return bytes.error();
+    auto& connection = *impl_->connection;
+    const auto character = owner.character.value().to_string();
+    auto written = impl_->write(candidate, [&]() -> Result<void> {
+        if (auto valid = impl_->check_writer_sql(owner.character, writer); !valid)
+            return valid.error();
+        const auto* sql = create ? "INSERT INTO shark_inventories VALUES(?1,?2)"
+                                 : "UPDATE shark_inventories SET payload=?2 WHERE character_id=?1";
+        return change(connection, sql, [&](Statement& statement) -> Result<void> {
+            if (auto bound = bind_text(connection, statement, 1, character); !bound)
+                return bound.error();
+            const auto code =
+                sqlite3_bind_blob(statement.value, 2, bytes.value().data(),
+                                  static_cast<int>(bytes.value().size()), SQLITE_STATIC);
+            if (code != SQLITE_OK)
+                return connection.error(code);
+            return {};
+        });
+    });
+    if (!written)
+        return written.error();
+    return result;
 }
 
 Result<EconomyRecord> Store::initialize_economy(net::AccountId account, net::CharacterId character,

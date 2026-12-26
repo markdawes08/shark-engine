@@ -138,6 +138,50 @@ void encode(CutEncoder& out, const storage::TransferResult& value) {
     optional(out, value.receipt.target, [&](const auto& row) { encode(out, row); });
     out.value(value.replayed);
 }
+void encode(CutEncoder& out, const storage::InventoryOwner& value) {
+    out.value(value.store);
+    out.value(value.account);
+    out.value(value.character);
+}
+void encode(CutEncoder&, const storage::InspectInventory&) {}
+void encode(CutEncoder& out, const storage::GrantItem& value) {
+    out.value(value.item);
+    out.value(value.count);
+    out.value(value.limit);
+}
+void encode(CutEncoder& out, const storage::SplitStack& value) {
+    out.value(value.source);
+    out.value(value.destination_slot);
+    out.value(value.count);
+}
+void encode(CutEncoder& out, const storage::MergeStacks& value) {
+    out.value(value.source);
+    out.value(value.destination);
+    out.value(value.count);
+}
+void encode(CutEncoder& out, const storage::InventoryRequest& value) {
+    encode(out, value.owner);
+    out.value(value.sequence);
+    out.value(value.expected_revision);
+    out.value(static_cast<std::uint64_t>(value.action.index()));
+    std::visit([&](const auto& action) { encode(out, action); }, value.action);
+}
+void encode(CutEncoder& out, const storage::InventoryResult& value) {
+    out.value(value.status);
+    encode(out, value.snapshot.owner);
+    out.value(value.snapshot.revision);
+    out.value(value.snapshot.high_watermark);
+    out.value(value.snapshot.last_stack);
+    out.value(static_cast<std::uint64_t>(value.snapshot.stacks.size()));
+    for (const auto& stack : value.snapshot.stacks) {
+        out.value(stack.slot);
+        out.value(stack.id);
+        out.value(stack.item);
+        out.value(stack.count);
+        out.value(stack.limit);
+    }
+    out.value(value.replayed);
+}
 void encode(CutEncoder& out, const storage::CharacterRecord& value) {
     out.value(value.account);
     out.value(value.character);
@@ -165,6 +209,7 @@ void encode(CutEncoder& out, const storage::RuntimePendingCut& value) {
     out.value(value.entity);
     out.value(value.deadline);
     optional(out, value.transfer, [&](const auto& request) { encode(out, request); });
+    optional(out, value.inventory, [&](const auto& request) { encode(out, request); });
     optional(out, value.writer, [&](const auto& writer) { encode(out, writer); });
     optional(out, value.region_transfer, [&](const auto& request) { encode(out, request); });
     out.value(static_cast<std::uint64_t>(value.region_transfers.size()));
@@ -194,7 +239,7 @@ void encode(CutEncoder& out, const RegionGrant& value) {
 }
 ContentDigest fingerprint(RegionCut& cut, const RegionHandoff& handoff) {
     CutEncoder out;
-    out.value(std::uint32_t{3});
+    out.value(std::uint32_t{4});
     out.value(handoff.id);
     encode(out, handoff.source);
     out.value(handoff.destination);
@@ -236,6 +281,7 @@ ContentDigest fingerprint(RegionCut& cut, const RegionHandoff& handoff) {
         encode(out, route.ticket);
         out.value(route.entity);
         out.value(route.character);
+        out.value(route.kind);
     }
     out.value(static_cast<std::uint64_t>(cut.writers.size()));
     for (const auto& writer : cut.writers)
@@ -309,11 +355,6 @@ struct RegionWorld::Impl {
         bool attached;
         std::optional<storage::RegionWriter> writer{};
     };
-    struct PendingTransfer {
-        storage::RuntimeTicket ticket;
-        WorldEntityId entity;
-        net::CharacterId character;
-    };
     struct Npc {
         RegionGrant grant;
         EntityReference entity;
@@ -343,7 +384,7 @@ struct RegionWorld::Impl {
     bool faulted{false};
     std::vector<Actor> actors;
     std::vector<Npc> npcs;
-    std::array<std::optional<PendingTransfer>, storage::maximum_runtime_pending> pending{};
+    std::array<std::optional<RegionDurableRouteCut>, storage::maximum_runtime_pending> pending{};
     std::vector<RegionHandoff> handoffs;
 
     Impl(Scene& s, PhysicsWorld& p, const WorldTraversal& t, WorldLocalFrame f,
@@ -514,6 +555,50 @@ struct RegionWorld::Impl {
             fail("Region grant belongs to another character");
         require_value(scene.resolve(actor.entity));
         return session;
+    }
+    const Actor& durable_actor(RegionDurableKind kind, const RegionGrant& grant,
+                               storage::CharacterAuthority& authority, net::TlsTransport& transport,
+                               MonotonicTime now) {
+        clock(now);
+        const auto& actor = lookup(grant);
+        static_cast<void>(authorize(actor, authority, transport, now));
+        if (kind == RegionDurableKind::inventory && (!actor.attached || !actor.writer))
+            fail("Inventory requires an attached actor with a persistent regional writer");
+        return actor;
+    }
+    template <class Submit>
+    storage::RuntimeTicket submit_durable(RegionDurableKind kind, const RegionGrant& grant,
+                                          storage::CharacterAuthority& authority,
+                                          net::TlsTransport& transport, MonotonicTime now,
+                                          Submit&& submit) {
+        const auto& actor = durable_actor(kind, grant, authority, transport, now);
+        auto free =
+            std::find_if(pending.begin(), pending.end(), [](const auto& route) { return !route; });
+        if (free == pending.end())
+            fail("Region durable completion inventory is full");
+        const auto ticket = require_value(submit(actor));
+        *free = RegionDurableRouteCut{ticket, actor.grant.entity, actor.character, kind};
+        return ticket;
+    }
+    storage::RuntimeCompletion take_durable(RegionDurableKind kind, const RegionGrant& grant,
+                                            storage::CharacterAuthority& authority,
+                                            net::TlsTransport& transport,
+                                            storage::RuntimeTicket ticket, MonotonicTime now) {
+        const auto& actor = durable_actor(kind, grant, authority, transport, now);
+        auto retained = std::find_if(pending.begin(), pending.end(), [&](const auto& route) {
+            return route && route->kind == kind && route->ticket == ticket &&
+                   route->entity == actor.grant.entity && route->character == actor.character;
+        });
+        if (retained == pending.end())
+            fail("Region durable completion does not match a retained operation");
+        if (kind == RegionDurableKind::inventory &&
+            require_value(authority.entry_writer(actor.character)) != *actor.writer)
+            fail("Inventory requires the current settled writer");
+        auto completion =
+            require_value(authority.take(ticket, transport, scene, now, actor.writer));
+        if (completion.outcome)
+            retained->reset();
+        return completion;
     }
     RegionGrant issue(WorldEntityId entity, RegionId region) {
         if (next_grant == std::numeric_limits<std::uint64_t>::max())
@@ -1096,18 +1181,12 @@ RegionWorld::submit_transfer(const RegionGrant& grant, storage::CharacterAuthori
                              const storage::TransferRequest& request, MonotonicTime deadline,
                              MonotonicTime now) {
     return boundary<storage::RuntimeTicket>("server.regions.transfer.submit", [&] {
-        impl_->clock(now);
-        const auto& actor = impl_->lookup(grant);
-        static_cast<void>(impl_->authorize(actor, authority, transport, now));
-        auto free = std::find_if(impl_->pending.begin(), impl_->pending.end(),
-                                 [](const auto& pending) { return !pending; });
-        if (free == impl_->pending.end())
-            fail("Region durable completion inventory is full");
-        const auto ticket = require_value(
-            authority.submit_transfer(transport, envelope, impl_->scene, actor.entity.handle,
-                                      request, deadline, now, actor.writer));
-        *free = Impl::PendingTransfer{ticket, actor.grant.entity, actor.character};
-        return ticket;
+        return impl_->submit_durable(
+            RegionDurableKind::transfer, grant, authority, transport, now, [&](const auto& actor) {
+                return authority.submit_transfer(transport, envelope, impl_->scene,
+                                                 actor.entity.handle, request, deadline, now,
+                                                 actor.writer);
+            });
     });
 }
 Result<storage::RuntimeCompletion>
@@ -1115,22 +1194,31 @@ RegionWorld::take_transfer(const RegionGrant& grant, storage::CharacterAuthority
                            net::TlsTransport& transport, storage::RuntimeTicket ticket,
                            MonotonicTime now) {
     return boundary<storage::RuntimeCompletion>("server.regions.transfer.take", [&] {
-        impl_->clock(now);
-        const auto& actor = impl_->lookup(grant);
-        static_cast<void>(impl_->authorize(actor, authority, transport, now));
-        auto retained =
-            std::find_if(impl_->pending.begin(), impl_->pending.end(), [&](const auto& pending) {
-                return pending && pending->ticket == ticket &&
-                       pending->entity == actor.grant.entity &&
-                       pending->character == actor.character;
+        return impl_->take_durable(RegionDurableKind::transfer, grant, authority, transport, ticket,
+                                   now);
+    });
+}
+Result<storage::RuntimeTicket>
+RegionWorld::submit_inventory(const RegionGrant& grant, storage::CharacterAuthority& authority,
+                              net::TlsTransport& transport, const net::SessionEnvelope& envelope,
+                              const storage::InventoryRequest& request, MonotonicTime deadline,
+                              MonotonicTime now) {
+    return boundary<storage::RuntimeTicket>("server.regions.inventory.submit", [&] {
+        return impl_->submit_durable(
+            RegionDurableKind::inventory, grant, authority, transport, now, [&](const auto& actor) {
+                return authority.submit_inventory(transport, envelope, impl_->scene,
+                                                  actor.entity.handle, request, deadline, now,
+                                                  *actor.writer);
             });
-        if (retained == impl_->pending.end())
-            fail("Region durable completion belongs to another actor or is no longer retained");
-        auto completion =
-            require_value(authority.take(ticket, transport, impl_->scene, now, actor.writer));
-        if (completion.outcome)
-            retained->reset();
-        return completion;
+    });
+}
+Result<storage::RuntimeCompletion>
+RegionWorld::take_inventory(const RegionGrant& grant, storage::CharacterAuthority& authority,
+                            net::TlsTransport& transport, storage::RuntimeTicket ticket,
+                            MonotonicTime now) {
+    return boundary<storage::RuntimeCompletion>("server.regions.inventory.take", [&] {
+        return impl_->take_durable(RegionDurableKind::inventory, grant, authority, transport,
+                                   ticket, now);
     });
 }
 Result<RegionWorldStats> RegionWorld::stats() const {
@@ -1282,7 +1370,7 @@ Result<RegionHandoff> RegionWorld::cut_handoff(storage::RegionTransferId id,
             cut->routes.reserve(impl_->pending.size());
             for (const auto& pending : impl_->pending)
                 if (pending)
-                    cut->routes.push_back({pending->ticket, pending->entity, pending->character});
+                    cut->routes.push_back(*pending);
             cut->writers.reserve(impl_->actors.size());
             cut->players.reserve(impl_->actors.size());
             for (const auto& actor : impl_->actors) {

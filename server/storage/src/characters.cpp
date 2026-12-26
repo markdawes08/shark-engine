@@ -94,6 +94,7 @@ struct CharacterAuthority::Impl {
         std::optional<detail::ClaimRegion> claim{};
         std::optional<RuntimeSaveRequest> save{};
         std::vector<RegionTransferRequest> region_transfers{};
+        std::optional<InventoryRequest> inventory{};
 
         bool controls(const auto& matches) const {
             return control && ((claim && matches(claim->character)) ||
@@ -306,13 +307,17 @@ struct CharacterAuthority::Impl {
 
     Result<RuntimeTicket> submit(net::TlsTransport& transport, const net::SessionEnvelope& envelope,
                                  Scene& scene, EntityHandle entity, detail::StoreCommand command,
-                                 std::optional<TransferRequest> transfer, MonotonicTime deadline,
-                                 MonotonicTime now, std::optional<RegionWriter> writer);
+                                 MonotonicTime deadline, MonotonicTime now);
     const RegionOwnership* region_owner(net::CharacterId character) const {
         const auto found =
             std::find_if(region_owners.begin(), region_owners.end(),
                          [&](const auto& record) { return record.writer.character == character; });
         return found == region_owners.end() ? nullptr : &*found;
+    }
+    bool ownership_pending(net::CharacterId character) const {
+        return std::ranges::any_of(pending, [&](const auto& slot) {
+            return slot && slot->controls([&](auto controlled) { return controlled == character; });
+        });
     }
     Result<void> writer_check(net::CharacterId character, WorldEntityId entity,
                               const std::optional<RegionWriter>& writer) const {
@@ -438,9 +443,8 @@ Result<RegionWriter> CharacterAuthority::entry_writer(net::CharacterId character
     const auto* owner = impl_->region_owner(character);
     if (!owner)
         return rejected(operation, "Character has no regional writer");
-    for (const auto& slot : impl_->pending)
-        if (slot && slot->controls([&](auto controlled) { return controlled == character; }))
-            return rejected(operation, "Resolve the retained ownership control before entry");
+    if (impl_->ownership_pending(character))
+        return rejected(operation, "Resolve the retained regional ownership control first");
     return owner->writer;
 }
 
@@ -455,7 +459,8 @@ Result<std::vector<RuntimePendingCut>> CharacterAuthority::runtime_pending() con
         if (slot)
             result.push_back({slot->ticket, slot->session, slot->entity, slot->deadline,
                               slot->transfer, slot->writer, slot->region_transfer, slot->control,
-                              slot->timed_out, slot->outcome, slot->save, slot->region_transfers});
+                              slot->timed_out, slot->outcome, slot->save, slot->region_transfers,
+                              slot->inventory});
     return result;
 }
 
@@ -975,11 +980,11 @@ Result<TransferResult> CharacterAuthority::transfer(net::TlsTransport& transport
     return stored;
 }
 
-Result<RuntimeTicket>
-CharacterAuthority::Impl::submit(net::TlsTransport& transport, const net::SessionEnvelope& envelope,
-                                 Scene& scene, EntityHandle entity, detail::StoreCommand command,
-                                 std::optional<TransferRequest> transfer, MonotonicTime deadline,
-                                 MonotonicTime now, std::optional<RegionWriter> writer) {
+Result<RuntimeTicket> CharacterAuthority::Impl::submit(net::TlsTransport& transport,
+                                                       const net::SessionEnvelope& envelope,
+                                                       Scene& scene, EntityHandle entity,
+                                                       detail::StoreCommand command,
+                                                       MonotonicTime deadline, MonotonicTime now) {
     constexpr auto operation = "storage.runtime.submit";
     if (auto checked = check(operation); !checked)
         return checked.error();
@@ -993,31 +998,43 @@ CharacterAuthority::Impl::submit(net::TlsTransport& transport, const net::Sessio
                    slot->session->account == session.value().account;
         }))
         return rejected(operation, "Account already has a retained runtime operation");
-    if (transfer && (transfer->operation.actor != session.value().account ||
-                     transfer->source != session.value().character))
-        return rejected(operation);
     auto reference = binding(scene, entity, session.value());
     if (!reference)
         return reference.error();
-    if (auto checked = writer_check(session.value().character,
-                                    std::get<WorldEntityId>(reference.value().identity), writer);
-        !checked)
-        return checked.error();
-    // Save's account/character are derived from live admission, never caller IDs.
-    if (auto* save = std::get_if<detail::SaveCharacter>(&command)) {
-        save->account = session.value().account;
-        save->character = session.value().character;
-    }
     const auto position =
         std::find_if(pending.begin(), pending.end(), [](const auto& slot) { return !slot; });
     const auto index = static_cast<std::size_t>(position - pending.begin());
     const RuntimeTicket ticket{*runtime_id, last_ticket + 1};
     Pending candidate{ticket,   session.value(), std::move(reference).value(),
-                      deadline, transfer,        std::nullopt,
-                      false};
-    candidate.writer = writer;
-    if (const auto* saved = std::get_if<detail::SaveCharacter>(&command))
+                      deadline, std::nullopt,    std::nullopt};
+    // Retain the exact request and writer the worker will receive. Preflight
+    // owner and writer before spending the shared live session sequence.
+    if (auto* saved = std::get_if<detail::SaveCharacter>(&command)) {
+        saved->account = session.value().account;
+        saved->character = session.value().character;
         candidate.save = RuntimeSaveRequest{saved->revision, saved->state};
+        candidate.writer = saved->writer;
+    } else if (const auto* transfer = std::get_if<detail::FencedTransfer>(&command)) {
+        if (transfer->request.operation.actor != session.value().account ||
+            transfer->request.source != session.value().character)
+            return rejected(operation);
+        candidate.transfer = transfer->request;
+        candidate.writer = transfer->writer;
+    } else if (const auto* inventory = std::get_if<detail::FencedInventory>(&command)) {
+        const auto& bag = inventory->request.owner;
+        if (expected_store != bag.store || bag.account != session.value().account ||
+            bag.character != session.value().character || ownership_pending(bag.character))
+            return rejected(operation);
+        candidate.inventory = inventory->request;
+        candidate.writer = inventory->writer;
+    } else {
+        return rejected(operation, "Unknown gameplay storage command", ErrorCode::invalid_argument);
+    }
+    if (auto checked =
+            writer_check(session.value().character,
+                         std::get<WorldEntityId>(candidate.entity->identity), candidate.writer);
+        !checked)
+        return checked.error();
     auto admitted = sessions->apply(transport, net::HeartbeatRequest{envelope}, now);
     if (!admitted)
         return admitted.error();
@@ -1055,7 +1072,7 @@ CharacterAuthority::submit_save(net::TlsTransport& transport, const net::Session
     return impl_->submit(transport, authority, scene, entity,
                          detail::SaveCharacter{session.value().account, session.value().character,
                                                expected_revision, accepted_state, writer},
-                         std::nullopt, deadline, now, writer);
+                         deadline, now);
 }
 
 Result<RuntimeTicket> CharacterAuthority::submit_transfer(net::TlsTransport& transport,
@@ -1069,7 +1086,19 @@ Result<RuntimeTicket> CharacterAuthority::submit_transfer(net::TlsTransport& tra
     if (auto validated = validate_transfer_request(request); !validated)
         return validated.error();
     return impl_->submit(transport, authority, scene, entity,
-                         detail::FencedTransfer{request, writer}, request, deadline, now, writer);
+                         detail::FencedTransfer{request, writer}, deadline, now);
+}
+
+Result<RuntimeTicket> CharacterAuthority::submit_inventory(
+    net::TlsTransport& transport, const net::SessionEnvelope& authority, Scene& scene,
+    EntityHandle entity, const InventoryRequest& request, MonotonicTime deadline, MonotonicTime now,
+    const RegionWriter& writer) {
+    if (auto checked = impl_->check("storage.runtime.inventory"); !checked)
+        return checked.error();
+    if (auto validated = validate_inventory_request(request); !validated)
+        return validated.error();
+    return impl_->submit(transport, authority, scene, entity,
+                         detail::FencedInventory{request, writer}, deadline, now);
 }
 
 Result<RuntimeStats> CharacterAuthority::poll(MonotonicTime now) {
@@ -1104,6 +1133,10 @@ Result<RuntimeStats> CharacterAuthority::poll(MonotonicTime now) {
             } else if (auto* transferred = std::get_if<TransferResult>(&result.value());
                        transferred && slot.transfer) {
                 slot.outcome.emplace(RuntimeValue{std::move(*transferred)});
+            } else if (auto* inventory = std::get_if<InventoryResult>(&result.value());
+                       inventory && slot.inventory &&
+                       inventory->snapshot.owner == slot.inventory->owner) {
+                slot.outcome.emplace(RuntimeValue{std::move(*inventory)});
             } else if (auto* claimed = std::get_if<RegionOwnership>(&result.value());
                        claimed && slot.control && slot.claim) {
                 impl_->publish_owner(*claimed);
@@ -1209,6 +1242,7 @@ Result<RuntimeCompletion> CharacterAuthority::take(RuntimeTicket ticket,
         slot.transfer, std::nullopt};
     completion.writer = slot.writer;
     completion.save = slot.save;
+    completion.inventory = slot.inventory;
     if (!slot.outcome)
         return completion;
     auto live = impl_->sessions->current(transport, now);

@@ -70,7 +70,7 @@ inline net::CertificateFingerprint fingerprint(std::string_view text) {
     return result;
 }
 inline DurableRegistry expected_registry(int source_version = 2) {
-    check(source_version >= 1 && source_version <= 4, "Fixture version differs");
+    check(source_version >= 1 && source_version <= 5, "Fixture version differs");
     if (source_version == 1)
         return {};
     DurableRegistry result;
@@ -132,7 +132,7 @@ inline OperationStream expected_stream(unsigned owner = 1) {
     return result;
 }
 inline void verify_current(Store& owner, int source_version) {
-    check(take(owner.metadata()) == StoreMetadata{store_id(), world(), 4},
+    check(take(owner.metadata()) == StoreMetadata{store_id(), world(), 5},
           "Fixture metadata changed");
     check(take(owner.registry()) == expected_registry(source_version), "Fixture registry changed");
     for (const auto& row : expected_registry(source_version).accounts) {
@@ -189,7 +189,7 @@ inline void execute(const fs::path& path, const char* sql) {
     execute(connection, sql);
 }
 inline void create(const fs::path& path, int version, const fs::path& fixture_dir) {
-    check(version >= 1 && version <= 4, "Fixture version differs");
+    check(version >= 1 && version <= 5, "Fixture version differs");
     check(!fs::exists(path), "Fixture refuses existing file");
     const auto source = fixture_dir / ("schema-" + std::to_string(version) + ".sql");
     const auto length = fs::file_size(source);
@@ -280,7 +280,7 @@ inline std::string query(Connection& connection, const char* sql) {
     return output.str();
 }
 inline std::string snapshot(const fs::path& path, int version) {
-    check(version >= 1 && version <= 4, "Fixture snapshot version differs");
+    check(version >= 1 && version <= 5, "Fixture snapshot version differs");
     Connection connection{path, SQLITE_OPEN_READONLY};
     std::ostringstream output;
     output << "{\"version\":" << version << ",\"schema\":"
@@ -304,6 +304,9 @@ inline std::string snapshot(const fs::path& path, int version) {
     if (version >= 4)
         output << ",\"region_ownership\":"
                << query(connection, "SELECT * FROM shark_region_ownership ORDER BY character_id");
+    if (version >= 5)
+        output << ",\"inventories\":"
+               << query(connection, "SELECT * FROM shark_inventories ORDER BY character_id");
     output << '}';
     return output.str();
 }

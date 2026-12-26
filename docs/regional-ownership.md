@@ -102,11 +102,13 @@ A SQL digest alone is not a restartable gameplay image. Whole-island batch commi
 retain common image/tick/destination context and reject partial retries or later
 attempts to split that retained source group, without changing schema 4.
 
-Store schema 4 adds validated ownership rows and last-cut fields. Ordinary open
-accepts only current schema. Explicit offline migration supports exact historical
-schemas 1, 2 and 3 with a verified backup, performs sequential upgrades atomically
-and starts with no invented regional ownership. Existing schema-3 economy balances,
-operation high watermarks, retained/pruned receipts and revocations remain intact.
+Store schema 4 introduced validated ownership rows and last-cut fields.
+Ordinary open now requires schema 5. [Offline migration](durable-maintenance.md)
+from schemas 1 through 4 requires a verified backup and applies all upgrades
+atomically. Pre-4 stores start with no regional assignments. Schema 4 writers
+and cuts survive the addition of the empty [inventory](wayfarer-inventory.md)
+table. Economic balances, operation watermarks, retained receipts and revocations
+remain intact.
 Complete inspection, migration retry, backup and restore equality include all
 ownership rows. An older restored snapshot must not silently replace a live world
 with later acknowledged effects. Source/prepared formats and player wire versions

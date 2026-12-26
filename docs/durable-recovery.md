@@ -18,7 +18,7 @@ and hydrates SessionAuthority before returning. The authority, TLS transports
 and scenes remain on their creating thread. The worker never receives pointers
 to those objects. Existing `create(unique_ptr<Store>)` stays synchronous.
 
-`submit_save` and `submit_transfer` copy bounded trusted server values. They
+`submit_save`, `submit_transfer` and `submit_inventory` copy bounded server values. They
 require the exact next command sequence of a current ready mTLS session and an
 actual authoritative Scene entity with the character's durable WorldEntityId in
 the expected world. A player checkpoint or copied identifier is not authority.
@@ -51,8 +51,8 @@ fault, while new admission is closed.
 | `fenced` | Settled result belongs to a replaced/revoked/expired session, closed connection or different scene/entity/region incarnation. It cannot be delivered as current gameplay state. |
 | `reconciliation_required` | A settled I/O/uncertain/worker error requires explicit recovery. |
 
-An eligible result is an owned CharacterRecord or TransferResult. `take` never
-changes a Scene. A later heartbeat on the same session does not fence its result.
+An eligible result is an owned CharacterRecord, TransferResult or InventoryResult.
+`take` never changes a Scene. A later heartbeat on the same session does not fence its result.
 Logout, replacement Login, revocation, not-ready state, lease expiry, closed
 transport, destroyed/reused entity, closed Scene and replacement region Scene do.
 Every settled take returns its owned outcome, including fenced and timed-out
@@ -75,10 +75,11 @@ be reused for that Login. Failure to reopen leaves admission closed and can be
 retried explicitly after the underlying problem is resolved.
 
 Inspect durable revision/state before deciding whether a character save needs
-another write. Retry economic work with its identical original request/ID; a
-retained receipt resolves success or terminal rejection, while expired identity
-remains permanently expired. Cache-only queries are not evidence that the
-database is available. There is no automatic replay or automatic revision refresh.
+another write. Retry economic transfers and [inventory](wayfarer-inventory.md)
+mutations with the complete original request and operation identity. Preserve
+the resolved catalog limit on grants. A retained receipt resolves success or
+terminal rejection. Expired operations stay expired. Cache-only queries cannot
+confirm database availability. There is no automatic replay or revision refresh.
 
 Destruction closes admission and joins the worker. Already-dispatched SQL may
 commit; queued undispatched commands do not execute. The worker owns Store

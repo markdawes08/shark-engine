@@ -888,7 +888,7 @@
       "planned_fixture": "MMOWorld/QuestTradePartyLoop, ConcurrentTradeDisconnect, CharacterReconnectUI and BoundedChat fixtures.",
       "verification": {
         "status": "NOT_RUN",
-        "reason": "M07a and M07b supply Wayfarer authoring, authenticated character selection, world entry and reconnect. Inventory, equipment, quest rewards, trade, social features, client UI and two-player acceptance remain open. Native authoring interaction is deferred under BL-M07A-UI-01."
+        "reason": "M07a through M07c supply Wayfarer authoring, authenticated entry, reconnect and durable inventory. Equipment, quest rewards, trade, social features, client UI and two-player acceptance remain open. Native authoring interaction is deferred under BL-M07A-UI-01."
       }
     },
     {
@@ -1012,6 +1012,17 @@
   ],
   "implemented_surface": {
     "features": [
+      {
+        "id": "wayfarer.inventory",
+        "name": "Durable character inventory and inventory operation history",
+        "requirement_ids": ["REQ-M07", "REQ-M03", "REQ-M05"],
+        "test_ids": ["shark.wayfarer.inventory", "shark.storage.inventory", "shark.storage.migration", "shark.storage.migration-process"],
+        "test_sources": ["tests/wayfarer_inventory_cases.hpp", "tests/storage_inventory_tests.cpp", "tests/storage_migration_tests.cpp", "tools/tests/test_storage_migration_process.py"],
+        "fixtures": ["games/wayfarer/server/src/inventory.cpp", "server/storage/src/inventory.cpp", "server/storage/src/inventory_codec.cpp", "tests/fixtures/storage/schema-4.sql", "tests/fixtures/storage/schema-5.sql", "docs/wayfarer-inventory.md"],
+        "fixture_reason": "Exercise real SQLite commits, failed acknowledgements and reopen, ownership changes and historical upgrades without inventing items.",
+        "external_fixture_reason": "These cases require a persisted writer, worker and authenticated regional players.",
+        "featureworld_cases": []
+      },
       {
         "id": "wayfarer.entry",
         "name": "Wayfarer character selection, persistent world entry and reconnect",
@@ -1892,6 +1903,8 @@
           "tests/fixtures/storage/schema-1.sql",
           "tests/fixtures/storage/schema-2.sql",
           "tests/fixtures/storage/schema-3.sql",
+          "tests/fixtures/storage/schema-4.sql",
+          "tests/fixtures/storage/schema-5.sql",
           "tests/fixtures/storage/fixture.hpp",
           "tests/fixtures/storage/README.md",
           "server/storage/src/maintenance_test_hooks.hpp",
@@ -1900,7 +1913,7 @@
           "docs/architecture/0019-durable-maintenance.md",
           "docs/durable-qualification.md"
         ],
-        "fixture_reason": "Independent historical/current SQL fixtures exercise exact schema and complete durable-state validation through the existing Server-only Store. Explicit offline services inspect closed snapshots, create bounded validated backups, upgrade 1-to-2-to-3 in one transaction with a mandatory pre-upgrade backup, and restore same-schema isolated candidates without overwriting paths. Twenty-five unit cases cover identity, revocation, revisions, retained economic outcomes, strict compatibility and fresh authenticated restored restart. Sixty-six process rows and 200 real children cover failed/interrupted copy, migration and lost acknowledgement, including observed successful native writes that leave hot journals; readonly inspection preserves both files and fresh maintenance recovers the declared state. Exact original-backup retries reject later writes. An old restored snapshot cannot authorize rollback of acknowledged outcomes or resurrection of expired operations. CPU services support humans and terminal developers without an editor or cloud. M03f owns integrated qualification; FeatureWorld/MMOWorld attach in 10/M09. Same-machine restore does not prove host/disk-loss survival."
+        "fixture_reason": "Independent historical/current SQL fixtures exercise exact schema and complete durable-state validation through the existing Server-only Store. Explicit offline services inspect closed snapshots, create bounded validated backups, upgrade historical schemas 1 through 4 to 5 in one transaction with a mandatory pre-upgrade backup, and restore same-schema isolated candidates without overwriting paths. Unit cases cover identity, revocation, revisions, retained economic outcomes, strict compatibility and fresh authenticated restored restart. Process cases cover failed/interrupted copy, migration and lost acknowledgement, including observed successful native writes that leave hot journals; readonly inspection preserves both files and fresh maintenance recovers the declared state. Exact original-backup retries reject later writes. An old restored snapshot cannot authorize rollback of acknowledged outcomes or resurrection of expired operations. CPU services support humans and terminal developers without an editor or cloud. M03f owns integrated qualification; FeatureWorld/MMOWorld attach in 10/M09. Same-machine restore does not prove host/disk-loss survival."
       },
       {
         "id": "server.durable-recovery",
@@ -4404,6 +4417,50 @@
         "fixtures": ["docs/character-authoring.md", "tests/fixtures/gltf_character/rig.gltf", "tests/fixtures/gltf_character/rig.bin", "editor/asset_widget.cpp"],
         "fixture_reason": "Public discovery and a fresh terminal process inspect the same saved rig, clip phase, attachment and LOD through retained imports. The Editor adapter exercises typed preparation, ownable pose data and stale dependency rejection.",
         "external_fixture_reason": "The asset inventory, cache and exact metadata revisions need real project files and process owners. They do not mutate a FeatureWorld Scene.",
+        "featureworld_cases": []
+      },
+      {
+        "id": "wayfarer.inventory.inspect",
+        "name": "Read the current owned bag",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.inventory", "shark.storage.inventory"],
+        "test_sources": ["tests/wayfarer_inventory_cases.hpp", "tests/storage_inventory_tests.cpp"],
+        "fixtures": ["games/wayfarer/server/include/shark/wayfarer/inventory.hpp", "tests/server_region_cases.hpp", "docs/wayfarer-inventory.md"],
+        "fixture_reason": "A private read returns current stacks and both watermarks without advancing durable state.",
+        "external_fixture_reason": "Inventory commands require authenticated regional ownership and durable operation history.",
+        "featureworld_cases": []
+      },
+      {
+        "id": "wayfarer.inventory.grant",
+        "name": "Prepare and apply a trusted catalog item grant",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.inventory", "shark.storage.inventory"],
+        "test_sources": ["tests/wayfarer_inventory_cases.hpp", "tests/storage_inventory_tests.cpp"],
+        "fixtures": ["games/wayfarer/server/include/shark/wayfarer/inventory.hpp", "tests/server_region_cases.hpp", "docs/wayfarer-inventory.md"],
+        "fixture_reason": "Check definition limits, remaining capacity, whole-grant rejection, reconnect and regional handoff.",
+        "external_fixture_reason": "Inventory commands require authenticated regional ownership and durable operation history.",
+        "featureworld_cases": []
+      },
+      {
+        "id": "wayfarer.inventory.split",
+        "name": "Split an owned stack into an empty slot",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.inventory", "shark.storage.inventory"],
+        "test_sources": ["tests/wayfarer_inventory_cases.hpp", "tests/storage_inventory_tests.cpp"],
+        "fixtures": ["games/wayfarer/server/include/shark/wayfarer/inventory.hpp", "tests/server_region_cases.hpp", "docs/wayfarer-inventory.md"],
+        "fixture_reason": "Check slot bounds, fresh identities, occupied slots, historical outcomes and stale revisions.",
+        "external_fixture_reason": "Inventory commands require authenticated regional ownership and durable operation history.",
+        "featureworld_cases": []
+      },
+      {
+        "id": "wayfarer.inventory.merge",
+        "name": "Merge an exact quantity between owned stacks",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.inventory", "shark.storage.inventory"],
+        "test_sources": ["tests/wayfarer_inventory_cases.hpp", "tests/storage_inventory_tests.cpp"],
+        "fixtures": ["games/wayfarer/server/include/shark/wayfarer/inventory.hpp", "tests/server_region_cases.hpp", "docs/wayfarer-inventory.md"],
+        "fixture_reason": "Check same-definition rules, partial and full merges, insufficient capacity and retired IDs.",
+        "external_fixture_reason": "Inventory commands require authenticated regional ownership and durable operation history.",
         "featureworld_cases": []
       },
       {

@@ -12,6 +12,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <variant>
 #include <vector>
 
 namespace shark::storage {
@@ -54,7 +55,7 @@ struct RegionTransferResult {
     bool operator==(const RegionTransferResult&) const = default;
 };
 
-inline constexpr std::uint32_t store_schema_version = 4;
+inline constexpr std::uint32_t store_schema_version = 5;
 inline constexpr std::uint64_t maximum_store_bytes = 16 * 1024 * 1024;
 inline constexpr std::size_t maximum_durable_accounts = 64;
 inline constexpr std::size_t maximum_durable_characters = 128;
@@ -152,6 +153,84 @@ struct OperationId {
     std::uint64_t sequence;
     bool operator==(const OperationId&) const = default;
 };
+// Inventory sequences and stack identities are scoped to one durable character.
+// The older single-item economy has an independent account-wide ledger.
+inline constexpr std::uint16_t inventory_slots = 16;
+inline constexpr std::uint32_t maximum_stack_units = 999;
+inline constexpr std::size_t inventory_history = 8;
+using ItemDefinitionId = TypedId<struct ItemDefinitionIdDomain>;
+
+struct InventoryOwner {
+    StoreId store;
+    net::AccountId account;
+    net::CharacterId character;
+    bool operator==(const InventoryOwner&) const = default;
+};
+struct ItemStack {
+    std::uint16_t slot;
+    std::uint64_t id;
+    ItemDefinitionId item;
+    std::uint32_t count;
+    std::uint32_t limit;
+    bool operator==(const ItemStack&) const = default;
+};
+struct Inventory {
+    InventoryOwner owner;
+    std::uint64_t revision{1};
+    std::uint64_t high_watermark{};
+    std::uint64_t last_stack{};
+    std::vector<ItemStack> stacks{};
+    bool operator==(const Inventory&) const = default;
+};
+
+struct InspectInventory {
+    bool operator==(const InspectInventory&) const = default;
+};
+// Only the trusted host resolves a grant's definition and stacking rule.
+struct GrantItem {
+    ItemDefinitionId item;
+    std::uint32_t count;
+    std::uint32_t limit;
+    bool operator==(const GrantItem&) const = default;
+};
+struct SplitStack {
+    std::uint64_t source;
+    std::uint16_t destination_slot;
+    std::uint32_t count;
+    bool operator==(const SplitStack&) const = default;
+};
+struct MergeStacks {
+    std::uint64_t source;
+    std::uint64_t destination;
+    std::uint32_t count;
+    bool operator==(const MergeStacks&) const = default;
+};
+struct InventoryRequest {
+    InventoryOwner owner;
+    std::uint64_t sequence;
+    std::uint64_t expected_revision;
+    std::variant<InspectInventory, GrantItem, SplitStack, MergeStacks> action;
+    bool operator==(const InventoryRequest&) const = default;
+};
+enum class InventoryStatus : std::uint8_t {
+    observed,
+    committed,
+    stale_revision,
+    exhausted,
+    missing_stack,
+    insufficient_units,
+    occupied_slot,
+    incompatible_item,
+    capacity_exceeded
+};
+struct InventoryResult {
+    InventoryStatus status;
+    Inventory snapshot;
+    bool replayed;
+    bool operator==(const InventoryResult&) const = default;
+};
+[[nodiscard]] Result<void> validate_inventory_request(const InventoryRequest& request);
+
 struct TransferRequest {
     OperationId operation;
     net::CharacterId source;
@@ -206,7 +285,7 @@ class Store final {
     // and expected world. Foreign/future headers reject before SQLite can write.
     [[nodiscard]] static Result<std::unique_ptr<Store>> open(const std::filesystem::path& path,
                                                              WorldId expected_world);
-    // Explicit offline maintenance. Exact historical schemas 1/2/3 and current 4
+    // Explicit offline maintenance. Exact historical schemas 1/2/3/4 and current 5
     // are supported here; ordinary open remains current-schema-only. Inspection
     // is read-only and cannot recover a hot journal. Caller releases live owners.
     [[nodiscard]] static Result<SnapshotInfo> inspect_snapshot(const std::filesystem::path& path,
@@ -220,9 +299,9 @@ class Store final {
                                                      StoreId expected_store,
                                                      WorldId expected_world);
     // Requires an independently validated backup of the exact pre-upgrade state.
-    // Sequential 1->2->3->4 transforms commit together and never grant economy
-    // state or regional ownership. A retry at schema 4 succeeds only when it
-    // exactly matches that transform, including retained economics and cuts.
+    // Sequential 1->2->3->4->5 transforms commit together without granting
+    // economic state, regional ownership or items. A retry at schema 5 requires
+    // complete equality, including retained economics, cuts and inventory.
     // Supported interrupted source transactions may recover before inspection;
     // newer headers reject before SQLite can write. No downgrade is supported.
     [[nodiscard]] static Result<MigrationResult>
@@ -285,6 +364,11 @@ class Store final {
     // complete retained replay is read-only; mixed old/new batches reject.
     [[nodiscard]] Result<std::vector<RegionTransferResult>>
     commit_regions(std::span<const RegionTransferRequest> requests);
+
+    // A current, persisted regional writer is required for every inventory
+    // operation, including reads and retries. Unwritten bags start empty.
+    [[nodiscard]] Result<InventoryResult> inventory(const InventoryRequest& request,
+                                                    const RegionWriter& writer);
 
     // Trusted provisioning only, once per character. No arbitrary later grants.
     [[nodiscard]] Result<EconomyRecord> initialize_economy(net::AccountId account,
