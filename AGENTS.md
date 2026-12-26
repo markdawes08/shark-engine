@@ -54,7 +54,16 @@ native interactive checks to [BL-20D-UI-01](docs/backlog.md#deferred-items) and
 authorized 20e; unperformed checks remain NOT_RUN and full REQ-20 stays NOT_RUN.
 Preserve prior evidence and failures.
 
-**Current handoff: [24d, offline audio play](docs/handoffs/24d-offline-audio-play.md).**
+**Current handoff: [24e, combat audio](docs/handoffs/24e-combat-audio.md).**
+Follow [combat audio](docs/combat-audio.md) and [ADR 0088](docs/architecture/0088-combat-audio.md).
+Use one CombatClient for sound and motion. Only new committed effects may
+trigger local one-shots. Preserve combat results when playback drops.
+Keep the binding across regional handoffs and replace it on reconnect or
+a new life. 24f adds Windows output. Preserve device-free tests, distinguish
+simulated device faults from audible evidence and keep manual UI paused.
+Full REQ-24 stays NOT_RUN.
+
+The [24d handoff](docs/handoffs/24d-offline-audio-play.md) remains applicable.
 Follow [audio play](docs/audio-play.md) and [ADR 0087](docs/architecture/0087-offline-audio-play.md).
 EngineAudio owns the device-free mixer for Tools and Runtime. Keep miniaudio
 out of Core and Server. Client Lua targets self only. Publish once after
@@ -62,8 +71,6 @@ successful dispatch, with 800 stereo frames per completed audio tick. Preserve
 original receipts, faulted ticks and last complete observations. Startup v3
 binds all referenced PCM and attribution with optional scripts. Loose audio
 launch rejects. Manual UI remains paused under BL-24C-UI-01 and BL-24D-UI-01.
-24e maps committed replicated events to bounded local playback. Full REQ-24
-stays NOT_RUN.
 
 The [24c handoff](docs/handoffs/24c-scene-audio.md) remains applicable.
 Follow [scene audio](docs/scene-audio.md) and [ADR 0086](docs/architecture/0086-scene-audio.md).

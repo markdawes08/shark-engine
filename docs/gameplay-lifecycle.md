@@ -115,6 +115,10 @@ An explicit same-binding `resynchronize` baselines skipped history without repla
 the first gap remains observable. Generic rejection also freezes effects. This
 cache does not reconcile the shared session command sequence or retry an action.
 
+Clients using [combat audio](combat-audio.md) route replies through one
+CombatAudio owner. It exposes the same CombatClient for motion and returns
+the original presentation effects alongside local playback results.
+
 Economic work continues to use the existing durable-operation owner. Retain the
 exact original request and OperationId through an uncertain worker reply and
 session replacement. Retry that identical request using the fresh authenticated

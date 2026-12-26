@@ -11,7 +11,7 @@ under the [MMORPG plan](mmorpg-plan.md).
 | [24b](../handoffs/24b-offline-audio-mixer.md) | [Offline mixer](../audio-mixer.md) with 32 voices and a 128-command queue. Playback controls, rate conversion, queue pressure, stale handles and cleanup passed on Windows and WSL. |
 | [24c](../handoffs/24c-scene-audio.md) | [Scene audio](../scene-audio.md) settings, round trips, listener selection, 3D distance gain, removal and teardown passed offline checks. Interactive Inspector checks are deferred under BL-24C-UI-01. |
 | [24d](../handoffs/24d-offline-audio-play.md) | [Offline play](../audio-play.md) shares Lua controls, observations and client clip resolution across Editor, terminal and Runtime. Startup v3 packages PCM and attribution. Native panel checks remain deferred under BL-24D-UI-01. |
-| 24e | Map committed replicated events to bounded client sounds. Cover duplicates, prediction correction, late delivery, reconnect and region handoff. Server retains gameplay authority and never opens a device. |
+| [24e](../handoffs/24e-combat-audio.md) | [Combat audio](../combat-audio.md) plays committed hits and interactions once. Offline checks cover late and duplicate replies, prediction correction, reconnect, saturation and region handoff. Server remains authoritative and device-free. |
 | 24f | Windows output. Connect the mixer to the available endpoint and verify startup, shutdown, lost or changed devices and recovery. Record simulated faults separately from audible playback. |
 | 24g | Assemble spatial and script-driven FeatureWorld examples. Check repeated play, scene unload, export and the end-to-end audible result. Reuse earlier evidence under the [testing policy](../testing-policy.md). |
 

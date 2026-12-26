@@ -577,7 +577,7 @@
       "planned_fixture": "FeatureWorld/AudioSpatial, FeatureWorld/ScriptAudio, OfflineAudioMix, AudioVoiceLifetime and RealAudioDevice platform fixtures; offline success does not establish hardware playback.",
       "verification": {
         "status": "NOT_RUN",
-        "reason": "24a through 24d cover import, PCM, mixing, spatial components, Lua controls, shared offline play and referenced clip packages. Replicated events, endpoint output and audible FeatureWorld playback remain open under docs/roadmap/audio-plan.md. Native interaction is deferred under BL-24C-UI-01 and BL-24D-UI-01."
+        "reason": "24a through 24e cover import, PCM, mixing, spatial components, Lua controls, shared offline play, referenced clip packages and replicated combat sounds. Endpoint output and audible FeatureWorld playback remain open under docs/roadmap/audio-plan.md. Native interaction is deferred under BL-24C-UI-01 and BL-24D-UI-01."
       }
     },
     {
@@ -1012,6 +1012,17 @@
   ],
   "implemented_surface": {
     "features": [
+      {
+        "id": "audio.combat",
+        "name": "Local sounds for committed combat hits and interactions",
+        "requirement_ids": ["REQ-24"],
+        "test_ids": ["shark.client.combat-audio", "shark.core.combat-client", "shark.core.movement-prediction", "shark.server.seamless-world"],
+        "test_sources": ["tests/client_combat_audio_tests.cpp", "tests/core_combat_client_tests.cpp", "tests/core_movement_prediction_tests.cpp", "tests/seamless_world_tests.cpp"],
+        "fixtures": ["engine/audio/include/shark/client/combat_audio.hpp", "engine/audio/src/combat_audio.cpp", "engine/core/src/net_combat_client.cpp", "docs/combat-audio.md"],
+        "fixture_reason": "Check exact one-shot samples, dropped voices, corrections, delayed and duplicate messages, resynchronization, reconnect and one confirmed projectile hit across process handoff.",
+        "external_fixture_reason": "These checks need controlled PCM, verified combat replies and actual region workers outside the offline FeatureWorld scene.",
+        "featureworld_cases": []
+      },
       {
         "id": "audio.offline-play",
         "name": "Audio observations and client clip packaging for Editor, terminal and Runtime",

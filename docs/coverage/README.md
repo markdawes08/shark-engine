@@ -14,7 +14,9 @@ adds [offline mixing](../audio-mixer.md), bounded command delivery and voice
 cleanup. [24c](../handoffs/24c-scene-audio.md) adds source and listener editing,
 scene round trips and [spatial playback](../scene-audio.md).
 [24d](../handoffs/24d-offline-audio-play.md) connects [client Lua and offline playback](../audio-play.md)
-with packaged audio. Full REQ-24 stays NOT_RUN pending the
+with packaged audio. [24e](../handoffs/24e-combat-audio.md) plays
+[local sounds](../combat-audio.md) for committed combat outcomes across
+regional handoffs. Full REQ-24 stays NOT_RUN pending the
 [remaining audio checkpoints](../roadmap/audio-plan.md).
 
 [23a](../handoffs/23a-input-actions.md) adds [named actions](../input-actions.md)

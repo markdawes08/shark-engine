@@ -1,12 +1,15 @@
 #include "shark/character_appearance.hpp"
+#include "shark/client/combat_audio.hpp"
 #include "shark/net/character_motion.hpp"
 #include "shark/tools/gltf_character.hpp"
 
 #include "seamless_world_content.hpp"
 #include "server_region_process_fixture.hpp"
 
+#include <array>
 #include <iomanip>
 #include <numbers>
+#include <utility>
 
 namespace {
 std::shared_ptr<const CharacterAnimation> motion_rig() {
@@ -29,7 +32,7 @@ std::shared_ptr<const CharacterAnimation> motion_rig() {
 
 struct VerifiedRecipient {
     std::unique_ptr<MovementPredictor> prediction;
-    std::unique_ptr<CombatClient> combat;
+    std::unique_ptr<client::CombatAudio> audio;
     std::unique_ptr<FaultLink> observations;
     std::vector<CombatActionResult> effects;
     std::size_t stale_observations{};
@@ -38,7 +41,10 @@ struct VerifiedRecipient {
             take(fixture.gateway->combat_state(*fixture.base.pair.server, fixture.base.now));
         REQUIRE(initial.movement);
         prediction = take(MovementPredictor::create(fixture.base.session, *initial.movement));
-        combat = take(CombatClient::create(fixture.base.session, initial));
+        client::CombatSounds sounds;
+        const auto pulse = take(prepare_audio_clip({48000, 1, {.25F}}));
+        sounds.projectile_hit = {take(client::AudioSound::load(pulse))};
+        audio = take(client::CombatAudio::create(fixture.base.session, initial, std::move(sounds)));
         FaultLinkConfig config;
         config.delay = 100ms;
         config.jitter = 50ms;
@@ -64,31 +70,40 @@ struct VerifiedRecipient {
         return result;
     }
     void deliver(MonotonicTime now) {
+        const auto previous = effects.size();
         for (const auto& packet : take(observations->drain(now, 64))) {
             const auto reply = take(decode_combat_reply(packet.payload));
-            const auto before = take(combat->snapshot());
-            const auto applied = combat->apply(reply);
+            const auto before = take(audio->combat().snapshot());
+            const auto applied = audio->apply(reply);
             if (!applied) {
                 const auto* state = std::get_if<CombatState>(&reply);
                 REQUIRE(state);
                 CHECK(state->completed_tick < before.state.completed_tick);
                 CHECK(applied.error().context.operation == "net.combat.client.tick");
-                CHECK(take(combat->snapshot()).state == before.state);
+                CHECK(take(audio->combat().snapshot()).state == before.state);
                 ++stale_observations;
                 continue;
             }
-            const auto& update = applied.value();
+            const auto& update = applied.value().combat;
+            CHECK(applied.value().queued == update.effects.size());
+            CHECK(applied.value().dropped == 0);
+            CHECK_FALSE(applied.value().first_error);
             CHECK(update.status != CombatClientApplyResult::resync_required);
             if (update.status == CombatClientApplyResult::duplicate ||
                 update.status == CombatClientApplyResult::rejected)
                 CHECK(update.effects.empty());
             effects.insert(effects.end(), update.effects.begin(), update.effects.end());
-            const auto current = take(combat->snapshot());
+            const auto current = take(audio->combat().snapshot());
             if (current.state.movement) {
                 CHECK(current.state.movement->position.x >= 1020);
                 CHECK(current.state.movement->position.x <= 1028);
             }
         }
+        // Only the first delivery of the final hit can produce the one-frame pulse.
+        const float expected = effects.size() == previous ? 0.F : .25F;
+        std::array<float, 4> samples{};
+        REQUIRE(audio->render(samples) == client::AudioRenderStatus::ok);
+        CHECK(samples == std::array{expected, expected, 0.F, 0.F});
     }
     void record(ProcessFixture& fixture) {
         const auto state =
@@ -212,7 +227,7 @@ std::vector<math::Vec3> connected_world(std::int64_t base_cell) {
     const auto replica_ids = take(replicas->snapshot());
     VerifiedRecipient recipient{fixture};
     const auto rig = motion_rig();
-    auto local = take(CharacterMotionPlayer::for_player(rig, {1, 0}, *recipient.combat));
+    auto local = take(CharacterMotionPlayer::for_player(rig, {1, 0}, recipient.audio->combat()));
     const auto initial_actor = std::find_if(
         replica_ids.entities.begin(), replica_ids.entities.end(), [&](const auto& row) {
             return math::Vec3{replicated_matrix(row.pose)[3]} == *options.player_a;
@@ -245,7 +260,8 @@ std::vector<math::Vec3> connected_world(std::int64_t base_cell) {
             CHECK(correction.position == position);
             CHECK(correction.completed_tick == image.physics.completed_tick);
             const auto observed = take(remote.sample(snapshot));
-            const auto corrected = take(local.sample(*recipient.combat, *recipient.prediction));
+            const auto corrected =
+                take(local.sample(recipient.audio->combat(), *recipient.prediction));
             REQUIRE(observed);
             REQUIRE(corrected);
             CHECK(math::Vec3{(*observed)[3]} == position);
@@ -421,6 +437,7 @@ std::vector<math::Vec3> connected_world(std::int64_t base_cell) {
     }
     observe();
     recipient.record(fixture);
+    CHECK(recipient.effects.empty());
     publish_motion(after_shift, fixture.a, AnimationMotion::idle);
     const auto saved = fixture.image();
     const TransferRequest economic{{initial.writers.front().store, fixture.base.session.account, 1},
@@ -498,6 +515,7 @@ std::vector<math::Vec3> connected_world(std::int64_t base_cell) {
     recipient.deliver(fixture.base.now + 1s);
     REQUIRE(recipient.effects.size() == 1);
     CHECK(recipient.effects.front().action_sequence == shot.action_sequence);
+    CHECK(recipient.effects.front().kind == CombatActionKind::projectile);
     CHECK(recipient.effects.front().outcome == CombatOutcome::hit);
     const auto faults = take(recipient.observations->stats());
     CHECK(faults.loss_drops > 0);
