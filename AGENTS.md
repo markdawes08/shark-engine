@@ -54,13 +54,18 @@ native interactive checks to [BL-20D-UI-01](docs/backlog.md#deferred-items) and
 authorized 20e; unperformed checks remain NOT_RUN and full REQ-20 stays NOT_RUN.
 Preserve prior evidence and failures.
 
-**Current handoff: [M07h, Wayfarer connected HUD](docs/handoffs/M07h-wayfarer-hud.md).**
-Follow [ADR 0097](docs/architecture/0097-wayfarer-connected-hud.md) and the
-[connected HUD contract](docs/wayfarer-connected-hud.md). The state adapter,
-quest-view wire and client viewport overlay are implemented. Retain their session,
-life, revision, verified-frame and prediction boundaries. The local connected
-host currently draws a static prepared scene. M07h remains open for dynamic
-replicas and actual UI focus behavior.
+**Current handoff: [M07h, connected replicas](docs/handoffs/M07h-connected-replicas.md).**
+Follow [ADR 0098](docs/architecture/0098-wayfarer-connected-replicas.md) and the
+[replica contract](docs/wayfarer-connected-replicas.md). Only the verified,
+session-authorized replica stream supplies display proxies. Preserve ACK/resync
+sequencing, baseline loss, viewport bounds and full replica transforms. The
+package and development world have no verified shared coordinate-frame identity;
+box proxies assume numeric alignment and do not provide player picking or rigs.
+The [M07h HUD handoff](docs/handoffs/M07h-wayfarer-hud.md),
+[ADR 0097](docs/architecture/0097-wayfarer-connected-hud.md) and
+[HUD contract](docs/wayfarer-connected-hud.md) remain applicable. Preserve
+their session, life, revision, verified-frame and prediction boundaries.
+Actual UI focus behavior remains open.
 Full REQ-M07 remains NOT_RUN. Manual UI and audible checks remain paused.
 
 The [M07g handoff](docs/handoffs/M07g-wayfarer-social.md) remains applicable.

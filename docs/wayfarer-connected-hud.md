@@ -37,11 +37,11 @@ without an overlay.
 
 The standalone `WayfarerDevHost` and `WayfarerConnected` processes run a
 local development session using explicitly supplied test credentials. The
-client renders a prepared static scene with the live HUD. It can suppress
+client renders a prepared scene with the live HUD and
+[development replica proxies](wayfarer-connected-replicas.md). It can suppress
 movement while a host-supplied UI capture flag is set, while continuing to
 pump the connection and render. Tab cycles through confirmed targets while
-the window has input focus. Dynamic replica rendering and actual UI focus
-integration remain open. Manual UI testing
+the window has input focus. Actual UI focus integration remains open. Manual UI testing
 remains paused. The [handoff](handoffs/M07h-wayfarer-hud.md) records the
 implementation and next work.
 

@@ -22,6 +22,9 @@ struct ConnectedRuntimeOptions {
     bool visible{true};
     // Host-supplied UI capture. M07i supplies actual UI focus routing.
     bool ui_capture{false};
+    // Automated local fixture only: send +X for 500 ms, beginning 3 s after
+    // entry. This uses the normal predictor and is suppressed by UI capture.
+    bool test_scripted_movement{false};
     std::optional<MonotonicTime> duration{};
 };
 
@@ -31,6 +34,15 @@ struct ConnectedRuntimeReport {
     std::uint64_t initial_confirmed_tick{};
     std::uint64_t confirmed_tick{};
     std::uint64_t movement_commands{};
+    std::uint64_t replication_updates{};
+    std::uint64_t replica_peak{};
+    // Proxy instances in successfully installed viewport requests; this is
+    // neither a count of presented frames nor a visibility/GPU draw query.
+    std::uint64_t replica_draws{};
+    std::uint64_t replica_final{};
+    // Changes in committed horizontal position for an ID present on both
+    // sides of an applied update. Includes the local player's replica.
+    std::uint64_t replica_position_changes{};
     std::uint64_t focus_suppressed_frames{};
     std::uint64_t ui_captured_frames{};
     std::uint32_t validation_warnings{};

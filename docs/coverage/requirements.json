@@ -888,7 +888,7 @@
       "planned_fixture": "MMOWorld/QuestTradePartyLoop, ConcurrentTradeDisconnect, CharacterReconnectUI and BoundedChat fixtures.",
       "verification": {
         "status": "NOT_RUN",
-        "reason": "M07a through M07g supply Wayfarer authoring, authenticated entry, reconnect, durable inventory, equipment, quests, atomic trade, party membership and bounded authenticated chat. M07h adds a local connected client and host, HUD state and layout, and quest wire. The connected process uses a static scene and simulated UI capture. Dynamic replicas, visual target picking and interactive UI focus, player controls, and full two-player acceptance remain open. Native authoring interaction is deferred under BL-M07A-UI-01."
+        "reason": "M07a through M07g supply Wayfarer authoring, authenticated entry, reconnect, durable inventory, equipment, quests, atomic trade, party membership and bounded authenticated chat. M07h adds a local connected client and host, HUD, quest wire and replicated development proxies. The prepared static scene and server use independently supplied world frames with no established alignment; actual UI focus and visual target picking remain open. Two local clients have exercised replica appearance, movement and departure, but player controls and full two-player acceptance remain open. Native authoring interaction is deferred under BL-M07A-UI-01."
       }
     },
     {
@@ -1012,6 +1012,17 @@
   ],
   "implemented_surface": {
     "features": [
+      {
+        "id": "wayfarer.connected-replicas",
+        "name": "Connected interest replication and development proxy rendering",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.hud-layout", "shark.server.regions"],
+        "test_sources": ["tests/wayfarer_replica_geometry_tests.cpp", "tests/server_movement_tests.cpp", "tests/server_region_cases.hpp"],
+        "fixtures": ["games/wayfarer/client/src/replica_geometry.hpp", "games/wayfarer/client/src/replica_sampling.hpp", "games/wayfarer/client/src/connected_runtime.cpp", "games/wayfarer/server/src/dev_host_main.cpp", "tests/wayfarer_replica_gpu_tests.cpp", "tests/wayfarer_replicas_process.py"],
+        "fixture_reason": "Exercise bounded proxy geometry, full affine placement, render-origin adjustment and current replica baseline alongside regional replication. Separate GPU readback and two-client process fixtures require their own actual evidence.",
+        "external_fixture_reason": "Connected replication needs actual authenticated regional sessions; client GPU and process fixtures need a prepared package and explicit current-machine adapter.",
+        "featureworld_cases": []
+      },
       {
         "id": "wayfarer.connected-hud",
         "name": "Connected gameplay HUD state",

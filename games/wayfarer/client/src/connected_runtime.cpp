@@ -1,10 +1,13 @@
 #include "shark/wayfarer/connected_runtime.hpp"
 #include "connected_input.hpp"
+#include "replica_geometry.hpp"
+#include "replica_sampling.hpp"
 
 #include "shark/client/prepared_package.hpp"
 #include "shark/wayfarer/connected_hud_pump.hpp"
 #include "shark/wayfarer/hud_viewport.hpp"
 
+#include <algorithm>
 #include <fstream>
 #include <iterator>
 #include <new>
@@ -33,7 +36,8 @@ Result<std::string> read_pem(const std::filesystem::path& path) {
 
 Result<client::SceneViewportRequest> frame(const client::LoadedPreparedPackage& package,
                                            client::WindowExtent extent,
-                                           const ConnectedHudSnapshot* hud) {
+                                           const ConnectedHudSnapshot* hud,
+                                           const net::ReplicaPresentationSnapshot* replicas) {
     const auto& scene = package.content->scene();
     auto camera = scene.find(package.startup.camera);
     if (!camera)
@@ -52,6 +56,12 @@ Result<client::SceneViewportRequest> frame(const client::LoadedPreparedPackage& 
                                                        package.pixel_shader);
     if (!request)
         return request.error();
+    if (replicas) {
+        if (auto appended =
+                detail::append_replica_geometry(request.value(), rendered.value(), *replicas);
+            !appended)
+            return appended.error();
+    }
     if (hud)
         if (auto appended = append_connected_hud(request.value(), *hud); !appended)
             return appended.error();
@@ -95,6 +105,7 @@ Result<ConnectedRuntimeReport> run_connected_runtime(const ConnectedRuntimeOptio
         EntryClient entry;
         std::unique_ptr<net::CombatClient> combat;
         std::unique_ptr<net::MovementPredictor> movement;
+        std::unique_ptr<net::ReplicaClient> replicas;
         std::optional<ConnectedHud> hud;
         std::unique_ptr<ConnectedHudPump> pump;
         ConnectedRuntimeReport report;
@@ -104,9 +115,11 @@ Result<ConnectedRuntimeReport> run_connected_runtime(const ConnectedRuntimeOptio
         std::optional<std::uint64_t> heartbeat;
         MonotonicTime next_heartbeat = 2s;
         MonotonicTime next_input{};
+        MonotonicTime test_movement_start{};
         int previous_x = 0, previous_z = 0;
         client::WindowExtent displayed{};
         bool scene_dirty = true;
+        detail::ReplicaSamplingWindow replica_sampling;
 
         while (!options.duration || clock.now() < *options.duration) {
             const auto now = clock.now();
@@ -124,6 +137,10 @@ Result<ConnectedRuntimeReport> run_connected_runtime(const ConnectedRuntimeOptio
                     static_cast<void>(hud->recover());
                     report.recovered = true;
                     network_lost = true;
+                    if (replicas)
+                        static_cast<void>(replicas->discard_baseline());
+                    report.replica_final = 0;
+                    replica_sampling.clear();
                     scene_dirty = true;
                 } else if (!begun && polled.value().state == net::TransportState::ready) {
                     if (auto started = entry.begin(*transport, options.account); !started)
@@ -152,6 +169,10 @@ Result<ConnectedRuntimeReport> run_connected_runtime(const ConnectedRuntimeOptio
                     if (!current)
                         return current.error();
                     combat = std::move(current).value();
+                    auto cache = net::ReplicaClient::create(entered.session);
+                    if (!cache)
+                        return cache.error();
+                    replicas = std::move(cache).value();
                     if (entered.state.movement) {
                         auto predictor = net::MovementPredictor::create(entered.session,
                                                                         *entered.state.movement);
@@ -169,6 +190,7 @@ Result<ConnectedRuntimeReport> run_connected_runtime(const ConnectedRuntimeOptio
                     report.confirmed_tick = entered.state.completed_tick;
                     scene_dirty = true;
                     next_heartbeat = now + 2s;
+                    test_movement_start = now + 3s;
                 } else if (state.value().phase == EntryPhase::rejected ||
                            state.value().phase == EntryPhase::recovering) {
                     return failure("Server rejected character entry");
@@ -195,7 +217,76 @@ Result<ConnectedRuntimeReport> run_connected_runtime(const ConnectedRuntimeOptio
                     if (result.status == HudPumpStatus::unhandled) {
                         if (!result.frame)
                             return failure("Unexpected gameplay frame");
-                        if (result.frame->kind == net::MessageKind::session_reply) {
+                        if (result.frame->kind == net::MessageKind::replication_state && replicas) {
+                            auto decoded = net::decode_replication_update(result.frame->payload);
+                            if (!decoded)
+                                return decoded.error();
+                            auto previous = replicas->snapshot();
+                            if (!previous)
+                                return previous.error();
+                            auto applied = replicas->apply(decoded.value(), now);
+                            if (!applied)
+                                return applied.error();
+                            auto snapshot = replicas->snapshot();
+                            if (!snapshot)
+                                return snapshot.error();
+                            if (applied.value() == net::ReplicaApplyResult::applied &&
+                                previous.value().has_baseline && snapshot.value().has_baseline &&
+                                previous.value().stream == snapshot.value().stream) {
+                                for (const auto& entity : snapshot.value().entities) {
+                                    const auto old =
+                                        std::ranges::find(previous.value().entities, entity.id,
+                                                          &net::ReplicaEntity::id);
+                                    // Proxies do not animate; tick-only animation updates must
+                                    // not keep rebuilding a settled viewport indefinitely.
+                                    if (old != previous.value().entities.end() &&
+                                        old->pose != entity.pose)
+                                        replica_sampling.changed(now);
+                                    if (old != previous.value().entities.end() &&
+                                        (old->pose.coefficients[3] != entity.pose.coefficients[3] ||
+                                         old->pose.coefficients[11] !=
+                                             entity.pose.coefficients[11]))
+                                        ++report.replica_position_changes;
+                                }
+                            }
+                            if (applied.value() == net::ReplicaApplyResult::resync_required) {
+                                if (auto discarded = replicas->discard_baseline(); !discarded)
+                                    return discarded.error();
+                                report.replica_final = 0;
+                                replica_sampling.clear();
+                            }
+                            const auto entry_state = entry.snapshot();
+                            if (!entry_state || !entry_state.value().world)
+                                return failure("Missing replication session");
+                            const auto& session = entry_state.value().world->session;
+                            const net::SessionEnvelope envelope{session.session,
+                                                                session.ownership_epoch, sequence,
+                                                                session.character};
+                            net::ReplicationControl control =
+                                applied.value() == net::ReplicaApplyResult::resync_required
+                                    ? net::ReplicationControl{net::ReplicationResync{
+                                          envelope, decoded.value().stream,
+                                          snapshot.value().revision}}
+                                    : net::ReplicationControl{
+                                          net::ReplicationAck{envelope, decoded.value().stream,
+                                                              decoded.value().revision}};
+                            auto bytes = net::encode_replication_control(control);
+                            if (!bytes)
+                                return bytes.error();
+                            if (auto sent = transport->send(net::MessageKind::replication_control,
+                                                            bytes.value());
+                                !sent)
+                                return sent.error();
+                            ++sequence;
+                            ++report.replication_updates;
+                            if (applied.value() != net::ReplicaApplyResult::resync_required)
+                                report.replica_peak = std::max(
+                                    report.replica_peak,
+                                    static_cast<std::uint64_t>(snapshot.value().entities.size()));
+                            if (applied.value() != net::ReplicaApplyResult::resync_required)
+                                report.replica_final = snapshot.value().entities.size();
+                            scene_dirty = true;
+                        } else if (result.frame->kind == net::MessageKind::session_reply) {
                             auto reply = net::decode_session_reply(result.frame->payload);
                             if (!reply)
                                 return reply.error();
@@ -250,7 +341,16 @@ Result<ConnectedRuntimeReport> run_connected_runtime(const ConnectedRuntimeOptio
                         return changed.error();
                     scene_dirty = true;
                 }
-                const auto direction = detail::movement_direction(input, options.ui_capture);
+                const auto direction =
+                    options.test_scripted_movement
+                        ? detail::MoveDirection{static_cast<std::int16_t>(
+                                                    !options.ui_capture &&
+                                                            now >= test_movement_start &&
+                                                            now < test_movement_start + 500ms
+                                                        ? 1000
+                                                        : 0),
+                                                0}
+                        : detail::movement_direction(input, options.ui_capture);
                 const int x = direction.x;
                 const int z = direction.z;
                 if (movement && !report.movement_failure && now >= next_input &&
@@ -294,7 +394,7 @@ Result<ConnectedRuntimeReport> run_connected_runtime(const ConnectedRuntimeOptio
             }
             const auto extent = window.value().state.framebuffer;
             if (!window.value().state.iconified && extent.width && extent.height) {
-                if (scene_dirty || displayed != extent) {
+                if (scene_dirty || displayed != extent || replica_sampling.pending()) {
                     std::optional<ConnectedHudSnapshot> observation;
                     if (hud) {
                         auto snapshot = hud->snapshot();
@@ -302,13 +402,26 @@ Result<ConnectedRuntimeReport> run_connected_runtime(const ConnectedRuntimeOptio
                             return snapshot.error();
                         observation = std::move(snapshot).value();
                     }
+                    std::optional<net::ReplicaPresentationSnapshot> sampled;
+                    if (replicas && !network_lost) {
+                        auto current = replicas->sample(now > detail::replica_sample_delay
+                                                            ? now - detail::replica_sample_delay
+                                                            : MonotonicTime::zero());
+                        if (!current)
+                            return current.error();
+                        sampled = std::move(current).value();
+                    }
                     auto request =
-                        frame(package.value(), extent, observation ? &*observation : nullptr);
+                        frame(package.value(), extent, observation ? &*observation : nullptr,
+                              sampled ? &*sampled : nullptr);
                     if (!request)
                         return request.error();
                     if (auto installed = graphics->set_presentation_scene(request.value());
                         !installed)
                         return installed.error();
+                    if (sampled && sampled->has_baseline)
+                        report.replica_draws += sampled->entities.size();
+                    replica_sampling.installed(now);
                     displayed = extent;
                     scene_dirty = false;
                 }

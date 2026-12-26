@@ -50,6 +50,7 @@ std::string read_pem(const fs::path& path) {
 struct Client {
     std::unique_ptr<TlsTransport> transport;
     std::unique_ptr<EntryServer> entry;
+    bool entry_finished{false};
     std::optional<WorldEntityId> entity;
     std::optional<RuntimeTicket> inspect;
 };
@@ -100,7 +101,7 @@ void run(const fs::path& scratch, const fs::path& fixtures, std::uint64_t durati
             accounts[i], checked(certificate_fingerprint(read_pem(
                              fixtures / "session" / (i ? "client-b.pem" : "client-a.pem"))))));
         const WorldPosition position{
-            world_id, {0, 0, 0}, {2.0 + static_cast<double>(i) * 2.0, 0, 2}};
+            world_id, {0, 0, 0}, {2.0 + static_cast<double>(i) * 2.0, 1, 2}};
         characters.push_back(checked(store->create_character(
             accounts[i], 1, {Name{i ? "Player B" : "Player A"}, position})));
         checked(store->claim_region(characters.back().character, characters.back().entity, region,
@@ -125,7 +126,7 @@ void run(const fs::path& scratch, const fs::path& fixtures, std::uint64_t durati
         body.shape = ColliderShape::sphere;
         body.friction = 0;
         seed.rigid_body = body;
-        seed.transform.translation = {2.0 + static_cast<double>(i) * 2.0, 0, 2};
+        seed.transform.translation = {2.0 + static_cast<double>(i) * 2.0, 1, 2};
         const auto entity = checked(owners.scene->create_entity(seed));
         checked(owners.physics->create_body(*owners.scene, entity));
     }
@@ -217,18 +218,40 @@ void run(const fs::path& scratch, const fs::path& fixtures, std::uint64_t durati
             auto poll = client.transport->poll(now);
             if (!poll || poll.value().state == TransportState::closed ||
                 poll.value().state == TransportState::failed) {
+                if (!poll)
+                    std::cerr << "wayfarer.dev transport: " << poll.error().context.operation
+                              << ": " << poll.error().message << '\n';
+                else
+                    std::cerr << "wayfarer.dev transport closed before cleanup\n";
                 static_cast<void>(client.transport->close());
                 client.transport.reset();
                 continue;
             }
             if (poll.value().state != TransportState::ready)
                 continue;
+            // Entry replies are queued by receive(). Keep polling terminal
+            // exchanges so the peer can read the reply and close its stream.
+            // Local close is an abort and could discard the queued response.
+            if (client.entry_finished)
+                continue;
             if (!client.entity) {
                 auto phase = client.entry->receive(*client.transport, now);
                 if (!phase) {
+                    std::cerr << "wayfarer.dev entry: " << phase.error().context.operation << ": "
+                              << phase.error().message << '\n';
                     static_cast<void>(client.transport->close());
                     client.transport.reset();
                     continue;
+                }
+                if (phase.value() == AdmissionPhase::rejected ||
+                    phase.value() == AdmissionPhase::recovering ||
+                    phase.value() == AdmissionPhase::failed) {
+                    client.entry_finished = true;
+                    const auto report = client.entry->report();
+                    if (report && report.value().error)
+                        std::cerr << "wayfarer.dev entry rejected: "
+                                  << report.value().error->context.operation << ": "
+                                  << report.value().error->message << '\n';
                 }
                 if (phase.value() == AdmissionPhase::entered) {
                     const auto report = checked(client.entry->report());
@@ -255,6 +278,14 @@ void run(const fs::path& scratch, const fs::path& fixtures, std::uint64_t durati
                     checked(
                         client.transport->send(MessageKind::movement_state,
                                                checked(encode_movement_reply(MovementRejected{}))));
+            } else if (frame->kind == MessageKind::replication_control) {
+                const auto control = decode_replication_control(frame->payload);
+                if (!control ||
+                    !owners.world->control_interest(grant, *owners.authority, *client.transport,
+                                                    control.value(), now)) {
+                    static_cast<void>(client.transport->close());
+                    client.transport.reset();
+                }
             } else if (frame->kind == MessageKind::combat_action) {
                 auto action = decode_combat_action(frame->payload);
                 if (!action || !owners.world->submit_combat(grant, *owners.authority,
@@ -328,6 +359,14 @@ void run(const fs::path& scratch, const fs::path& fixtures, std::uint64_t durati
                         owners.world->view(grant.value(), *owners.authority, *c.transport, now);
                     if (!state)
                         continue;
+                    const auto interest = owners.world->publish_interest(
+                        grant.value(), *owners.authority, *c.transport, now);
+                    if (!interest ||
+                        interest.value().status == InterestPublishStatus::privacy_closed) {
+                        static_cast<void>(c.transport->close());
+                        c.transport.reset();
+                        continue;
+                    }
                     if (c.inspect) {
                         auto completion = owners.world->take_inventory(
                             grant.value(), *owners.authority, *c.transport, *c.inspect, now);

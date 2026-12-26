@@ -251,6 +251,14 @@ def audit(manifest, cpu, gpu, registered, declared):
                       'Public scene surface lacks tests in this profile: ' + entry['id'])
             check(set(entry.get('gpu_case_ids', [])) <= set(gpu_ids), 'Unknown native GPU case: ' + entry['id'])
             mapped = entry.get('featureworld_cases', [])
+            if entry['id'] == 'wayfarer.connected-replicas':
+                check(category == 'features'
+                      and {'shark.wayfarer.hud-layout', 'shark.server.regions'} <= set(tests)
+                      and 'tests/wayfarer_replica_geometry_tests.cpp' in entry['test_sources']
+                      and {'tests/wayfarer_replica_gpu_tests.cpp',
+                           'tests/wayfarer_replicas_process.py'} <= set(entry['fixtures'])
+                      and not mapped and entry.get('external_fixture_reason', '').strip(),
+                      'Connected replica fixture mapping drift')
             if entry['id'] in SCENE_SURFACES:
                 check(mapped, 'Exercised surface lost its FeatureWorld mapping: ' + entry['id'])
                 covered.update(mapped)

@@ -24,8 +24,10 @@ with revised offers, two approvals and atomic settlement through handoff.
 [M07g](../handoffs/M07g-wayfarer-social.md) adds [party membership and chat](../wayfarer-social.md)
 through the authenticated regional owner.
 [M07h](../handoffs/M07h-wayfarer-hud.md) adds [connected HUD components](../wayfarer-connected-hud.md)
-and a quest progress message. A local two-process host draws the HUD over a
-static scene. Dynamic replicas and actual UI focus remain open.
+and a quest progress message. The local connected host also draws
+[replica proxies](../wayfarer-connected-replicas.md) from authorized player
+updates. Shared scene/world alignment, character rigs, player picking and actual
+UI focus remain open. See the [replica handoff](../handoffs/M07h-connected-replicas.md).
 Full REQ-M07 remains NOT_RUN pending the
 [remaining checkpoints](../roadmap/reference-game-plan.md).
 

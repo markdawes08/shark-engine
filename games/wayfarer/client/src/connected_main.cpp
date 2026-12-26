@@ -24,6 +24,7 @@ int main(int argc, char** argv) {
     bool hidden = false;
     bool validation = false;
     bool ui_focus = false;
+    bool test_movement = false;
     for (int i = 1; i < argc; ++i) {
         const std::string_view key{argv[i]};
         if (key == "--hidden") {
@@ -38,6 +39,10 @@ int main(int argc, char** argv) {
             if (ui_focus)
                 return 2;
             ui_focus = true;
+        } else if (key == "--test-movement") {
+            if (test_movement)
+                return 2;
+            test_movement = true;
         } else {
             if ((key != "--package" && key != "--ca" && key != "--certificate" && key != "--key" &&
                  key != "--dns" && key != "--port" && key != "--account" && key != "--character" &&
@@ -52,7 +57,7 @@ int main(int argc, char** argv) {
         if (!values.contains(key) || values.at(key).empty()) {
             std::cerr << "Required --package --ca --certificate --key --dns --port --account "
                          "--character. Optional --device --duration-ms --validation --hidden "
-                         "--ui-focus.\n";
+                         "--ui-focus --test-movement.\n";
             return 2;
         }
     const auto port = number(values.at("--port"));
@@ -78,6 +83,7 @@ int main(int argc, char** argv) {
     }
     options.visible = !hidden;
     options.ui_capture = ui_focus;
+    options.test_scripted_movement = test_movement;
     options.validation =
         validation ? client::GraphicsValidation::required : client::GraphicsValidation::off;
     auto result = run_connected_runtime(options);
@@ -94,6 +100,11 @@ int main(int argc, char** argv) {
               << ",\"initial_confirmed_tick\":" << report.initial_confirmed_tick
               << ",\"confirmed_tick\":" << report.confirmed_tick
               << ",\"movement_commands\":" << report.movement_commands
+              << ",\"replication_updates\":" << report.replication_updates
+              << ",\"replica_peak\":" << report.replica_peak
+              << ",\"replica_draws\":" << report.replica_draws
+              << ",\"replica_final\":" << report.replica_final
+              << ",\"replica_position_changes\":" << report.replica_position_changes
               << ",\"focus_suppressed_frames\":" << report.focus_suppressed_frames
               << ",\"ui_captured_frames\":" << report.ui_captured_frames
               << ",\"validation_warnings\":" << report.validation_warnings
