@@ -81,6 +81,10 @@ class AudioMixer final {
     [[nodiscard]] AudioRenderStatus render(std::span<float> output) noexcept;
 
   private:
+    friend class SceneAudio;
+    [[nodiscard]] Result<void> check_owner() const;
+    [[nodiscard]] Result<void> sync_sources(std::span<struct SceneAudioSource> sources,
+                                            std::span<const struct SceneAudioClip> clips);
     struct Impl;
     explicit AudioMixer(std::uint64_t id);
     std::unique_ptr<Impl> impl_;

@@ -43,12 +43,39 @@ bool vector_field(math::Vec3& value) {
     value = {input[0], input[1], input[2]};
     return true;
 }
+
+// An empty or partially typed clip UUID is a valid draft, but cannot form an AssetId.
+struct AudioSourceDraft {
+    std::string clip;
+    double volume{1.0};
+    bool looping{false};
+    bool spatial{true};
+    double min_distance{1.0};
+    double max_distance{50.0};
+    bool enabled{true};
+    bool play_on_start{false};
+    bool operator==(const AudioSourceDraft&) const = default;
+};
+
+bool edit_presence(bool present) {
+    if (ImGui::SmallButton(present ? "Remove component from draft" : "Add component to draft"))
+        return !present;
+    return present;
+}
+template <typename T> bool edit_presence(std::optional<T>& component) {
+    const bool present = edit_presence(component.has_value());
+    if (present && !component)
+        component.emplace();
+    else if (!present)
+        component.reset();
+    return present;
+}
 } // namespace
 
 struct InspectorWidget::Impl {
     InspectorPanel& panel;
     ScenePanel& scene;
-    const std::array<ComponentSchema, 6> schemas{component_schemas()};
+    const decltype(component_schemas()) schemas{component_schemas()};
     std::optional<tools::AuthoringHistoryStatus> history;
     std::optional<SceneRevision> history_observation;
     std::optional<Error> history_error;
@@ -63,6 +90,8 @@ struct InspectorWidget::Impl {
     bool mesh_present{false};
     std::uint32_t mesh_index{0};
     bool mesh_visible{true};
+    std::optional<AudioSourceDraft> source;
+    std::optional<AudioSourceDraft> baseline_source;
 
     Impl(InspectorPanel& inspector, ScenePanel& owner) : panel(inspector), scene(owner) {}
 
@@ -77,9 +106,11 @@ struct InspectorWidget::Impl {
                mesh_index != original_mesh->mesh_index || mesh_visible != original_mesh->visible;
     }
     bool changed() const noexcept {
-        return panel.dirty() || mesh_changed();
+        return panel.dirty() || mesh_changed() || source != baseline_source;
     }
     void load_buffers() {
+        source.reset();
+        baseline_source.reset();
         if (!panel.draft()) {
             loaded.reset();
             original_mesh.reset();
@@ -100,6 +131,18 @@ struct InspectorWidget::Impl {
         baseline_asset = asset;
         mesh_index = original_mesh ? original_mesh->mesh_index : 0;
         mesh_visible = original_mesh ? original_mesh->visible : true;
+        if (draft.audio_source) {
+            const auto& value = *draft.audio_source;
+            source = AudioSourceDraft{value.clip.value().to_string(),
+                                      value.volume,
+                                      value.looping,
+                                      value.spatial,
+                                      value.min_distance,
+                                      value.max_distance,
+                                      value.enabled,
+                                      value.play_on_start};
+            baseline_source = source;
+        }
     }
     void reload() {
         const auto result = panel.refresh();
@@ -148,6 +191,20 @@ struct InspectorWidget::Impl {
                 MeshRenderer{AssetId{parsed.value()}, mesh_index, mesh_visible};
         } else {
             panel.draft()->mesh_renderer.reset();
+        }
+        if (source) {
+            const auto parsed = StableId::parse(source->clip);
+            if (!parsed) {
+                error = parsed.error();
+                error->context.path = "AudioSource.clip";
+                return false;
+            }
+            panel.draft()->audio_source =
+                AudioSource{AssetId{parsed.value()}, source->volume,       source->looping,
+                            source->spatial,         source->min_distance, source->max_distance,
+                            source->enabled,         source->play_on_start};
+        } else {
+            panel.draft()->audio_source.reset();
         }
         return result(panel.apply(), true);
     }
@@ -269,8 +326,66 @@ struct InspectorWidget::Impl {
         case PropertyId::script_enabled:
             ImGui::Checkbox("##value", &draft.script->enabled);
             break;
+        case PropertyId::audio_source_clip: {
+            std::array<char, 128> clip{};
+            copy_text(clip, source->clip);
+            if (ImGui::InputText("##value", clip.data(), clip.size()))
+                source->clip = clip.data();
+            break;
+        }
+        case PropertyId::audio_source_volume:
+            ImGui::InputDouble("##value", &source->volume, 0, 0, "%.9g");
+            break;
+        case PropertyId::audio_source_looping:
+            ImGui::Checkbox("##value", &source->looping);
+            break;
+        case PropertyId::audio_source_spatial:
+            ImGui::Checkbox("##value", &source->spatial);
+            break;
+        case PropertyId::audio_source_min_distance:
+            ImGui::InputDouble("##value", &source->min_distance, 0, 0, "%.9g");
+            break;
+        case PropertyId::audio_source_max_distance:
+            ImGui::InputDouble("##value", &source->max_distance, 0, 0, "%.9g");
+            break;
+        case PropertyId::audio_source_enabled:
+            ImGui::Checkbox("##value", &source->enabled);
+            break;
+        case PropertyId::audio_source_play_on_start:
+            ImGui::Checkbox("##value", &source->play_on_start);
+            break;
+        case PropertyId::audio_listener_enabled:
+            ImGui::Checkbox("##value", &draft.audio_listener->enabled);
+            break;
         }
         ImGui::PopID();
+    }
+    bool component_present(ComponentSchemaId id, InspectorValues& draft) {
+        switch (id) {
+        case ComponentSchemaId::name:
+        case ComponentSchemaId::transform:
+            return true;
+        case ComponentSchemaId::camera:
+            return edit_presence(draft.camera);
+        case ComponentSchemaId::mesh_renderer:
+            mesh_present = edit_presence(mesh_present);
+            return mesh_present;
+        case ComponentSchemaId::rigid_body:
+            return edit_presence(draft.rigid_body);
+        case ComponentSchemaId::script: {
+            const bool added = !draft.script;
+            if (!edit_presence(draft.script))
+                return false;
+            if (added)
+                copy_text(script_source, draft.script->source);
+            return true;
+        }
+        case ComponentSchemaId::audio_source:
+            return edit_presence(source);
+        case ComponentSchemaId::audio_listener:
+            return edit_presence(draft.audio_listener);
+        }
+        return false;
     }
     void components() {
         auto& draft = *panel.draft();
@@ -278,36 +393,7 @@ struct InspectorWidget::Impl {
             ImGui::PushID(static_cast<int>(schema.id));
             if (ImGui::CollapsingHeader(schema.display_name.c_str(),
                                         ImGuiTreeNodeFlags_DefaultOpen)) {
-                bool present =
-                    schema.required ||
-                    (schema.id == ComponentSchemaId::camera       ? draft.camera.has_value()
-                     : schema.id == ComponentSchemaId::rigid_body ? draft.rigid_body.has_value()
-                     : schema.id == ComponentSchemaId::script     ? draft.script.has_value()
-                                                                  : mesh_present);
-                if (!schema.required) {
-                    if (present && ImGui::SmallButton("Remove component from draft")) {
-                        if (schema.id == ComponentSchemaId::camera)
-                            draft.camera.reset();
-                        else if (schema.id == ComponentSchemaId::rigid_body)
-                            draft.rigid_body.reset();
-                        else if (schema.id == ComponentSchemaId::script)
-                            draft.script.reset();
-                        else
-                            mesh_present = false;
-                        present = false;
-                    } else if (!present && ImGui::SmallButton("Add component to draft")) {
-                        if (schema.id == ComponentSchemaId::camera)
-                            draft.camera.emplace();
-                        else if (schema.id == ComponentSchemaId::rigid_body)
-                            draft.rigid_body.emplace();
-                        else if (schema.id == ComponentSchemaId::script) {
-                            draft.script.emplace();
-                            copy_text(script_source, draft.script->source);
-                        } else
-                            mesh_present = true;
-                        present = true;
-                    }
-                }
+                const bool present = schema.required || component_present(schema.id, draft);
                 if (present)
                     for (const auto& field : schema.properties)
                         property(field, draft);
@@ -325,6 +411,9 @@ struct InspectorWidget::Impl {
                 if (present && schema.id == ComponentSchemaId::script)
                     ImGui::TextWrapped("Project script reference. Play runs the saved source on a "
                                        "frozen preview copy.");
+                if (present && schema.id == ComponentSchemaId::audio_source)
+                    ImGui::TextWrapped("Enter a clip asset UUID. Volume ranges from 0 to 1. "
+                                       "Maximum distance must exceed minimum distance.");
             }
             ImGui::PopID();
         }
@@ -406,9 +495,7 @@ bool InspectorWidget::has_changes() const noexcept {
 }
 void InspectorWidget::discard_draft() noexcept {
     impl_->panel.discard();
-    impl_->loaded.reset();
-    impl_->original_mesh.reset();
-    impl_->mesh_present = false;
+    impl_->load_buffers();
     impl_->error.reset();
     impl_->notice.clear();
 }

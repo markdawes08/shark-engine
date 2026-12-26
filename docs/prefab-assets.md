@@ -41,8 +41,9 @@ resolve an asset, script file, world, live region or authenticated player.
 
 The codec shares source entity parsing, canonical encoding, hierarchy checks and
 pure component validation with scene documents. Every entity requires Name and
-Transform; optional Camera, MeshRenderer, RigidBody and Script retain their
-existing versions and constraints. Script references remain inert. A rigid body
+Transform. Optional Camera, MeshRenderer, RigidBody, Script, AudioSource and
+AudioListener retain their versions and constraints. Script references and
+[scene audio](scene-audio.md) settings remain inert. A rigid body
 must be on the root and have a valid positive uniform local scale; child rigid
 bodies reject under the existing [body contract](physics-bodies.md).
 

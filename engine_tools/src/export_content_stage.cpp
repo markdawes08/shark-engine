@@ -165,6 +165,16 @@ ScriptCapture capture_scripts(const PreparedClientExport& candidate, const Expor
     std::size_t enabled = 0;
     std::set<std::string> paths;
     for (const auto& entity : scene.entities) {
+        if (entity.audio_source || entity.audio_listener) {
+            ErrorContext context{.operation = "content.export.stage",
+                                 .entity_id = entity.id.value().to_string()};
+            if (entity.audio_source)
+                context.asset_id = entity.audio_source->clip.value().to_string();
+            throw Failure{
+                {ErrorCode::capability_unavailable,
+                 "Client export does not yet support prepared audio scenes or clip dependencies",
+                 std::move(context)}};
+        }
         if (entity.script && entity.script->enabled) {
             if (++enabled > prepared_scripts_maximum_instances)
                 fail("Client export supports at most 16 enabled scripts",

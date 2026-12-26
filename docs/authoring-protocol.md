@@ -254,7 +254,7 @@ adapter. These flags advertise supported paths, not a claim that arbitrary input
 or hardware will succeed. Unavailable export/capture requests fail explicitly even
 though their names are absent from the current method inventory.
 
-`schema.components` returns all six native schemas and twenty-five properties in
+`schema.components` returns all eight native schemas and 34 properties in
 stable catalog order. Components include numeric `id`, `stable_id`, `display_name`,
 `version`, `required`, `removable` and `properties`. Properties include numeric
 `id`, `key`, `display_name`, stable-text `type`, `unit`, `mutability`, native JSON
@@ -369,7 +369,7 @@ Every command has `type` and `entity_id`, a durable authored UUIDv4:
 
 | `command.type` | Additional fields |
 | --- | --- |
-| `create_entity` | Optional `name`, `transform`, `parent_id`, `camera`, `mesh_renderer`, `rigid_body`, `script`; native Name/Transform defaults and absent optional components apply |
+| `create_entity` | Optional `name`, `transform`, `parent_id`, `camera`, `mesh_renderer`, `rigid_body`, `script`, `audio_source`, `audio_listener`; native Name/Transform defaults and absent optional components apply |
 | `delete_entity` | None; deletes the complete subtree |
 | `set_name` | Required `name` |
 | `set_transform` | Required `transform` |
@@ -378,6 +378,8 @@ Every command has `type` and `entity_id`, a durable authored UUIDv4:
 | `set_mesh_renderer` | Required `mesh_renderer`, or null to remove |
 | `set_rigid_body` | Required `rigid_body`, or null to remove |
 | `set_script` | Required `script`, or null to remove |
+| `set_audio_source` | Required `audio_source` with a `clip` UUID and optional [source settings](scene-audio.md), or null to remove |
+| `set_audio_listener` | Required `audio_listener` with optional `enabled` (default true), or null to remove |
 
 Transform input is `{translation:[x,y,z],rotation:[x,y,z,w],scale:[x,y,z]}`;
 all three fields are required when supplied. Camera input requires `projection`,
@@ -629,7 +631,7 @@ fresh permitted imported mesh closures and collision/navigation selections.
 It returns a known intent digest without publishing. Export repeats validation
 under those same fences and compares required `expected_digest` before a
 create-only ProjectFiles write. Neither operation edits source or history, imports
-assets implicitly, or strips unsupported Camera/Script components.
+assets implicitly, or strips unsupported Camera, Script, AudioSource or AudioListener components.
 
 Reports contain no inline binary. External meshes remain references, with
 `runtime_assets_embedded:false`; a runtime host must supply matching PreparedAssets.
@@ -779,7 +781,7 @@ defines its bounds and intended consumer.
 | `selection` | `all` (default), `roots`, or direct `children` |
 | `parent_id` | Authored entity UUIDv4; required for `children`, forbidden otherwise |
 | `name_prefix` | Exact UTF-8 byte prefix, default empty; at most 256 bytes, no C0/C1/DEL controls, no case folding |
-| `fields` | Unique array drawn from `name`, `transform`, `hierarchy`, `camera`, `mesh_renderer`, `rigid_body`, `script`; default first three; `[]` is identity-only |
+| `fields` | Unique array drawn from `name`, `transform`, `hierarchy`, `camera`, `mesh_renderer`, `rigid_body`, `script`, `audio_source`, `audio_listener`; default first three; `[]` is identity-only |
 | `page_size` | Integer 1..256, default 64 |
 | `scan_budget` | Integer 1..4096, default 256 |
 | `expected_revision` | Optional `{ "scene_instance": "...", "revision": "..." }` |
@@ -808,6 +810,8 @@ Additional keys appear only for requested fields:
   `orthographic`), `vertical_fov_radians`, `orthographic_height`, `near_clip` and
   `far_clip`.
 - `mesh_renderer`: null when absent; otherwise `asset_id`, `mesh_index`, `visible`.
+- `audio_source` and `audio_listener` return the complete [settings](scene-audio.md)
+  when requested and present, or null when absent.
 
 Core controls page order and bounded work. Scans count vacant/nonmatching slots;
 an empty `entities` array can still have a continuation. Completion is determined

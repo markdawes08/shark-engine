@@ -176,6 +176,42 @@ TEST_CASE("Package inspection is inert and loose scenes still require a script c
     }
 }
 
+TEST_CASE("Runtime rejects unsupported audio scenes before launch, including later query pages",
+          "[prepared-package]") {
+    Package package;
+    for (int suffix = 100; suffix < 164; ++suffix) {
+        const auto uuid = "10000000-0000-4000-8000-000000000" + std::to_string(suffix);
+        package.scene.entities.push_back(
+            PreparedEntity{AuthoredEntityId{take(StableId::parse(uuid))}});
+    }
+    auto& entity = package.scene.entities.back();
+    SECTION("Source") {
+        entity.audio_source = AudioSource{id<AssetId>('6')};
+    }
+    SECTION("Disabled source") {
+        entity.audio_source = AudioSource{.clip = id<AssetId>('6'), .enabled = false};
+    }
+    SECTION("Listener alone") {
+        entity.audio_listener = AudioListener{};
+    }
+    package.publish_scene();
+    package.publish_startup();
+    const auto check = [&](const auto& result, std::string_view operation) {
+        REQUIRE_FALSE(result);
+        CHECK(result.error().code == ErrorCode::capability_unavailable);
+        CHECK(result.error().context.operation == operation);
+        CHECK(result.error().context.entity_id == entity.id.value().to_string());
+        const auto clip =
+            entity.audio_source ? id<AssetId>('6').value().to_string() : std::string{};
+        CHECK(result.error().context.asset_id == clip);
+    };
+    check(load_prepared_package(package.path), "client.package.load");
+    SceneLaunchOptions options;
+    options.content.scene = package.root / prepared_startup_scene_path;
+    options.camera = package.startup.camera;
+    check(run_scene("test", options), "client.scene.run");
+}
+
 TEST_CASE("Packaged ticks consume window edges once, pause and restart with fresh bindings",
           "[prepared-package]") {
     using namespace std::chrono_literals;

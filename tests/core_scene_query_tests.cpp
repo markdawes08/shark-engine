@@ -553,7 +553,8 @@ TEST_CASE("scene query continuations become stale after every committed mutation
               shark::SceneMutationKind::set_name, shark::SceneMutationKind::set_transform,
               shark::SceneMutationKind::reparent, shark::SceneMutationKind::set_camera,
               shark::SceneMutationKind::set_mesh_renderer, shark::SceneMutationKind::set_rigid_body,
-              shark::SceneMutationKind::set_script}) {
+              shark::SceneMutationKind::set_script, shark::SceneMutationKind::set_audio_source,
+              shark::SceneMutationKind::set_audio_listener}) {
             CAPTURE(deferred, static_cast<int>(kind));
             auto owner = scene();
             const auto first = create(*owner, seed(1, "first"));
@@ -630,6 +631,20 @@ TEST_CASE("scene query continuations become stale after every committed mutation
                     REQUIRE(owner->set_script(second, shark::Script{}));
                 }
                 break;
+            case shark::SceneMutationKind::set_audio_source: {
+                const shark::AudioSource source{id<shark::AssetId>(31)};
+                if (deferred)
+                    REQUIRE(owner->defer_set_audio_source(second, source));
+                else
+                    REQUIRE(owner->set_audio_source(second, source));
+                break;
+            }
+            case shark::SceneMutationKind::set_audio_listener:
+                if (deferred)
+                    REQUIRE(owner->defer_set_audio_listener(second, shark::AudioListener{}));
+                else
+                    REQUIRE(owner->set_audio_listener(second, shark::AudioListener{}));
+                break;
             }
             if (deferred) {
                 const auto committed = next(*owner, *page.next_cursor());
@@ -640,6 +655,7 @@ TEST_CASE("scene query continuations become stale after every committed mutation
                 REQUIRE(applied);
                 REQUIRE(applied.value().outcomes.size() == 1);
                 REQUIRE(applied.value().outcomes.front().result);
+                CHECK(applied.value().outcomes.front().kind == kind);
             }
             CHECK(query(*owner).revision().revision == page.revision().revision + 1);
             rejected(owner->continue_query(*page.next_cursor()), shark::ErrorCode::conflict);

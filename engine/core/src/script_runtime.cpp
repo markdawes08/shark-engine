@@ -704,7 +704,8 @@ struct ScriptRuntime::Impl {
             auto created = scene_detail::SceneScriptAccess::create_entity(
                 scene, lease, physics_lease,
                 {pending.identities[index], std::nullopt, entity.name, transform, parent,
-                 entity.camera, entity.mesh_renderer, std::nullopt, entity.script});
+                 entity.camera, entity.mesh_renderer, std::nullopt, entity.script,
+                 entity.audio_source, entity.audio_listener});
             if (!created)
                 return created.error();
             handles[index] = created.value();

@@ -44,8 +44,13 @@ Candidate validate(const PreparedScene& input) {
             }
             if (entity.script)
                 take(validate_script(*entity.script));
+            if (entity.audio_source)
+                take(validate_audio_source(*entity.audio_source));
+            if (entity.audio_listener)
+                take(validate_audio_listener(*entity.audio_listener));
             entities.push_back({entity.id, entity.parent, entity.name, transform, entity.camera,
-                                entity.mesh_renderer, entity.rigid_body, entity.script});
+                                entity.mesh_renderer, entity.rigid_body, entity.script,
+                                entity.audio_source, entity.audio_listener});
         } catch (Failure& failure) {
             failure.error.context.entity_id = entity.id.value().to_string();
             throw;
@@ -185,6 +190,21 @@ Candidate read(std::span<const std::byte> payload) {
                 const auto enabled = flag(reader);
                 entity.script = Script{std::move(source), enabled};
             }
+            if (version >= 5) {
+                if (flag(reader)) {
+                    AudioSource audio{AssetId{reader.id()}};
+                    audio.volume = reader.f64();
+                    audio.looping = flag(reader);
+                    audio.spatial = flag(reader);
+                    audio.min_distance = reader.f64();
+                    audio.max_distance = reader.f64();
+                    audio.enabled = flag(reader);
+                    audio.play_on_start = flag(reader);
+                    entity.audio_source = audio;
+                }
+                if (flag(reader))
+                    entity.audio_listener = AudioListener{flag(reader)};
+            }
             result.entities.push_back(std::move(entity));
         } catch (Failure& failure) {
             failure.error.context.entity_id = entity.id.value().to_string();
@@ -203,6 +223,10 @@ Result<std::vector<std::byte>> encode_prepared_scene(const PreparedScene& scene)
         const auto& value = candidate.value;
         std::uint32_t version = 1;
         for (const auto& e : value.entities) {
+            if (e.audio_source || e.audio_listener) {
+                version = 5;
+                break;
+            }
             if (e.script)
                 version = 4;
             if (e.rigid_body) {
@@ -272,6 +296,23 @@ Result<std::vector<std::byte>> encode_prepared_scene(const PreparedScene& scene)
                     writer.u8(entity.script->enabled ? 1 : 0);
                 }
             }
+            if (version >= 5) {
+                writer.u8(entity.audio_source ? 1 : 0);
+                if (entity.audio_source) {
+                    const auto& audio = *entity.audio_source;
+                    writer.id(audio.clip.value());
+                    writer.f64(audio.volume);
+                    writer.u8(audio.looping ? 1 : 0);
+                    writer.u8(audio.spatial ? 1 : 0);
+                    writer.f64(audio.min_distance);
+                    writer.f64(audio.max_distance);
+                    writer.u8(audio.enabled ? 1 : 0);
+                    writer.u8(audio.play_on_start ? 1 : 0);
+                }
+                writer.u8(entity.audio_listener ? 1 : 0);
+                if (entity.audio_listener)
+                    writer.u8(entity.audio_listener->enabled ? 1 : 0);
+            }
         }
         return wrap(scene_magic, writer.output, prepared_scene_maximum_payload_bytes, version);
     });
@@ -305,10 +346,10 @@ LoadedPreparedScene::load(std::span<const std::byte> payload,
         for (const auto index : candidate.order) {
             const auto& entity = candidate.value.entities[index];
             const auto parent = candidate.parents[index];
-            handles[index] = take(
-                scene->create_entity({entity.id, std::nullopt, entity.name, entity.transform,
-                                      parent ? handles[*parent] : std::nullopt, entity.camera,
-                                      entity.mesh_renderer, entity.rigid_body, entity.script}));
+            handles[index] = take(scene->create_entity(
+                {entity.id, std::nullopt, entity.name, entity.transform,
+                 parent ? handles[*parent] : std::nullopt, entity.camera, entity.mesh_renderer,
+                 entity.rigid_body, entity.script, entity.audio_source, entity.audio_listener}));
         }
         return std::unique_ptr<LoadedPreparedScene>{new LoadedPreparedScene{
             std::move(scene), std::move(candidate.value.world_origin), std::move(assets)}};

@@ -88,6 +88,8 @@ std::unique_ptr<AuthoredScene> authored() {
                              {},
                              MeshRenderer{builtin_plane_asset_id(), 0, false}}},
                            "{\"private_scene_metadata\":true}"};
+    document.entities[0].audio_listener = AudioListener{};
+    document.entities[1].audio_source = AudioSource{id<AssetId>('b'), 0.75, true, true, 2.0, 12.0};
     return take(AuthoredScene::create(project_document, document));
 }
 
@@ -184,6 +186,14 @@ TEST_CASE("prepared authoring capture preserves components anchor and revision w
     REQUIRE(prepared.entities.size() == 2);
     CHECK(prepared.entities[0].camera == before.scene.entities[0].camera);
     CHECK(prepared.entities[1].mesh_renderer == before.scene.entities[1].mesh_renderer);
+    CHECK(prepared.entities[0].audio_listener == AudioListener{true});
+    CHECK(prepared.entities[1].audio_source ==
+          AudioSource{id<AssetId>('b'), 0.75, true, true, 2.0, 12.0});
+    const PrefabDocument prefab{before.scene.project, id<AssetId>('c'), id<AuthoredEntityId>('4'),
+                                before.scene.entities};
+    const auto saved = take(encode_prefab_document(prefab));
+    const auto reopened = take(decode_prefab_document(saved));
+    CHECK(take(prepare_runtime_prefab(reopened.document)).entities == prepared.entities);
     CHECK(prepared.entities[1].name == Name{"Edited plane"});
     CHECK(prepared.entities[1].parent == id<AuthoredEntityId>('4'));
     CHECK_FALSE(contains(payload, "private_source_metadata"));

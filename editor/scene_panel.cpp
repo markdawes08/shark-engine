@@ -213,6 +213,30 @@ Json component_commands(const InspectorValues& values, const InspectorValues& ba
         commands.push_back(
             {{"type", "set_script"}, {"entity_id", id}, {"script", std::move(script)}});
     }
+    if (baseline.audio_source || values.audio_source) {
+        Json source = nullptr;
+        if (values.audio_source) {
+            const auto value = take(validate_audio_source(*values.audio_source));
+            source = {{"clip", value.clip.value().to_string()},
+                      {"volume", value.volume},
+                      {"looping", value.looping},
+                      {"spatial", value.spatial},
+                      {"min_distance", value.min_distance},
+                      {"max_distance", value.max_distance},
+                      {"enabled", value.enabled},
+                      {"play_on_start", value.play_on_start}};
+        }
+        commands.push_back(
+            {{"type", "set_audio_source"}, {"entity_id", id}, {"audio_source", std::move(source)}});
+    }
+    if (baseline.audio_listener || values.audio_listener) {
+        Json listener = nullptr;
+        if (values.audio_listener)
+            listener = {{"enabled", take(validate_audio_listener(*values.audio_listener)).enabled}};
+        commands.push_back({{"type", "set_audio_listener"},
+                            {"entity_id", id},
+                            {"audio_listener", std::move(listener)}});
+    }
     return commands;
 }
 
@@ -281,6 +305,17 @@ InspectorValues inspector_value(const Json& value, SceneRevision revision) {
         result.script = take(validate_script(
             Script{script.at("source").get<std::string>(), script.at("enabled").get<bool>()}));
     }
+    if (const auto& source = value.at("audio_source"); !source.is_null()) {
+        result.audio_source = take(validate_audio_source(
+            AudioSource{AssetId{take(StableId::parse(source.at("clip").get<std::string>()))},
+                        source.at("volume").get<double>(), source.at("looping").get<bool>(),
+                        source.at("spatial").get<bool>(), source.at("min_distance").get<double>(),
+                        source.at("max_distance").get<double>(), source.at("enabled").get<bool>(),
+                        source.at("play_on_start").get<bool>()}));
+    }
+    if (const auto& listener = value.at("audio_listener"); !listener.is_null())
+        result.audio_listener =
+            take(validate_audio_listener(AudioListener{listener.at("enabled").get<bool>()}));
     return result;
 }
 
@@ -725,10 +760,11 @@ Result<InspectorValues> ScenePanel::inspect(AuthoredEntityId id, SceneRevision e
             fail(ErrorCode::conflict, "Inspector observation changed; refresh explicitly");
         impl_->require_entity(id);
         const auto value = impl_->call(
-            "scene.inspect",
-            {{"entity_id", id.value().to_string()},
-             {"fields", {"name", "transform", "camera", "mesh_renderer", "rigid_body", "script"}},
-             {"expected_revision", revision_json(expected)}});
+            "scene.inspect", {{"entity_id", id.value().to_string()},
+                              {"fields",
+                               {"name", "transform", "camera", "mesh_renderer", "rigid_body",
+                                "script", "audio_source", "audio_listener"}},
+                              {"expected_revision", revision_json(expected)}});
         if (revision_value(value.at("revision")) != expected || value.at("entities").size() != 1 ||
             !value.at("complete").get<bool>() || !value.at("next_cursor").is_null() ||
             value.at("scope").at("kind") != "authored" ||

@@ -9,8 +9,8 @@ inspecting content does not edit the Scene, change history or acknowledge a save
 
 The entire current Scene becomes the cell's prepared Scene. Its world anchor must
 equal the requested world's cell corner with zero offset. Preparation rejects
-Camera, Script, dynamic/kinematic bodies and triggers throughout the Scene; it
-does not silently remove unsupported components. Source extras and project paths
+Camera, Script, AudioSource, AudioListener, dynamic/kinematic bodies and
+triggers anywhere in the Scene, including disabled settings. Source extras and project paths
 are excluded from runtime bytes. Cells remain separate from region authority.
 
 Collision and navigation are explicit authored-entity selections. Collision must

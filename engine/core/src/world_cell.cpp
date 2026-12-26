@@ -16,12 +16,12 @@ void validate(const PreparedWorldCell& cell) {
     require(cell.scene.entities.size() <= prepared_scene_maximum_entities,
             "World cell exceeds its entity bound");
     for (const auto& entity : cell.scene.entities) {
-        if (entity.camera || entity.script ||
+        if (entity.camera || entity.script || entity.audio_source || entity.audio_listener ||
             (entity.rigid_body && (entity.rigid_body->motion != BodyMotion::static_body ||
                                    entity.rigid_body->is_trigger))) {
             throw Failure{
                 Error{ErrorCode::invalid_configuration,
-                      "World cell profile accepts static content without cameras or scripts",
+                      "World cell profile accepts static content without cameras, scripts or audio",
                       {.entity_id = entity.id.value().to_string()}}};
         }
     }

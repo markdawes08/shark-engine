@@ -141,9 +141,10 @@ std::unique_ptr<ActiveScene> prepare(const ProjectDocument& project, const Scene
         const auto index = ordered[position];
         const auto& entity = document.entities[index];
         const auto parent = parents[index] ? handles[*parents[index]] : std::nullopt;
-        auto created = scene->create_entity({entity.id, std::nullopt, entity.name, entity.transform,
-                                             parent, entity.camera, entity.mesh_renderer,
-                                             entity.rigid_body, entity.script});
+        auto created =
+            scene->create_entity({entity.id, std::nullopt, entity.name, entity.transform, parent,
+                                  entity.camera, entity.mesh_renderer, entity.rigid_body,
+                                  entity.script, entity.audio_source, entity.audio_listener});
         if (!created) {
             auto error = std::move(created).error();
             error.context.path = "/entities/" + std::to_string(index);
@@ -239,7 +240,9 @@ AuthoringCommandReply apply_command(Scene& scene, SceneLimits limits,
                                   std::is_same_v<Command, SetCameraCommand> ||
                                   std::is_same_v<Command, SetMeshRendererCommand> ||
                                   std::is_same_v<Command, SetRigidBodyCommand> ||
-                                  std::is_same_v<Command, SetScriptCommand>) {
+                                  std::is_same_v<Command, SetScriptCommand> ||
+                                  std::is_same_v<Command, SetAudioSourceCommand> ||
+                                  std::is_same_v<Command, SetAudioListenerCommand>) {
                         effect.affected_entities.push_back(request.id);
                     } else {
                         append_subtree(scene, *target, effect.affected_entities);
@@ -261,7 +264,7 @@ AuthoringCommandReply apply_command(Scene& scene, SceneLimits limits,
                         static_cast<void>(checked(scene.create_entity(
                             {request.id, std::nullopt, request.name, request.transform, parent,
                              request.camera, request.mesh_renderer, request.rigid_body,
-                             request.script})));
+                             request.script, request.audio_source, request.audio_listener})));
                     } else if constexpr (std::is_same_v<Command, DeleteEntityCommand>) {
                         checked(scene.destroy_entity(*target));
                     } else if constexpr (std::is_same_v<Command, SetNameCommand>) {
@@ -276,6 +279,10 @@ AuthoringCommandReply apply_command(Scene& scene, SceneLimits limits,
                         checked(scene.set_rigid_body(*target, request.rigid_body));
                     } else if constexpr (std::is_same_v<Command, SetScriptCommand>) {
                         checked(scene.set_script(*target, request.script));
+                    } else if constexpr (std::is_same_v<Command, SetAudioSourceCommand>) {
+                        checked(scene.set_audio_source(*target, request.audio_source));
+                    } else if constexpr (std::is_same_v<Command, SetAudioListenerCommand>) {
+                        checked(scene.set_audio_listener(*target, request.audio_listener));
                     } else {
                         checked(scene.reparent(*target, parent, request.mode));
                     }
@@ -348,9 +355,10 @@ AuthoringCommandReply apply_prefab(Scene& scene, ProjectId project,
             std::optional<EntityHandle> parent;
             if (entity.parent)
                 parent = checked(scene.find(*entity.parent));
-            auto created = scene.create_entity(
-                {entity.id, std::nullopt, entity.name, entity.transform, parent, entity.camera,
-                 entity.mesh_renderer, entity.rigid_body, entity.script});
+            auto created =
+                scene.create_entity({entity.id, std::nullopt, entity.name, entity.transform, parent,
+                                     entity.camera, entity.mesh_renderer, entity.rigid_body,
+                                     entity.script, entity.audio_source, entity.audio_listener});
             if (!created) {
                 auto error = std::move(created).error();
                 error.context.path = "/prefab/entities/" + std::to_string(index);
@@ -389,6 +397,8 @@ SceneDocument capture_document(const ProjectDocument& project, const ActiveScene
     options.fields.mesh_renderer = true;
     options.fields.rigid_body = true;
     options.fields.script = true;
+    options.fields.audio_source = true;
+    options.fields.audio_listener = true;
     auto page = checked(scene.query_entities(options));
     std::vector<SourceEntity> observed;
     std::vector<std::optional<EntityHandle>> parents;
@@ -410,7 +420,8 @@ SceneDocument capture_document(const ProjectDocument& project, const ActiveScene
             }
             indices.emplace(row.reference.handle, observed.size());
             observed.push_back({*id, std::nullopt, *row.name, row.transform->local, "{}",
-                                row.camera, row.mesh_renderer, row.rigid_body, row.script});
+                                row.camera, row.mesh_renderer, row.rigid_body, row.script,
+                                row.audio_source, row.audio_listener});
             parents.push_back(row.hierarchy->parent);
         }
         if (!page.next_cursor()) {
@@ -556,6 +567,17 @@ bool same_body_input(const std::optional<RigidBody>& left,
            same_number(left->restitution, right->restitution);
 }
 
+bool same_audio_input(const std::optional<AudioSource>& left,
+                      const std::optional<AudioSource>& right) noexcept {
+    if (!left || !right)
+        return left.has_value() == right.has_value();
+    return left->clip == right->clip && same_number(left->volume, right->volume) &&
+           left->looping == right->looping && left->spatial == right->spatial &&
+           same_number(left->min_distance, right->min_distance) &&
+           same_number(left->max_distance, right->max_distance) &&
+           left->enabled == right->enabled && left->play_on_start == right->play_on_start;
+}
+
 bool same_prefab_input(const InstantiatePrefabCommand& left,
                        const InstantiatePrefabCommand& right) {
     if (left.prefab.project != right.prefab.project || left.prefab.asset != right.prefab.asset ||
@@ -570,7 +592,9 @@ bool same_prefab_input(const InstantiatePrefabCommand& left,
         if (a.id != b.id || a.parent != b.parent || a.name.value != b.name.value ||
             a.extras_json != b.extras_json || !same_transform_input(a.transform, b.transform) ||
             !same_camera_input(a.camera, b.camera) || a.mesh_renderer != b.mesh_renderer ||
-            !same_body_input(a.rigid_body, b.rigid_body) || a.script != b.script)
+            !same_body_input(a.rigid_body, b.rigid_body) || a.script != b.script ||
+            !same_audio_input(a.audio_source, b.audio_source) ||
+            a.audio_listener != b.audio_listener)
             return false;
     }
     for (std::size_t index = 0; index < left.overrides.size(); ++index) {
@@ -599,7 +623,9 @@ bool same_command_input(const AuthoringCommand& left, const AuthoringCommand& ri
                        same_camera_input(value.camera, other->camera) &&
                        value.mesh_renderer == other->mesh_renderer &&
                        same_body_input(value.rigid_body, other->rigid_body) &&
-                       value.script == other->script;
+                       value.script == other->script &&
+                       same_audio_input(value.audio_source, other->audio_source) &&
+                       value.audio_listener == other->audio_listener;
             } else if constexpr (std::is_same_v<T, SetNameCommand>) {
                 return value.name.value == other->name.value;
             } else if constexpr (std::is_same_v<T, SetTransformCommand>) {
@@ -612,6 +638,10 @@ bool same_command_input(const AuthoringCommand& left, const AuthoringCommand& ri
                 return same_body_input(value.rigid_body, other->rigid_body);
             } else if constexpr (std::is_same_v<T, SetScriptCommand>) {
                 return value.script == other->script;
+            } else if constexpr (std::is_same_v<T, SetAudioSourceCommand>) {
+                return same_audio_input(value.audio_source, other->audio_source);
+            } else if constexpr (std::is_same_v<T, SetAudioListenerCommand>) {
+                return value.audio_listener == other->audio_listener;
             } else if constexpr (std::is_same_v<T, ReparentEntityCommand>) {
                 return value.parent == other->parent && value.mode == other->mode;
             } else {
@@ -819,12 +849,15 @@ HistoryRestoration restore_document(Scene& candidate, const SceneDocument& targe
             checked(candidate.set_camera(found.value(), entity.camera));
             checked(candidate.set_mesh_renderer(found.value(), entity.mesh_renderer));
             checked(candidate.set_script(found.value(), entity.script));
+            checked(candidate.set_audio_source(found.value(), entity.audio_source));
+            checked(candidate.set_audio_listener(found.value(), entity.audio_listener));
             handles.emplace(entity.id, found.value());
         } else {
             handles.emplace(entity.id, checked(candidate.create_entity(
                                            {entity.id, std::nullopt, entity.name, entity.transform,
                                             std::nullopt, entity.camera, entity.mesh_renderer,
-                                            entity.rigid_body, entity.script})));
+                                            entity.rigid_body, entity.script, entity.audio_source,
+                                            entity.audio_listener})));
         }
     }
     checkpoint();

@@ -1,5 +1,9 @@
 # Early standalone scene export
 
+24c preserves [scene audio](scene-audio.md) during editor preparation. Client
+export and package loading reject scenes containing AudioSource or AudioListener
+until 24d adds the clip dependencies. This includes disabled components.
+
 Assignment 14b connects [client content preparation](client-export.md) to the
 existing Runtime packager and package-relative launch. Follow
 [ADR 0038](architecture/0038-standalone-scene-export.md) and the

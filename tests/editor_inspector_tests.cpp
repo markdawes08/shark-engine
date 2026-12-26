@@ -99,7 +99,7 @@ TEST_CASE("Editor inspector commits canonical component drafts as one shared his
     CHECK_FALSE(work.session->state().dirty);
     const auto initial = work.scene.revision();
     auto schemas = component_schemas();
-    REQUIRE(schemas.size() == 6);
+    REQUIRE(schemas.size() == 8);
     CHECK_FALSE(schemas[0].removable);
     CHECK(schemas[2].removable);
     draft.name.value = "Renamed";
@@ -200,6 +200,43 @@ TEST_CASE("Editor Script draft shares atomic history and source persistence",
     accepted(work.scene.refresh());
     CHECK(take(work.scene.inspect(entity(1), work.scene.revision())).script ==
           Script{"scripts/npc/patrol.lua", false});
+}
+
+TEST_CASE("Inspector validates and applies both audio components in one history group",
+          "[editor-inspector]") {
+    Workspace work;
+    const auto initial = work.scene.revision();
+    const AudioSource source{AssetId{stable(8002)}, 0.4, true, false, 0.0, 23.0, false, true};
+    work.inspector.draft()->audio_listener = AudioListener{false};
+    CHECK(work.inspector.dirty());
+    work.inspector.draft()->audio_source = source;
+    work.inspector.draft()->audio_source->volume = std::numeric_limits<double>::quiet_NaN();
+    rejected(work.inspector.apply(), ErrorCode::invalid_argument);
+    CHECK(work.scene.revision() == initial);
+    CHECK_FALSE(take(work.scene.inspect(entity(1), initial)).audio_listener);
+    work.inspector.draft()->audio_source = source;
+    const auto edit = take(work.inspector.apply());
+    REQUIRE(edit.changed);
+    CHECK_FALSE(work.inspector.dirty());
+    const auto observed = take(work.scene.inspect(entity(1), edit.revision));
+    CHECK(observed.audio_source == source);
+    CHECK(observed.audio_listener == AudioListener{false});
+    const auto history = take(work.scene.history(edit.revision));
+    REQUIRE(history.next_undo);
+    CHECK(history.next_undo->command_count == 6);
+    work.inspector.draft()->audio_source.reset();
+    CHECK(work.inspector.dirty());
+    work.inspector.draft()->audio_listener.reset();
+    const auto removed = take(work.inspector.apply());
+    const auto empty = take(work.scene.inspect(entity(1), removed.revision));
+    CHECK_FALSE(empty.audio_source);
+    CHECK_FALSE(empty.audio_listener);
+    const auto removal = take(work.scene.history(removed.revision));
+    REQUIRE(removal.next_undo);
+    const auto undo = take(work.scene.undo(removal.next_undo->ticket, removal.revision));
+    const auto restored = take(work.scene.inspect(entity(1), undo.revision));
+    CHECK(restored.audio_source == source);
+    CHECK(restored.audio_listener == observed.audio_listener);
 }
 
 TEST_CASE("Editor inspector rejection preserves original scene draft and shared history",

@@ -134,6 +134,35 @@ class AuthoringEditingProcessTests(unittest.TestCase):
         saved = json.loads(self.scene_path.read_text(encoding="utf-8"))
         self.assertIn("Harbor \u96ea", json.dumps(saved, ensure_ascii=False))
 
+    def test_audio_components_round_trip_and_exact_retained_retry(self):
+        source = {"clip": ASSET, "volume": 0.5, "looping": True, "spatial": True,
+                  "min_distance": 2.0, "max_distance": 30.0, "enabled": True, "play_on_start": True}
+        with self.client() as client:
+            self.edit(client, {"type": "create_entity", "entity_id": ENTITY,
+                               "audio_listener": {}, "audio_source": {"clip": ASSET}})
+            def inspect():
+                return client.result("scene.inspect", {"entity_id": ENTITY,
+                    "fields": ["audio_listener", "audio_source"]})["entities"][0]
+            self.assertEqual(inspect()["audio_listener"], {"enabled": True})
+            self.assertFalse(inspect()["audio_source"]["play_on_start"])
+            command = {"type": "set_audio_source", "entity_id": ENTITY, "audio_source": source}
+            intent = self.mutation(client, {"type": "command", "command": command})
+            self.effect(client.result("scene.mutate", intent))
+            self.assertEqual(client.result("scene.mutate", intent)["state"], "replayed")
+            changed = copy.deepcopy(intent)
+            changed["operation"]["command"]["audio_source"]["max_distance"] = 31.0
+            self.assertEqual(client.result("scene.mutate", changed)["state"], "payload_mismatch")
+            self.edit(client, {"type": "set_audio_listener", "entity_id": ENTITY,
+                               "audio_listener": {"enabled": False}})
+            self.save(client)
+            client.result("project.close")
+            client.result("project.open", {"path": "FeatureWorld.sharkproject"})
+            self.assertEqual(inspect()["audio_source"], source)
+            self.assertEqual(inspect()["audio_listener"], {"enabled": False})
+            self.edit(client, {**command, "audio_source": None})
+            self.assertIsNone(inspect()["audio_source"])
+            client.finish()
+
     def test_script_discovery_retained_edits_and_reopen(self):
         first = {"source": "scripts/demo.lua", "enabled": True}
         second = {"source": "scripts/other.lua", "enabled": False}

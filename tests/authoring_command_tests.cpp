@@ -179,7 +179,7 @@ static_assert(std::is_same_v<decltype(std::declval<AuthoredScene&>().scene()),
                              Result<std::reference_wrapper<const Scene>>>);
 static_assert(std::is_same_v<decltype(std::declval<const AuthoredScene&>().scene()),
                              Result<std::reference_wrapper<const Scene>>>);
-static_assert(std::variant_size_v<AuthoringCommand> == 10);
+static_assert(std::variant_size_v<AuthoringCommand> == 12);
 
 } // namespace
 
@@ -2612,4 +2612,60 @@ TEST_CASE("created Script values retain exact retries and fresh entity generatio
     CHECK(find(*value, 50) != old_handle);
     CHECK((state(*value, 50).script == Script{"scripts/create.lua", true}));
     CHECK_FALSE(live(*value).entity_state(old_handle));
+}
+
+TEST_CASE("Audio components survive shared edit, exact retries, history and project reopen",
+          "[authoring-retries]") {
+    auto value = owner();
+    const auto target = id<AuthoredEntityId>(30);
+    const AudioSource sound{id<AssetId>(75), .25, true, false, 0., 15., false, true};
+    CreateEntityCommand create{id<AuthoredEntityId>(50), {"Ambient"}};
+    create.audio_source = AudioSource{id<AssetId>(76)};
+    create.audio_listener = AudioListener{};
+    const AuthoringBatch batch_input{id<AuthoringBatchId>(99),
+                                     {create, SetAudioSourceCommand{target, sound},
+                                      SetAudioListenerCommand{target, AudioListener{false}}}};
+    const auto input = request(*value, batch_input);
+    const auto original = recorded(*value, input);
+    REQUIRE(original->result);
+    CHECK(original->result.value().affected_entities ==
+          std::vector<AuthoredEntityId>{target, create.id});
+    CHECK(take(value->mutate(input)).outcome.value() == original);
+    auto altered = input;
+    auto& commands = std::get<AuthoringBatch>(altered.mutation).commands;
+    std::get<SetAudioSourceCommand>(commands[1]).audio_source->min_distance = -0.;
+    mutation_denied(*value, altered, AuthoringMutationState::payload_mismatch);
+    commands[1] = batch_input.commands[1];
+    std::get<SetAudioListenerCommand>(commands[2]).audio_listener.reset();
+    mutation_denied(*value, altered, AuthoringMutationState::payload_mismatch);
+    commands[2] = batch_input.commands[2];
+    std::get<CreateEntityCommand>(commands[0]).audio_source->clip = sound.clip;
+    mutation_denied(*value, altered, AuthoringMutationState::payload_mismatch);
+
+    const auto initial = find(*value, 50);
+    move_history(*value);
+    CHECK_FALSE(state(*value, 30).audio_source);
+    CHECK_FALSE(state(*value, 30).audio_listener);
+    move_history(*value, true);
+    CHECK(find(*value, 50) != initial);
+    CHECK(state(*value, 50).audio_source == create.audio_source);
+    CHECK(state(*value, 50).audio_listener == create.audio_listener);
+    CHECK(state(*value, 30).audio_source == sound);
+    CHECK(state(*value, 30).audio_listener == AudioListener{false});
+
+    const auto before = capture(*value);
+    auto invalid = sound;
+    invalid.max_distance = invalid.min_distance;
+    AuthoringBatch rejected_batch{
+        id<AuthoringBatchId>(100),
+        {SetAudioListenerCommand{target, std::nullopt}, SetAudioSourceCommand{target, invalid}}};
+    CHECK_FALSE(take(value->execute(rejected_batch, before.revision)).outcome);
+    same_capture(capture(*value), before);
+    FileFixture fixture;
+    auto files = take(ProjectFiles::open(fixture.root));
+    REQUIRE(take(files->save_scene(*value, before.revision, std::nullopt)).current_scene_clean);
+    const auto reopened = take(files->load_scene(project(), id<SceneId>(3)));
+    CHECK(capture(*reopened.owner).scene == before.scene);
+    CHECK(state(*reopened.owner, 30).audio_source == sound);
+    CHECK(state(*reopened.owner, 50).audio_listener == create.audio_listener);
 }

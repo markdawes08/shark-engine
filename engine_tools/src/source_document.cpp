@@ -473,6 +473,42 @@ Script read_script(const Json& object, const std::string& path) {
     return checked(validate_script(std::move(result)), path);
 }
 
+void read_optional_bool(const Json& object, const std::string& path, const char* key,
+                        bool& target) {
+    if (object.contains(key)) {
+        if (!object.at(key).is_boolean())
+            fail(path + "/" + key, "Expected a boolean");
+        target = object.at(key).get<bool>();
+    }
+}
+
+AudioSource read_audio_source(const Json& object, const std::string& path) {
+    members(object, {"schema_version", "clip"},
+            {"volume", "looping", "spatial", "min_distance", "max_distance", "enabled",
+             "play_on_start"},
+            path);
+    static_cast<void>(version(object.at("schema_version"), path + "/schema_version", false));
+    AudioSource result{id_value<AssetId>(object.at("clip"), path + "/clip")};
+    for (const auto& [key, target] : {std::pair{"volume", &result.volume},
+                                      {"min_distance", &result.min_distance},
+                                      {"max_distance", &result.max_distance}})
+        if (object.contains(key))
+            *target = number_value(object.at(key), path + "/" + key);
+    read_optional_bool(object, path, "looping", result.looping);
+    read_optional_bool(object, path, "spatial", result.spatial);
+    read_optional_bool(object, path, "enabled", result.enabled);
+    read_optional_bool(object, path, "play_on_start", result.play_on_start);
+    return checked(validate_audio_source(result), path);
+}
+
+AudioListener read_audio_listener(const Json& object, const std::string& path) {
+    members(object, {"schema_version"}, {"enabled"}, path);
+    static_cast<void>(version(object.at("schema_version"), path + "/schema_version", false));
+    AudioListener result;
+    read_optional_bool(object, path, "enabled", result.enabled);
+    return checked(validate_audio_listener(result), path);
+}
+
 MeshRenderer read_mesh_renderer(const Json& object, const std::string& path) {
     members(object, {"schema_version", "asset_id"}, {"mesh_index", "visible"}, path);
     static_cast<void>(version(object.at("schema_version"), path + "/schema_version", false));
@@ -713,7 +749,8 @@ SourceEntity read_entity(const Json& object, const std::string& path, bool legac
             const auto& components = object.at("components");
             const auto components_path = path + "/components";
             members(components, {"shark.name", "shark.transform"},
-                    {"shark.camera", "shark.mesh_renderer", "shark.rigid_body", "shark.script"},
+                    {"shark.camera", "shark.mesh_renderer", "shark.rigid_body", "shark.script",
+                     "shark.audio_source", "shark.audio_listener"},
                     components_path);
             const auto name_path = components_path + "/shark.name";
             const auto& name = components.at("shark.name");
@@ -733,6 +770,13 @@ SourceEntity read_entity(const Json& object, const std::string& path, bool legac
             if (components.contains("shark.script"))
                 entity.script =
                     read_script(components.at("shark.script"), components_path + "/shark.script");
+            if (components.contains("shark.audio_source"))
+                entity.audio_source = read_audio_source(components.at("shark.audio_source"),
+                                                        components_path + "/shark.audio_source");
+            if (components.contains("shark.audio_listener"))
+                entity.audio_listener =
+                    read_audio_listener(components.at("shark.audio_listener"),
+                                        components_path + "/shark.audio_listener");
             if (components.contains("shark.camera")) {
                 entity.camera =
                     read_camera(components.at("shark.camera"), components_path + "/shark.camera");
@@ -837,7 +881,15 @@ std::vector<SourceEntity> validate_entities(const std::vector<SourceEntity>& ent
                  entity.rigid_body,
                  entity.script ? std::optional{checked(validate_script(*entity.script),
                                                        path + "/components/shark.script")}
-                               : std::nullopt});
+                               : std::nullopt,
+                 entity.audio_source
+                     ? std::optional{checked(validate_audio_source(*entity.audio_source),
+                                             path + "/components/shark.audio_source")}
+                     : std::nullopt,
+                 entity.audio_listener
+                     ? std::optional{checked(validate_audio_listener(*entity.audio_listener),
+                                             path + "/components/shark.audio_listener")}
+                     : std::nullopt});
             if (entity.rigid_body) {
                 if (entity.parent)
                     fail(path + "/parent", "Rigid bodies must be roots");
@@ -1006,6 +1058,21 @@ Json entities_json(const std::vector<SourceEntity>& source) {
                                               {"source", entity.script->source},
                                               {"enabled", entity.script->enabled}};
         }
+        if (entity.audio_source) {
+            const auto& audio = *entity.audio_source;
+            components["shark.audio_source"] = {{"schema_version", component_schema_version},
+                                                {"clip", audio.clip.value().to_string()},
+                                                {"volume", audio.volume},
+                                                {"looping", audio.looping},
+                                                {"spatial", audio.spatial},
+                                                {"min_distance", audio.min_distance},
+                                                {"max_distance", audio.max_distance},
+                                                {"enabled", audio.enabled},
+                                                {"play_on_start", audio.play_on_start}};
+        }
+        if (entity.audio_listener)
+            components["shark.audio_listener"] = {{"schema_version", component_schema_version},
+                                                  {"enabled", entity.audio_listener->enabled}};
         entities.push_back(
             Json{{"entity_id", entity.id.value().to_string()},
                  {"parent", entity.parent ? Json(entity.parent->value().to_string()) : Json{}},

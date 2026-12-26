@@ -54,13 +54,20 @@ native interactive checks to [BL-20D-UI-01](docs/backlog.md#deferred-items) and
 authorized 20e; unperformed checks remain NOT_RUN and full REQ-20 stays NOT_RUN.
 Preserve prior evidence and failures.
 
-**Current handoff: [24b, offline audio mixer](docs/handoffs/24b-offline-audio-mixer.md).**
+**Current handoff: [24c, scene audio](docs/handoffs/24c-scene-audio.md).**
+Follow [scene audio](docs/scene-audio.md) and [ADR 0086](docs/architecture/0086-scene-audio.md).
+Keep settings inert and preserve v1 through v4 bytes without audio. Resolve
+clips on the client and publish each revision's gain and voice changes together.
+Use one enabled listener, the shared render origin and checked entity generations.
+24d adds client Lua, play observations and packaged clip closure. Replace the
+explicit launch and export rejections only with validated playback support.
+Native Inspector interaction is deferred under BL-24C-UI-01. Full REQ-24 stays NOT_RUN.
+
+The [24b handoff](docs/handoffs/24b-offline-audio-mixer.md) remains applicable.
 Follow the [mixer contract](docs/audio-mixer.md) and [ADR 0085](docs/architecture/0085-offline-audio-mixer.md).
 Preserve independent cursors, owner-side reclamation, checked handles and
 one bounded FIFO snapshot per render. Keep the callback free of allocation,
-blocking locks, file access and scene mutation. 24c adds AudioSource,
-AudioListener and origin-relative attenuation. Full REQ-24 stays NOT_RUN.
-Manual UI testing remains paused.
+blocking locks, file access and scene mutation. Manual UI testing remains paused.
 
 The [24a handoff](docs/handoffs/24a-audio-clips.md) remains applicable.
 Follow the [audio plan](docs/roadmap/audio-plan.md), [clip contract](docs/audio-clips.md)

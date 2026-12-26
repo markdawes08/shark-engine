@@ -577,7 +577,7 @@
       "planned_fixture": "FeatureWorld/AudioSpatial, FeatureWorld/ScriptAudio, OfflineAudioMix, AudioVoiceLifetime and RealAudioDevice platform fixtures; offline success does not establish hardware playback.",
       "verification": {
         "status": "NOT_RUN",
-        "reason": "24a and 24b cover source import, checked PCM, offline mixing, playback controls and voice lifetime. Spatial components, Lua, replicated events, endpoint playback and FeatureWorld remain open under docs/roadmap/audio-plan.md."
+        "reason": "24a through 24c cover clip import, checked PCM, offline mixing, shared component editing and spatial scene playback. Client Lua, play integration, packages, replicated events, endpoint output and FeatureWorld playback remain open under docs/roadmap/audio-plan.md. Native Inspector interaction is deferred under BL-24C-UI-01."
       }
     },
     {
@@ -1012,6 +1012,17 @@
   ],
   "implemented_surface": {
     "features": [
+      {
+        "id": "audio.scene-playback",
+        "name": "Revision-bound scene playback, listener selection and 3D distance attenuation",
+        "requirement_ids": ["REQ-24"],
+        "test_ids": ["shark.client.scene-audio", "shark.client.audio-mixer", "shark.client.prepared-package", "shark.tools.client-export"],
+        "test_sources": ["tests/client_scene_audio_tests.cpp", "tests/client_audio_mixer_tests.cpp", "tests/client_prepared_package_tests.cpp", "tests/client_export_tests.cpp"],
+        "fixtures": ["engine/client/src/scene_audio.cpp", "engine/client/src/audio_mixer.cpp", "docs/scene-audio.md"],
+        "fixture_reason": "Verify exact PCM across movement and origin changes, atomic queue pressure, source removal, scene unload and rejection of unsupported audio packages.",
+        "external_fixture_reason": "Direct host control of render blocks and clip lifetimes is required. Scripted FeatureWorld playback follows in 24g.",
+        "featureworld_cases": []
+      },
       {
         "id": "audio.offline-mixer",
         "name": "Offline stereo playback, bounded voice controls, rate conversion and client cleanup",
@@ -4286,6 +4297,26 @@
         ],
         "id": "component.rigid-body",
         "name": "RigidBody"
+      },
+      {
+        "id": "component.audio-source",
+        "name": "AudioSource",
+        "requirement_ids": ["REQ-24", "REQ-09", "REQ-15", "REQ-16"],
+        "test_ids": ["shark.core.schema", "shark.core.scene-query", "shark.core.prepared-scene", "shark.tools.source-documents", "shark.tools.authoring-retries", "shark.tools.authoring-editing-process", "shark.editor.inspector", "shark.tools.featureworld", "shark.tools.featureworld-process"],
+        "test_sources": ["tests/core_schema_tests.cpp", "tests/core_scene_query_tests.cpp", "tests/prepared_scene_tests.cpp", "tests/source_document_tests.cpp", "tests/authoring_command_tests.cpp", "tools/tests/test_authoring_editing_process.py", "tests/editor_inspector_tests.cpp", "tests/feature_world_tests.cpp", "tools/tests/test_feature_world_process.py"],
+        "fixtures": ["engine_tools/src/feature_world.cpp", "assets/FeatureWorld/scenes/FeatureWorld.sharkscene", "docs/scene-audio.md"],
+        "fixture_reason": "Check AudioSource values through schema, Scene inspection, source and prepared round trips. FeatureWorld keeps its saved baseline intact.",
+        "featureworld_cases": ["featureworld.components"]
+      },
+      {
+        "id": "component.audio-listener",
+        "name": "AudioListener",
+        "requirement_ids": ["REQ-24", "REQ-09", "REQ-15", "REQ-16"],
+        "test_ids": ["shark.core.schema", "shark.core.scene-query", "shark.core.prepared-scene", "shark.tools.source-documents", "shark.tools.authoring-retries", "shark.tools.authoring-editing-process", "shark.editor.inspector", "shark.tools.featureworld", "shark.tools.featureworld-process"],
+        "test_sources": ["tests/core_schema_tests.cpp", "tests/core_scene_query_tests.cpp", "tests/prepared_scene_tests.cpp", "tests/source_document_tests.cpp", "tests/authoring_command_tests.cpp", "tools/tests/test_authoring_editing_process.py", "tests/editor_inspector_tests.cpp", "tests/feature_world_tests.cpp", "tools/tests/test_feature_world_process.py"],
+        "fixtures": ["engine_tools/src/feature_world.cpp", "assets/FeatureWorld/scenes/FeatureWorld.sharkscene", "docs/scene-audio.md"],
+        "fixture_reason": "Check AudioListener values through schema, Scene inspection, source and prepared round trips. FeatureWorld keeps its saved baseline intact.",
+        "featureworld_cases": ["featureworld.components"]
       },
       {
         "id": "component.script",
@@ -7573,6 +7604,26 @@
         ],
         "id": "command.set-rigid-body",
         "name": "SetRigidBodyCommand / scene.mutate set_rigid_body"
+      },
+      {
+        "id": "command.set-audio-source",
+        "name": "SetAudioSourceCommand / scene.mutate set_audio_source",
+        "requirement_ids": ["REQ-24", "REQ-09", "REQ-15", "REQ-16"],
+        "test_ids": ["shark.core.schema", "shark.core.scene-query", "shark.core.prepared-scene", "shark.tools.source-documents", "shark.tools.authoring-retries", "shark.tools.authoring-editing-process", "shark.editor.inspector", "shark.tools.featureworld", "shark.tools.featureworld-process"],
+        "test_sources": ["tests/core_schema_tests.cpp", "tests/core_scene_query_tests.cpp", "tests/prepared_scene_tests.cpp", "tests/source_document_tests.cpp", "tests/authoring_command_tests.cpp", "tools/tests/test_authoring_editing_process.py", "tests/editor_inspector_tests.cpp", "tests/feature_world_tests.cpp", "tools/tests/test_feature_world_process.py"],
+        "fixtures": ["engine_tools/src/feature_world.cpp", "assets/FeatureWorld/scenes/FeatureWorld.sharkscene", "docs/scene-audio.md"],
+        "fixture_reason": "Retained AudioSource edits share Editor and terminal validation, exact retries and undo. FeatureWorld checks the batch on a separate copy.",
+        "featureworld_cases": ["featureworld.components"]
+      },
+      {
+        "id": "command.set-audio-listener",
+        "name": "SetAudioListenerCommand / scene.mutate set_audio_listener",
+        "requirement_ids": ["REQ-24", "REQ-09", "REQ-15", "REQ-16"],
+        "test_ids": ["shark.core.schema", "shark.core.scene-query", "shark.core.prepared-scene", "shark.tools.source-documents", "shark.tools.authoring-retries", "shark.tools.authoring-editing-process", "shark.editor.inspector", "shark.tools.featureworld", "shark.tools.featureworld-process"],
+        "test_sources": ["tests/core_schema_tests.cpp", "tests/core_scene_query_tests.cpp", "tests/prepared_scene_tests.cpp", "tests/source_document_tests.cpp", "tests/authoring_command_tests.cpp", "tools/tests/test_authoring_editing_process.py", "tests/editor_inspector_tests.cpp", "tests/feature_world_tests.cpp", "tools/tests/test_feature_world_process.py"],
+        "fixtures": ["engine_tools/src/feature_world.cpp", "assets/FeatureWorld/scenes/FeatureWorld.sharkscene", "docs/scene-audio.md"],
+        "fixture_reason": "Retained AudioListener edits share Editor and terminal validation, exact retries and undo. FeatureWorld checks the batch on a separate copy.",
+        "featureworld_cases": ["featureworld.components"]
       },
       {
         "id": "command.set-script",

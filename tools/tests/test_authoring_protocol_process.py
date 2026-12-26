@@ -268,9 +268,9 @@ class AuthoringProtocolProcessTests(unittest.TestCase):
         self.assertTrue({"play_state", "available_controls", "completed", "success", "last_stop"}
                         <= play["result"]["properties"].keys())
         component_schema = methods["schema.components"]["result"]["properties"]["components"]
-        self.assertEqual((component_schema["minItems"], component_schema["maxItems"]), (6, 6))
+        self.assertEqual((component_schema["minItems"], component_schema["maxItems"]), (8, 8))
         fields = methods["scene.query"]["params"]["properties"]["fields"]
-        self.assertEqual(fields["maxItems"], 7)
+        self.assertEqual(fields["maxItems"], 9)
         self.assertIn("script", fields["items"]["enum"])
         for method in discovery["methods"]:
             self.assertTrue(method["params"] and method["result"] and method["example"], method)
@@ -280,8 +280,8 @@ class AuthoringProtocolProcessTests(unittest.TestCase):
         schema = self.finite("--request", encoded(request("schema.components")), root=False)["result"]
         self.assertEqual(schema["components"], discovery["components"])
         components = {value["stable_id"]: value for value in schema["components"]}
-        self.assertEqual(set(components), {"shark.name", "shark.transform", "shark.camera", "shark.mesh_renderer", "shark.rigid_body", "shark.script"})
-        self.assertEqual(sum(len(value["properties"]) for value in components.values()), 25)
+        self.assertEqual(set(components), {"shark.name", "shark.transform", "shark.camera", "shark.mesh_renderer", "shark.rigid_body", "shark.script", "shark.audio_source", "shark.audio_listener"})
+        self.assertEqual(sum(len(value["properties"]) for value in components.values()), 34)
         for name, value in components.items():
             self.assertEqual(value["version"], 1)
             self.assertEqual(value["required"], name in {"shark.name", "shark.transform"})
@@ -297,6 +297,11 @@ class AuthoringProtocolProcessTests(unittest.TestCase):
                 elif name == "shark.rigid_body" and prop["key"] == "is_trigger":
                     self.assertEqual(prop["type"], "boolean")
                     self.assertIs(prop["default"], False)
+                    self.assertEqual(prop["constraints"], {})
+                elif name in {"shark.audio_source", "shark.audio_listener"} and prop["key"] in {
+                        "enabled", "spatial", "looping", "play_on_start"}:
+                    self.assertEqual(prop["type"], "boolean")
+                    self.assertIs(prop["default"], prop["key"] in {"enabled", "spatial"})
                     self.assertEqual(prop["constraints"], {})
                 elif name == "shark.script" and prop["key"] == "enabled":
                     self.assertEqual(prop["type"], "boolean")

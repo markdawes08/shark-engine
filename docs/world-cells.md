@@ -37,8 +37,8 @@ PreparedScene whose world_origin must be exactly `{world, cell, {0,0,0}}`.
 Missing, mismatched or nonzero-offset anchors reject; preparation never relocates
 content silently. Authored entity IDs/hierarchy, Name/Transform, MeshRenderer and
 optional static non-trigger RigidBody settings use the existing validators.
-Camera, Script (including disabled), dynamic/kinematic bodies and triggers reject
-in this static-content profile. Static body settings are inert until a later
+The static profile rejects Camera, Script, AudioSource, AudioListener,
+dynamic/kinematic bodies and triggers. Disabled settings also reject. Static body settings are inert until a later
 trusted native owner activates them. Mesh geometry, collision and navigation
 readiness remain distinct; a visible mesh is not a collision surface.
 

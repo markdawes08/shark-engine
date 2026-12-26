@@ -1,6 +1,7 @@
 #include "shark/client/audio_mixer.hpp"
 
 #include "audio_buffer.hpp"
+#include "shark/client/scene_audio.hpp"
 
 #include <miniaudio.h>
 
@@ -53,6 +54,7 @@ struct Slot {
     std::unique_ptr<Buffer> buffer;
     std::uint64_t generation{};
     bool stop_requested{};
+    AudioPlayback submitted{};
     std::atomic<std::uint64_t> observation{};
 
     AudioVoiceStatus status() const noexcept {
@@ -78,14 +80,22 @@ struct Commands {
     std::array<Command, audio_mixer_maximum_commands> entries{};
     std::atomic<std::uint64_t> head{}, tail{};
 
+    std::size_t available() const noexcept {
+        const auto used =
+            tail.load(std::memory_order_relaxed) - head.load(std::memory_order_acquire);
+        return entries.size() - used;
+    }
     bool full() const noexcept {
-        return tail.load(std::memory_order_relaxed) - head.load(std::memory_order_acquire) ==
-               entries.size();
+        return !available();
+    }
+    void publish(std::span<const Command> batch) noexcept {
+        auto index = tail.load(std::memory_order_relaxed);
+        for (const auto& command : batch)
+            entries[index++ % entries.size()] = command;
+        tail.store(index, std::memory_order_release);
     }
     void push(Command command) noexcept {
-        const auto index = tail.load(std::memory_order_relaxed);
-        entries[index % entries.size()] = command;
-        tail.store(index + 1, std::memory_order_release);
+        publish({&command, 1});
     }
 };
 
@@ -310,6 +320,100 @@ Result<AudioVoiceHandle> AudioMixer::play(std::shared_ptr<const AudioSound> soun
         return handle;
     }
     return conflict("Audio voice pool is full");
+}
+
+Result<void> AudioMixer::check_owner() const {
+    return impl_->check_owner();
+}
+
+// SceneAudio exclusively owns this mixer. Prepare every allocation and all
+// capacity checks before publishing a complete frame to the existing consumer.
+Result<void> AudioMixer::sync_sources(std::span<SceneAudioSource> sources,
+                                      std::span<const SceneAudioClip> clips) {
+    std::array<Command, 2 * audio_mixer_maximum_voices> batch{};
+    std::array<std::unique_ptr<Buffer>, audio_mixer_maximum_voices> prepared{};
+    std::array<bool, audio_mixer_maximum_voices> occupied{};
+    std::size_t count{};
+    for (std::uint32_t i = 0; i < impl_->slots.size(); ++i) {
+        const auto& slot = impl_->slots[i];
+        if (!slot.buffer)
+            continue;
+        const AudioVoiceHandle handle{impl_->id, i, slot.generation};
+        const auto found = std::find_if(sources.begin(), sources.end(),
+                                        [&](const auto& source) { return source.voice == handle; });
+        const auto last = slot.status();
+        if (terminal(last.state)) {
+            if (found != sources.end())
+                found->voice.reset();
+            continue;
+        }
+        occupied[i] = true;
+        if (slot.stop_requested)
+            continue;
+        if (found == sources.end()) {
+            batch[count++] = {Action::stop, handle};
+            continue;
+        }
+        if (found->pending_start)
+            return conflict("Audio source is already playing");
+    }
+    // Each still-playing source may need two updates. Compare to the previous
+    // submission, not an observation which can lag behind queued commands.
+    for (auto& source : sources) {
+        const AudioPlayback playback{source.gain, source.looping};
+        if (source.voice) {
+            const auto& previous = impl_->slots[source.voice->slot].submitted;
+            if (previous.volume != playback.volume)
+                batch[count++] = {Action::volume, *source.voice, playback};
+            if (previous.looping != playback.looping)
+                batch[count++] = {Action::loop, *source.voice, playback};
+            continue;
+        }
+        if (!source.pending_start)
+            continue;
+        for (std::uint32_t i = 0; i < occupied.size(); ++i) {
+            const auto& slot = impl_->slots[i];
+            if (occupied[i] || slot.generation == std::numeric_limits<std::uint64_t>::max())
+                continue;
+            const auto clip = std::find_if(clips.begin(), clips.end(), [&](const auto& value) {
+                return value.id == source.clip;
+            });
+            if (clip == clips.end())
+                return Error{ErrorCode::invalid_id, "Missing scene sound", {"audio.scene"}};
+            auto bound = Buffer::bind(clip->sound, playback.looping);
+            if (!bound)
+                return std::move(bound).error();
+            prepared[i] = std::move(bound).value();
+            occupied[i] = true;
+            source.pending_start = false;
+            source.voice = AudioVoiceHandle{impl_->id, i, slot.generation + 1};
+            batch[count++] = {Action::start, *source.voice, playback, prepared[i].get()};
+            break;
+        }
+    }
+    if (count > impl_->commands.available())
+        return pressure();
+    for (std::size_t i = 0; i < occupied.size(); ++i)
+        if (!occupied[i])
+            impl_->slots[i].buffer.reset();
+    const auto commands = std::span{batch}.first(count);
+    for (const auto& command : commands) {
+        auto& slot = impl_->slots[command.handle.slot];
+        if (command.action == Action::stop) {
+            slot.stop_requested = true;
+            continue;
+        }
+        slot.submitted = command.playback;
+        if (command.action == Action::start) {
+            slot.buffer = std::move(prepared[command.handle.slot]);
+            slot.generation = command.handle.generation;
+            slot.stop_requested = false;
+            slot.observation.store(pack(State::queued, 0, command.playback),
+                                   std::memory_order_relaxed);
+        }
+    }
+    impl_->commands.publish(commands);
+    return {};
 }
 
 Result<void> AudioMixer::pause(AudioVoiceHandle voice) {

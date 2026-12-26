@@ -1,5 +1,6 @@
 #pragma once
 
+#include "shark/audio_components.hpp"
 #include "shark/name.hpp"
 #include "shark/physics_components.hpp"
 #include "shark/render_components.hpp"
@@ -31,6 +32,8 @@ struct EntitySeed {
     std::optional<MeshRenderer> mesh_renderer{};
     std::optional<RigidBody> rigid_body{};
     std::optional<Script> script{};
+    std::optional<AudioSource> audio_source{};
+    std::optional<AudioListener> audio_listener{};
 };
 
 struct SceneLimits {
@@ -57,11 +60,13 @@ enum class SceneMutationKind {
     set_camera,
     set_mesh_renderer,
     set_rigid_body,
-    set_script
+    set_script,
+    set_audio_source,
+    set_audio_listener
 };
 
 // Owned per-entity copy. World matrix is scene-local, not a global MMO location.
-// Name and Transform are mandatory; Camera and MeshRenderer are optional.
+// Name and Transform are mandatory. All other components are optional.
 struct SceneEntityState {
     EntityReference reference;
     Name name;
@@ -74,6 +79,8 @@ struct SceneEntityState {
     std::optional<MeshRenderer> mesh_renderer{};
     std::optional<RigidBody> rigid_body{};
     std::optional<Script> script{};
+    std::optional<AudioSource> audio_source{};
+    std::optional<AudioListener> audio_listener{};
 };
 using SceneMutationTicket = std::uint64_t;
 struct SceneMutationOutcome {
@@ -110,6 +117,10 @@ class Scene final {
                                                  std::optional<MeshRenderer> renderer);
     [[nodiscard]] Result<void> set_rigid_body(EntityHandle handle, std::optional<RigidBody> body);
     [[nodiscard]] Result<void> set_script(EntityHandle handle, std::optional<Script> script);
+    [[nodiscard]] Result<void> set_audio_source(EntityHandle handle,
+                                                std::optional<AudioSource> source);
+    [[nodiscard]] Result<void> set_audio_listener(EntityHandle handle,
+                                                  std::optional<AudioListener> listener);
     [[nodiscard]] Result<void> reparent(EntityHandle handle, std::optional<EntityHandle> parent,
                                         ReparentMode mode);
     [[nodiscard]] Result<SceneEntityState> entity_state(EntityHandle handle) const;
@@ -139,6 +150,10 @@ class Scene final {
                                                                    std::optional<RigidBody> body);
     [[nodiscard]] Result<SceneMutationTicket> defer_set_script(EntityHandle handle,
                                                                std::optional<Script> script);
+    [[nodiscard]] Result<SceneMutationTicket>
+    defer_set_audio_source(EntityHandle handle, std::optional<AudioSource> source);
+    [[nodiscard]] Result<SceneMutationTicket>
+    defer_set_audio_listener(EntityHandle handle, std::optional<AudioListener> listener);
     [[nodiscard]] Result<SceneMutationTicket>
     defer_reparent(EntityHandle handle, std::optional<EntityHandle> parent, ReparentMode mode);
     // FIFO, per-operation outcomes; this is not an atomic authoring transaction.

@@ -6,7 +6,7 @@
 
 namespace shark {
 
-inline constexpr std::uint32_t prepared_scene_version = 4;
+inline constexpr std::uint32_t prepared_scene_version = 5;
 inline constexpr std::size_t prepared_scene_maximum_payload_bytes = 4 * 1024 * 1024;
 inline constexpr std::size_t prepared_scene_maximum_decoded_bytes = 16 * 1024 * 1024;
 inline constexpr std::size_t prepared_scene_maximum_entities = 4096;
@@ -24,6 +24,8 @@ struct PreparedEntity {
     std::optional<MeshRenderer> mesh_renderer{};
     std::optional<RigidBody> rigid_body{};
     std::optional<Script> script{};
+    std::optional<AudioSource> audio_source{};
+    std::optional<AudioListener> audio_listener{};
     bool operator==(const PreparedEntity&) const = default;
 };
 
@@ -36,7 +38,7 @@ struct PreparedScene {
 
 // Independently versioned little-endian payload, not JSON source or final cook.
 // Both directions validate the complete candidate and canonicalize local TRS.
-// Asset existence is checked separately by LoadedPreparedScene::load.
+// Loading checks mesh references. Audio clip IDs remain inert until client binding.
 [[nodiscard]] Result<std::vector<std::byte>> encode_prepared_scene(const PreparedScene& scene);
 [[nodiscard]] Result<PreparedScene> decode_prepared_scene(std::span<const std::byte> payload);
 

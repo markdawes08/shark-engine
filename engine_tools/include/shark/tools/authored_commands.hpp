@@ -18,6 +18,8 @@ struct CreateEntityCommand {
     std::optional<MeshRenderer> mesh_renderer{};
     std::optional<RigidBody> rigid_body{};
     std::optional<Script> script{};
+    std::optional<AudioSource> audio_source{};
+    std::optional<AudioListener> audio_listener{};
 };
 
 struct DeleteEntityCommand {
@@ -56,6 +58,16 @@ struct SetScriptCommand {
     std::optional<Script> script;
 };
 
+struct SetAudioSourceCommand {
+    AuthoredEntityId id;
+    std::optional<AudioSource> audio_source;
+};
+
+struct SetAudioListenerCommand {
+    AuthoredEntityId id;
+    std::optional<AudioListener> audio_listener;
+};
+
 struct ReparentEntityCommand {
     AuthoredEntityId id;
     std::optional<AuthoredEntityId> parent{};
@@ -67,7 +79,8 @@ struct ReparentEntityCommand {
 using AuthoringCommand =
     std::variant<CreateEntityCommand, DeleteEntityCommand, SetNameCommand, SetTransformCommand,
                  ReparentEntityCommand, SetCameraCommand, SetMeshRendererCommand,
-                 SetRigidBodyCommand, SetScriptCommand, InstantiatePrefabCommand>;
+                 SetRigidBodyCommand, SetScriptCommand, InstantiatePrefabCommand,
+                 SetAudioSourceCommand, SetAudioListenerCommand>;
 
 struct AuthoringCommandEffect {
     bool changed;

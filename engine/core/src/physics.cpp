@@ -626,8 +626,9 @@ struct PhysicsWorld::Impl {
                 mesh_triangles == 0 ? std::optional<RigidBody>{settings} : std::nullopt;
             return source.reference == entity && source.rigid_body == expected &&
                    source.local_transform == source_pose && !source.parent &&
-                   (mesh_triangles == 0 || (!source.camera && !source.mesh_renderer &&
-                                            !source.script && source.children.empty()));
+                   (mesh_triangles == 0 ||
+                    (!source.camera && !source.mesh_renderer && !source.script &&
+                     !source.audio_source && !source.audio_listener && source.children.empty()));
         }
     };
     struct BodySlot {

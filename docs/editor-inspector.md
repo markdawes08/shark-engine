@@ -1,5 +1,10 @@
 # Editor inspector and history
 
+[Scene audio](scene-audio.md) uses the same revision-bound drafts and Apply
+as other optional components. The clip field accepts a UUID. Apply validates
+the source settings before the batch enters history. Editing a source does
+not play it. Interactive checks are deferred under BL-24C-UI-01.
+
 Assignment 16c extends the [scene workspace](editor-scene-workspace.md) with
 component drafts and the existing shared undo/redo. The
 [handoff](handoffs/16c-editor-inspector.md) records selected verification.

@@ -170,6 +170,49 @@ TEST_CASE("prepared script v4 remains compatible with independent v1-v3 payloads
     CHECK_FALSE(encode_prepared_scene(invalid_scene));
 }
 
+TEST_CASE("prepared audio v5 extends the v4 literal without runtime voice state",
+          "[prepared-scene]") {
+    auto bytes = literal_script_payload();
+    replace(bytes, 8, 5, 4);
+    const auto start = bytes.size();
+    append(bytes, 1, 1);
+    append_id(bytes, id<AssetId>(71).value());
+    append(bytes, std::bit_cast<std::uint64_t>(0.25), 8);
+    append(bytes, 1, 1); // Looping.
+    append(bytes, 0, 1); // Nonspatial.
+    append(bytes, std::bit_cast<std::uint64_t>(2.0), 8);
+    append(bytes, std::bit_cast<std::uint64_t>(8.0), 8);
+    append(bytes, 0, 1); // Disabled.
+    append(bytes, 1, 1); // Play on start.
+    append(bytes, 1, 1); // Listener present.
+    append(bytes, 0, 1); // Listener disabled.
+    repair_digest(bytes);
+    const auto value = take(decode_prepared_scene(bytes));
+    CHECK(take(encode_prepared_scene(value)) == bytes);
+    const auto loaded = take(LoadedPreparedScene::load(bytes, take(PreparedAssets::create())));
+    const auto root = state(*loaded, id<AuthoredEntityId>(1));
+    CHECK(root.audio_source == AudioSource{id<AssetId>(71), 0.25, true, false, 2, 8, false, true});
+    CHECK(root.audio_listener == AudioListener{false});
+
+    for (const auto offset : {0U, 25U, 26U, 43U, 44U, 45U, 46U}) {
+        auto invalid = bytes;
+        invalid.at(start + offset) = std::byte{2};
+        repair_digest(invalid);
+        CHECK_FALSE(decode_prepared_scene(invalid));
+    }
+    auto invalid = bytes;
+    replace(invalid, start + 35, std::bit_cast<std::uint64_t>(2.0), 8); // max == min
+    repair_digest(invalid);
+    CHECK_FALSE(decode_prepared_scene(invalid));
+    invalid = bytes;
+    replace(invalid, 8, 6, 4);
+    CHECK_FALSE(decode_prepared_scene(invalid));
+    auto listener_only = sample();
+    listener_only.entities.front().audio_listener = AudioListener{};
+    listener_only.entities.back().script = Script{};
+    CHECK(take(decode_prepared_scene(take(encode_prepared_scene(listener_only)))) == listener_only);
+}
+
 TEST_CASE("prepared scene roundtrip preserves IDs hierarchy anchor and component values",
           "[prepared-scene]") {
     const auto original = sample();

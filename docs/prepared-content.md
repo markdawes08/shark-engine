@@ -7,6 +7,11 @@ these values through [prepared_content.hpp](../engine_tools/include/shark/tools/
 See [ADR 0033](architecture/0033-prepared-runtime-content.md). No API here initializes
 graphics, imports a raw source file in Runtime, or provides an export command.
 
+24c adds v5 for [scene audio](scene-audio.md). It preserves source and
+listener settings, including disabled components. Scenes without audio keep
+their prior encoding. Loose launch, package inspection and export reject
+audio scenes until 24d supplies the referenced clips.
+
 19b adds prepared scene v4 for inert [Script settings](script-components.md).
 V1-v3 decoding and their existing no-Script encoding remain compatible. V4
 preserves references for Editor and physics preview. [Startup v2](standalone-export.md#client-scripts)
@@ -75,7 +80,7 @@ as prepared assets. Scaling and placement belong to the entity Transform.
 
 `PreparedScene` contains SceneId, optional WorldPosition origin and up to 4096
 entities with explicit authored IDs, parent IDs, Name, Transform and optional
-Camera/MeshRenderer/RigidBody/Script. Source extras, command history, runtime handles,
+Camera/MeshRenderer/RigidBody/Script/AudioSource/AudioListener. Source extras, command history, runtime handles,
 network authority and credentials are absent; v4 Script retains its project-relative
 source reference as inert metadata. `SHKSCNE1` versions 1/2/3/4 use a 4 MiB
 encoded bound and 16 MiB logical decoded bound. Both codec directions validate

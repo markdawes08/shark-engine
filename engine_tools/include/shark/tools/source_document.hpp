@@ -1,5 +1,6 @@
 #pragma once
 
+#include "shark/audio_components.hpp"
 #include "shark/name.hpp"
 #include "shark/physics_components.hpp"
 #include "shark/project_path.hpp"
@@ -61,6 +62,8 @@ struct SourceEntity {
     std::optional<MeshRenderer> mesh_renderer{};
     std::optional<RigidBody> rigid_body{};
     std::optional<Script> script{};
+    std::optional<AudioSource> audio_source{};
+    std::optional<AudioListener> audio_listener{};
     bool operator==(const SourceEntity&) const = default;
 };
 

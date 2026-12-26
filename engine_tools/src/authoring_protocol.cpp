@@ -181,7 +181,9 @@ Json page_schema() {
          {"camera", {{"oneOf", {camera, Json{{"type", "null"}}}}}},
          {"mesh_renderer", {{"oneOf", {mesh, Json{{"type", "null"}}}}}},
          {"rigid_body", wire::rigid_body_value_schema()},
-         {"script", wire::script_value_schema()}},
+         {"script", wire::script_value_schema()},
+         {"audio_source", wire::audio_source_value_schema()},
+         {"audio_listener", wire::audio_listener_value_schema()}},
         {"entity_id", "scope", "authority"});
     return object_schema(
         {{"revision", revision_schema()},
@@ -198,14 +200,14 @@ Json page_schema() {
 Json discovery(bool export_available, bool capture_available, bool characters) {
     const auto components = take(wire::component_schemas_json());
     const Json empty = object_schema(Json::object());
-    const Json selected{
-        {"type", "array"},
-        {"uniqueItems", true},
-        {"maxItems", 7},
-        {"items",
-         {{"enum",
-           {"name", "transform", "hierarchy", "camera", "mesh_renderer", "rigid_body", "script"}}}},
-        {"default", {"name", "transform", "hierarchy"}}};
+    const Json selected{{"type", "array"},
+                        {"uniqueItems", true},
+                        {"maxItems", 9},
+                        {"items",
+                         {{"enum",
+                           {"name", "transform", "hierarchy", "camera", "mesh_renderer",
+                            "rigid_body", "script", "audio_source", "audio_listener"}}}},
+                        {"default", {"name", "transform", "hierarchy"}}};
     auto query = object_schema(
         {{"selection", {{"enum", {"all", "roots", "children"}}, {"default", "all"}}},
          {"parent_id", id_schema()},
@@ -247,7 +249,10 @@ Json discovery(bool export_available, bool capture_available, bool characters) {
           {"protocol_version", "transport", "limits", "capabilities", "methods", "components"}}},
         Json::object());
     add("schema.components", empty,
-        object_schema({{"components", {{"type", "array"}, {"minItems", 6}, {"maxItems", 6}}}},
+        object_schema({{"components",
+                        {{"type", "array"},
+                         {"minItems", components.size()},
+                         {"maxItems", components.size()}}}},
                       {"components"}),
         Json::object());
     add("project.open",

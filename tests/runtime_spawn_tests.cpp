@@ -59,12 +59,14 @@ RuntimePrefab prefab(bool child = true) {
     root.rigid_body = RigidBody{};
     root.rigid_body->motion = BodyMotion::dynamic_body;
     root.script = Script{"scripts/spawned.lua", true};
+    root.audio_source = AudioSource{id<AssetId>(21), 0.25, true};
     RuntimePrefab result{id<AssetId>(20), root.id, {}};
     if (child) {
         PreparedEntity visual{id<AuthoredEntityId>(11), root.id};
         visual.name = {"visual"};
         visual.transform.translation.x = 2;
         visual.camera = Camera{};
+        visual.audio_listener = AudioListener{false};
         visual.script = Script{"scripts/visual.lua", true};
         result.entities.push_back(std::move(visual));
     }
@@ -155,6 +157,9 @@ TEST_CASE("runtime prefab values validate a complete bounded local hierarchy",
     SECTION("invalid source") {
         value.entities.front().script->source = "../escape.lua";
     }
+    SECTION("invalid audio attenuation") {
+        value.entities.back().audio_source->max_distance = 0.0;
+    }
     SECTION("invalid transform") {
         value.entities.front().transform.translation.x = std::numeric_limits<double>::infinity();
     }
@@ -239,10 +244,12 @@ TEST_CASE("runtime spawn defers publication and initializes complete independent
         const auto state = take(f.scene->entity_state(root));
         CHECK_FALSE(state.parent);
         CHECK(state.reference.authority == region().authority);
+        CHECK(state.audio_source == AudioSource{id<AssetId>(21), 0.25, true});
         REQUIRE(state.children.size() == 1);
         const auto child = take(f.scene->entity_state(state.children.front()));
         CHECK(child.parent == root);
         CHECK(child.name == Name{"visual"});
+        CHECK(child.audio_listener == AudioListener{false});
         CHECK(child.local_transform.translation.x == 2);
         CHECK(child.world_matrix[3][0] == state.local_transform.translation.x + 2);
         CHECK(std::holds_alternative<WorldEntityId>(child.reference.identity));

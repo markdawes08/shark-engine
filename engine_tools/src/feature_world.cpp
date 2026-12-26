@@ -229,6 +229,30 @@ void components(SceneRunContext& context) {
     require(context, !state(*scripted, root()).script, "Script undo did not restore absence",
             root());
 
+    const AudioSource source{id<AssetId>('d'), .75, true, true, 2, 32, true, true};
+    const AudioListener listener{true};
+    AuthoringBatch audio{
+        id<AuthoringBatchId>('3'),
+        {SetAudioSourceCommand{leaf(), source}, SetAudioListenerCommand{root(), listener}}};
+    require(context, take(take(scripted->execute(audio, revision(*scripted))).outcome).changed,
+            "Audio source and listener batch did not commit");
+    auto audio_expected = expected_scene();
+    audio_expected.entities[0].audio_listener = listener;
+    audio_expected.entities[2].audio_source = source;
+    const auto observed = take(scripted->capture()).scene;
+    const auto audio_prepared = take(decode_prepared_scene(take(prepare_scene(*scripted))));
+    require(context,
+            observed == audio_expected &&
+                take(decode_scene_document(take(encode_scene_document(observed)))).document ==
+                    audio_expected &&
+                audio_prepared.entities[0].audio_listener == listener &&
+                audio_prepared.entities[2].audio_source == source,
+            "Source or prepared scene lost audio settings");
+    history = take(scripted->history());
+    take(take(scripted->undo(history.next_undo->ticket, revision(*scripted))).outcome);
+    require(context, take(scripted->capture()).scene == expected_scene(),
+            "Audio component undo did not restore absence");
+
     // Exercise the actual Lua lifecycle and every 19c API on a separate
     // authoritative Scene. Expected names, coordinates and event order are
     // specified here independently of the scripting implementation.
@@ -498,7 +522,7 @@ void render_components(SceneRunContext& context, const fs::path& parent) {
     const auto before = take(owner.capture());
     const auto schemas = component_schemas();
     require(context,
-            schemas.size() == 6 && schemas[2].stable_id == "shark.camera" &&
+            schemas.size() == 8 && schemas[2].stable_id == "shark.camera" &&
                 schemas[3].stable_id == "shark.mesh_renderer" && !schemas[2].required &&
                 schemas[2].removable && !schemas[3].required && schemas[3].removable,
             "Optional render component discovery differs from the authored catalog");

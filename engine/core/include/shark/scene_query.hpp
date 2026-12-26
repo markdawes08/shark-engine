@@ -1,5 +1,6 @@
 #pragma once
 
+#include "shark/audio_components.hpp"
 #include "shark/name.hpp"
 #include "shark/physics_components.hpp"
 #include "shark/render_components.hpp"
@@ -37,6 +38,8 @@ struct SceneQueryFields {
     bool mesh_renderer{false};
     bool rigid_body{false};
     bool script{false};
+    bool audio_source{false};
+    bool audio_listener{false};
     bool operator==(const SceneQueryFields&) const = default;
 };
 
@@ -73,6 +76,8 @@ struct SceneInspectedEntity {
     std::optional<MeshRenderer> mesh_renderer{};
     std::optional<RigidBody> rigid_body{};
     std::optional<Script> script{};
+    std::optional<AudioSource> audio_source{};
+    std::optional<AudioListener> audio_listener{};
 };
 
 class Scene;

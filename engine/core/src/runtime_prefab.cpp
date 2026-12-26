@@ -102,9 +102,14 @@ Result<RuntimePrefab> validate_runtime_prefab(const RuntimePrefab& prefab) {
                 }
                 if (entity.script)
                     static_cast<void>(take(validate_script(*entity.script)));
+                if (entity.audio_source)
+                    static_cast<void>(take(validate_audio_source(*entity.audio_source)));
+                if (entity.audio_listener)
+                    static_cast<void>(take(validate_audio_listener(*entity.audio_listener)));
                 result.entities.push_back({entity.id, entity.parent, entity.name, transform,
                                            entity.camera, entity.mesh_renderer, entity.rigid_body,
-                                           entity.script});
+                                           entity.script, entity.audio_source,
+                                           entity.audio_listener});
             } catch (Failure& failure) {
                 failure.error.context.entity_id = entity.id.value().to_string();
                 failure.error.context.path = "/entities/" + std::to_string(index);

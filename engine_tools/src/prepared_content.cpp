@@ -33,6 +33,12 @@ bool reserved(AssetId asset) {
     return asset == builtin_cube_asset_id() || asset == builtin_plane_asset_id();
 }
 
+PreparedEntity prepare_entity(const SourceEntity& entity) {
+    return {entity.id,           entity.parent,        entity.name,       entity.transform,
+            entity.camera,       entity.mesh_renderer, entity.rigid_body, entity.script,
+            entity.audio_source, entity.audio_listener};
+}
+
 } // namespace
 
 Result<RuntimePrefab> prepare_runtime_prefab(const PrefabDocument& prefab) {
@@ -45,9 +51,7 @@ Result<RuntimePrefab> prepare_runtime_prefab(const PrefabDocument& prefab) {
         RuntimePrefab prepared{source.asset, source.root, {}};
         prepared.entities.reserve(source.entities.size());
         for (const auto& entity : source.entities)
-            prepared.entities.push_back({entity.id, entity.parent, entity.name, entity.transform,
-                                         entity.camera, entity.mesh_renderer, entity.rigid_body,
-                                         entity.script});
+            prepared.entities.push_back(prepare_entity(entity));
         auto result = validate_runtime_prefab(prepared);
         if (!result)
             return contextualize(std::move(result).error(), operation, prefab.asset);
@@ -159,11 +163,8 @@ Result<std::vector<std::byte>> prepare_scene(const AuthoredScene& owner,
         const auto& source = captured.value().scene;
         PreparedScene prepared{source.scene, source.world_origin, {}};
         prepared.entities.reserve(source.entities.size());
-        for (const auto& entity : source.entities) {
-            prepared.entities.push_back({entity.id, entity.parent, entity.name, entity.transform,
-                                         entity.camera, entity.mesh_renderer, entity.rigid_body,
-                                         entity.script});
-        }
+        for (const auto& entity : source.entities)
+            prepared.entities.push_back(prepare_entity(entity));
         auto encoded = encode_prepared_scene(prepared);
         if (!encoded)
             return contextualize(std::move(encoded).error(), operation);

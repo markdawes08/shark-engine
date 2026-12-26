@@ -88,11 +88,15 @@ shark::EntitySeed seed() {
 TEST_CASE("schema catalog publishes stable required component and typed property identities",
           "[schema]") {
     const auto catalog = shark::component_schemas();
-    REQUIRE(catalog.size() == 6);
+    REQUIRE(catalog.size() == 8);
     CHECK(catalog[4].stable_id == "shark.rigid_body");
     CHECK(catalog[4].properties.size() == 11);
     CHECK(catalog[5].stable_id == "shark.script");
     CHECK(catalog[5].properties.size() == 2);
+    CHECK(catalog[6].stable_id == "shark.audio_source");
+    CHECK(catalog[6].properties.size() == 8);
+    CHECK(catalog[7].stable_id == "shark.audio_listener");
+    CHECK(catalog[7].properties.size() == 1);
     CHECK(catalog[0].id == ComponentSchemaId::name);
     CHECK(catalog[0].stable_id == "shark.name");
     CHECK(catalog[0].display_name == "Name");
@@ -205,16 +209,18 @@ TEST_CASE("schema metadata and defaults are owned copies isolated from later dis
 
 TEST_CASE("schema lookups and validation reject unknown identities versions and value types",
           "[schema]") {
-    for (const auto unknown : std::array{0U, 7U, std::numeric_limits<std::uint32_t>::max()}) {
+    for (const auto unknown : std::array{0U, 9U, std::numeric_limits<std::uint32_t>::max()}) {
         const auto id = static_cast<ComponentSchemaId>(unknown);
         schema_failure(shark::component_schema(id), "schema.lookup");
         schema_failure(shark::property_schema(id, PropertyId::name_value), "schema.property");
         schema_failure(shark::validate_component(id, 1, shark::Name{}), "schema.validate");
     }
     for (const auto version : std::array{0U, 2U, std::numeric_limits<std::uint32_t>::max()}) {
-        for (const auto id : std::array{ComponentSchemaId::name, ComponentSchemaId::transform,
-                                        ComponentSchemaId::camera, ComponentSchemaId::mesh_renderer,
-                                        ComponentSchemaId::rigid_body, ComponentSchemaId::script}) {
+        for (const auto id :
+             std::array{ComponentSchemaId::name, ComponentSchemaId::transform,
+                        ComponentSchemaId::camera, ComponentSchemaId::mesh_renderer,
+                        ComponentSchemaId::rigid_body, ComponentSchemaId::script,
+                        ComponentSchemaId::audio_source, ComponentSchemaId::audio_listener}) {
             const auto lookup = shark::component_schema(id, version);
             schema_failure(lookup, "schema.lookup");
             CHECK(lookup.error().message.find("supported version is 1") != std::string::npos);
@@ -585,4 +591,105 @@ TEST_CASE("script deferred queue is bounded and replica metadata stays inert", "
     REQUIRE(replica_entity);
     CHECK(replica.value()->entity_state(replica_entity.value()).value().script ==
           replica_seed.script);
+}
+
+TEST_CASE("Audio schemas require a clip and validate finite gain and ordered distances",
+          "[schema]") {
+    const auto source = ComponentSchemaId::audio_source;
+    const auto listener = ComponentSchemaId::audio_listener;
+    const auto clip = property(source, PropertyId::audio_source_clip);
+    CHECK(clip.type == shark::PropertyType::asset_id);
+    CHECK(std::holds_alternative<std::monostate>(clip.default_value));
+    CHECK(std::get<shark::AssetIdConstraints>(clip.constraints) ==
+          shark::AssetIdConstraints{true, true});
+    const auto min = property(source, PropertyId::audio_source_min_distance);
+    const auto max = property(source, PropertyId::audio_source_max_distance);
+    CHECK(min.unit == shark::PropertyUnit::meters);
+    CHECK(max.unit == shark::PropertyUnit::meters);
+    CHECK(std::get<shark::ScalarConstraints>(max.constraints) ==
+          shark::ScalarConstraints{0, 1000000, false, true, true});
+    const shark::AudioSource initial{
+        shark::AssetId{fixed_id("00000000-0000-4000-8000-000000000003")}};
+    CHECK(std::get<double>(min.default_value) == initial.min_distance);
+    CHECK(std::get<double>(max.default_value) == initial.max_distance);
+    CHECK(std::get<bool>(property(listener, PropertyId::audio_listener_enabled).default_value));
+    CHECK(shark::validate_component(listener, 1, shark::AudioListener{false}));
+    CHECK_FALSE(shark::validate_component(listener, 1, initial));
+    CHECK_FALSE(shark::validate_component(source, 1, shark::AudioListener{}));
+
+    const auto inf = std::numeric_limits<double>::infinity();
+    const auto nan = std::numeric_limits<double>::quiet_NaN();
+    const auto valid = [&](double volume, double near_distance, double far_distance) {
+        auto value = initial;
+        value.volume = volume;
+        value.min_distance = near_distance;
+        value.max_distance = far_distance;
+        return shark::validate_component(source, 1, value).has_value();
+    };
+    CHECK(valid(0, 0, 1000000));
+    CHECK(valid(1, 1, 2));
+    CHECK_FALSE(valid(-.1, 0, 1));
+    CHECK_FALSE(valid(1.1, 0, 1));
+    CHECK_FALSE(valid(nan, 0, 1));
+    CHECK_FALSE(valid(1, -1, 1));
+    CHECK_FALSE(valid(1, 2, 2));
+    CHECK_FALSE(valid(1, 3, 2));
+    CHECK_FALSE(valid(1, nan, 1));
+    CHECK_FALSE(valid(1, 0, inf));
+    CHECK_FALSE(valid(1, 0, 1000001));
+}
+
+TEST_CASE("Audio values survive scene copies and delayed removal respects revision and capacity",
+          "[schema]") {
+    auto created = shark::Scene::create(
+        shark::AuthoredSceneScope{shark::SceneId{fixed_id("00000000-0000-4000-8000-000000000001")}},
+        {.max_pending_mutations = 2});
+    REQUIRE(created);
+    auto owner = std::move(created).value();
+    auto initial = seed();
+    initial.audio_source = shark::AudioSource{
+        shark::AssetId{fixed_id("00000000-0000-4000-8000-000000000003")}, .75, true};
+    initial.audio_listener = shark::AudioListener{false};
+    auto invalid = initial;
+    invalid.audio_source->max_distance = 0;
+    CHECK_FALSE(owner->create_entity(invalid));
+    CHECK_FALSE(owner->defer_create(invalid));
+    const auto entity = owner->create_entity(initial);
+    REQUIRE(entity);
+    const auto handle = entity.value();
+    const auto omitted = owner->inspect_entity(handle, {});
+    REQUIRE(omitted);
+    CHECK_FALSE(omitted.value().entities().front().audio_source);
+    CHECK_FALSE(omitted.value().entities().front().audio_listener);
+    const auto base = omitted.value().revision();
+    CHECK(owner->set_audio_source(handle, initial.audio_source));
+    CHECK(owner->set_audio_listener(handle, initial.audio_listener));
+    CHECK_FALSE(owner->set_audio_source(handle, invalid.audio_source));
+    CHECK_FALSE(owner->defer_set_audio_source(handle, invalid.audio_source));
+    auto candidate = shark::scene_detail::SceneEditAccess::prepare(*owner, base);
+    REQUIRE(candidate);
+    const auto copied = candidate.value()->entity_state(handle);
+    REQUIRE(copied);
+    CHECK(copied.value().audio_source == initial.audio_source);
+    CHECK(copied.value().audio_listener == initial.audio_listener);
+    REQUIRE(candidate.value()->set_audio_listener(handle, shark::AudioListener{}));
+    REQUIRE(shark::scene_detail::SceneEditAccess::commit(*owner, *candidate.value(), base));
+    const auto page = owner->inspect_entity(handle, {.audio_source = true, .audio_listener = true});
+    REQUIRE(page);
+    REQUIRE(owner->defer_set_audio_source(handle, std::nullopt));
+    REQUIRE(owner->defer_set_audio_listener(handle, std::nullopt));
+    CHECK_FALSE(owner->defer_set_audio_listener(handle, initial.audio_listener));
+    CHECK_FALSE(owner->set_audio_source(handle, std::nullopt));
+    const auto applied = owner->apply_deferred();
+    REQUIRE(applied);
+    CHECK(applied.value().revision_after == base.revision + 3);
+    const auto removed = owner->entity_state(handle);
+    REQUIRE(removed);
+    CHECK_FALSE(removed.value().audio_source);
+    CHECK_FALSE(removed.value().audio_listener);
+    REQUIRE(owner->destroy_entity(handle));
+    CHECK_FALSE(owner->set_audio_listener(handle, initial.audio_listener));
+    CHECK_FALSE(owner->defer_set_audio_source(handle, initial.audio_source));
+    CHECK(page.value().entities().front().audio_source == initial.audio_source);
+    CHECK(page.value().entities().front().audio_listener == shark::AudioListener{});
 }

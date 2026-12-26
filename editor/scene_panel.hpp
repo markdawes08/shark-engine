@@ -48,6 +48,8 @@ struct InspectorValues {
     std::optional<MeshRenderer> mesh_renderer;
     std::optional<RigidBody> rigid_body{};
     std::optional<Script> script{};
+    std::optional<AudioSource> audio_source{};
+    std::optional<AudioListener> audio_listener{};
 };
 
 struct TransformObservation {

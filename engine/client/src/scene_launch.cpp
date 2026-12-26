@@ -2,6 +2,7 @@
 #include <shark/client/runtime_play.hpp>
 #include <shark/client/scene_launch.hpp>
 
+#include "scene_references.hpp"
 #include "shader_path.hpp"
 #include "window_loop.hpp"
 
@@ -129,38 +130,6 @@ struct SceneCandidate {
     }
 };
 
-// Loose scene files have no declared client closure. Check all pages before
-// device creation or installation of an F5 replacement.
-Result<void> require_unscripted_scene(const Scene& scene) {
-    auto stats = scene.stats();
-    if (!stats)
-        return stats.error();
-    SceneQueryOptions options;
-    options.fields = {false, false, false, false, false, false, true};
-    options.expected_revision = SceneRevision{stats.value().instance, stats.value().revision};
-    auto page = scene.query_entities(options);
-    while (page) {
-        for (const auto& entity : page.value().entities()) {
-            if (entity.script) {
-                std::string entity_id;
-                if (const auto* authored =
-                        std::get_if<AuthoredEntityId>(&entity.reference.identity))
-                    entity_id = authored->value().to_string();
-                return Error{ErrorCode::capability_unavailable,
-                             "Script components require a validated client package",
-                             {.operation = "client.scene.run",
-                              .path = entity.script->source,
-                              .entity_id = std::move(entity_id)}};
-            }
-        }
-        if (!page.value().next_cursor())
-            return {};
-        const auto cursor = *page.value().next_cursor();
-        page = scene.continue_query(cursor);
-    }
-    return std::move(page).error();
-}
-
 Result<SceneCandidate> load_candidate(const SceneLaunchOptions& options,
                                       const SceneCandidate* current = nullptr,
                                       const InputSnapshot& entry = {}) {
@@ -182,7 +151,9 @@ Result<SceneCandidate> load_candidate(const SceneLaunchOptions& options,
     auto loaded = load_scene_content(options.content);
     if (!loaded)
         return loaded.error();
-    if (auto supported = require_unscripted_scene(loaded.value()->scene()); !supported)
+    if (auto supported =
+            detail::validate_runtime_components(loaded.value()->scene(), detail::SceneInput::loose);
+        !supported)
         return std::move(supported).error();
     if (current)
         return SceneCandidate{

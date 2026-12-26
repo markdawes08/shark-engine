@@ -108,6 +108,38 @@ std::string extras_with_string(const std::size_t bytes) {
 
 } // namespace
 
+TEST_CASE("Audio settings retain clip identity and reject malformed component values",
+          "[source-documents]") {
+    const auto defaults = render_scene_text(
+        R"("shark.audio_source":{"schema_version":1,"clip":"00000000-0000-4000-8000-000000000024"},)"
+        R"("shark.audio_listener":{"schema_version":1})");
+    auto parsed = decode_scene_document(defaults);
+    REQUIRE(parsed);
+    auto& document = parsed.value().document;
+    auto& entity = document.entities.at(0);
+    const auto clip = id<shark::AssetId>("00000000-0000-4000-8000-000000000024");
+    CHECK(entity.audio_source == shark::AudioSource{clip, 1, false, true, 1, 50, true, false});
+    CHECK(entity.audio_listener == shark::AudioListener{true});
+    entity.audio_source = shark::AudioSource{clip, 0.5, true, false, 0.0, 120, false, true};
+    entity.audio_listener = shark::AudioListener{false};
+    const auto encoded = encode_scene_document(document);
+    REQUIRE(encoded);
+    const auto decoded = decode_scene_document(encoded.value());
+    REQUIRE(decoded);
+    CHECK(decoded.value().document == document);
+    entity.audio_source->volume = 1.1;
+    rejected(encode_scene_document(document), "source.scene.encode",
+             "/entities/0/components/shark.audio_source");
+
+    rejected_scene(render_scene_text(R"("shark.audio_source":{"schema_version":1})"));
+    rejected_scene(render_scene_text(R"("shark.audio_listener":{"schema_version":2})"));
+    rejected_scene(render_scene_text(R"("shark.audio_listener":{"schema_version":1,"enabled":1})"));
+    rejected_scene(replace_one(defaults, "00000000-0000-4000-8000-000000000024", "clip.wav"));
+    for (const auto invalid : {R"("looping":0)", R"("min_distance":50)", R"("voice":1)"}) {
+        rejected_scene(replace_one(defaults, R"("clip":)", std::string{invalid} + R"(,"clip":)"));
+    }
+}
+
 TEST_CASE("Script source component round trips and rejects invalid documents",
           "[source-documents]") {
     const auto input = render_scene_text(

@@ -53,6 +53,8 @@ struct Scene::Impl {
         std::optional<MeshRenderer> mesh_renderer;
         std::optional<RigidBody> rigid_body;
         std::optional<Script> script;
+        std::optional<AudioSource> audio_source;
+        std::optional<AudioListener> audio_listener;
     };
     struct Slot {
         entt::entity entity{entt::null};
@@ -88,8 +90,17 @@ struct Scene::Impl {
         EntityHandle handle;
         std::optional<Script> script;
     };
+    struct ChangeAudioSource {
+        EntityHandle handle;
+        std::optional<AudioSource> source;
+    };
+    struct ChangeAudioListener {
+        EntityHandle handle;
+        std::optional<AudioListener> listener;
+    };
     using Mutation = std::variant<EntitySeed, EntityHandle, Rename, ChangeTransform, ChangeParent,
-                                  ChangeCamera, ChangeMeshRenderer, ChangeRigidBody, ChangeScript>;
+                                  ChangeCamera, ChangeMeshRenderer, ChangeRigidBody, ChangeScript,
+                                  ChangeAudioSource, ChangeAudioListener>;
     struct Pending {
         SceneMutationTicket ticket;
         Mutation mutation;
@@ -257,6 +268,14 @@ struct Scene::Impl {
             if (auto checked = validate_script(*seed.script); !checked)
                 return checked.error();
         }
+        if (seed.audio_source) {
+            if (auto checked = validate_audio_source(*seed.audio_source); !checked)
+                return checked.error();
+        }
+        if (seed.audio_listener) {
+            if (auto checked = validate_audio_listener(*seed.audio_listener); !checked)
+                return checked.error();
+        }
         auto canonical = canonicalize_transform(seed.transform);
         if (!canonical) {
             return canonical.error();
@@ -382,6 +401,10 @@ struct Scene::Impl {
             result.rigid_body = entity.rigid_body;
         if (fields.script)
             result.script = entity.script;
+        if (fields.audio_source)
+            result.audio_source = entity.audio_source;
+        if (fields.audio_listener)
+            result.audio_listener = entity.audio_listener;
         return result;
     }
     Result<EntityHandle> insert(EntitySeed seed) {
@@ -418,11 +441,11 @@ struct Scene::Impl {
                 appended = true;
             }
             native = registry.create();
-            registry.emplace<Record>(native, seed.identity, seed_authority(seed),
-                                     std::move(seed.name), seed.transform, seed.parent,
-                                     std::vector<EntityHandle>{}, prepared.value().world,
-                                     prepared.value().depth, seed.camera, seed.mesh_renderer,
-                                     seed.rigid_body, std::move(seed.script));
+            registry.emplace<Record>(
+                native, seed.identity, seed_authority(seed), std::move(seed.name), seed.transform,
+                seed.parent, std::vector<EntityHandle>{}, prepared.value().world,
+                prepared.value().depth, seed.camera, seed.mesh_renderer, seed.rigid_body,
+                std::move(seed.script), seed.audio_source, seed.audio_listener);
             const EntityHandle handle{instance, static_cast<std::uint32_t>(index),
                                       slots[index].generation};
             identities.emplace(seed.identity, handle);
@@ -591,6 +614,38 @@ struct Scene::Impl {
         if (auto checked = check_revision(); !checked)
             return checked.error();
         entity.script = std::move(change.script);
+        ++revision;
+        return change.handle;
+    }
+    Result<EntityHandle> audio_source(ChangeAudioSource change) {
+        if (auto checked = checked_slot(change.handle); !checked)
+            return checked.error();
+        if (change.source) {
+            if (auto checked = validate_audio_source(*change.source); !checked)
+                return checked.error();
+        }
+        auto& entity = record(change.handle);
+        if (entity.audio_source == change.source)
+            return change.handle;
+        if (auto checked = check_revision(); !checked)
+            return checked.error();
+        entity.audio_source = change.source;
+        ++revision;
+        return change.handle;
+    }
+    Result<EntityHandle> audio_listener(ChangeAudioListener change) {
+        if (auto checked = checked_slot(change.handle); !checked)
+            return checked.error();
+        if (change.listener) {
+            if (auto checked = validate_audio_listener(*change.listener); !checked)
+                return checked.error();
+        }
+        auto& entity = record(change.handle);
+        if (entity.audio_listener == change.listener)
+            return change.handle;
+        if (auto checked = check_revision(); !checked)
+            return checked.error();
+        entity.audio_listener = change.listener;
         ++revision;
         return change.handle;
     }
@@ -840,6 +895,20 @@ Result<void> Scene::set_script(EntityHandle handle, std::optional<Script> script
                                 "scene.set-script");
 }
 
+Result<void> Scene::set_audio_source(EntityHandle handle, std::optional<AudioSource> source) {
+    if (auto checked = impl_->check_immediate(); !checked)
+        return checked;
+    return impl_->finish_change(impl_->audio_source({handle, source}), handle,
+                                "scene.set-audio-source");
+}
+
+Result<void> Scene::set_audio_listener(EntityHandle handle, std::optional<AudioListener> listener) {
+    if (auto checked = impl_->check_immediate(); !checked)
+        return checked;
+    return impl_->finish_change(impl_->audio_listener({handle, listener}), handle,
+                                "scene.set-audio-listener");
+}
+
 Result<void> Scene::reparent(EntityHandle handle, std::optional<EntityHandle> parent,
                              ReparentMode mode) {
     if (auto checked = impl_->check_immediate(); !checked) {
@@ -868,7 +937,9 @@ Result<SceneEntityState> Scene::entity_state(EntityHandle handle) const {
                                 entity.camera,
                                 entity.mesh_renderer,
                                 entity.rigid_body,
-                                entity.script};
+                                entity.script,
+                                entity.audio_source,
+                                entity.audio_listener};
     } catch (...) {
         return impl_->contextualize(
             scene_error(ErrorCode::execution_failed, "entity state copy allocation failed"), handle,
@@ -1168,6 +1239,32 @@ Result<SceneMutationTicket> Scene::defer_set_script(EntityHandle handle,
     return impl_->enqueue(Impl::ChangeScript{handle, std::move(script)});
 }
 
+Result<SceneMutationTicket> Scene::defer_set_audio_source(EntityHandle handle,
+                                                          std::optional<AudioSource> source) {
+    if (auto checked = impl_->check_live(); !checked)
+        return checked.error();
+    if (auto checked = impl_->checked_slot(handle); !checked)
+        return checked.error();
+    if (source) {
+        if (auto checked = validate_audio_source(*source); !checked)
+            return impl_->contextualize(checked.error(), handle, "scene.defer-set-audio-source");
+    }
+    return impl_->enqueue(Impl::ChangeAudioSource{handle, source});
+}
+
+Result<SceneMutationTicket> Scene::defer_set_audio_listener(EntityHandle handle,
+                                                            std::optional<AudioListener> listener) {
+    if (auto checked = impl_->check_live(); !checked)
+        return checked.error();
+    if (auto checked = impl_->checked_slot(handle); !checked)
+        return checked.error();
+    if (listener) {
+        if (auto checked = validate_audio_listener(*listener); !checked)
+            return impl_->contextualize(checked.error(), handle, "scene.defer-set-audio-listener");
+    }
+    return impl_->enqueue(Impl::ChangeAudioListener{handle, listener});
+}
+
 Result<SceneMutationTicket>
 Scene::defer_reparent(EntityHandle handle, std::optional<EntityHandle> parent, ReparentMode mode) {
     if (auto checked = impl_->check_live(); !checked) {
@@ -1227,6 +1324,12 @@ Result<SceneMutationReport> Scene::apply_deferred() {
                         } else if constexpr (std::is_same_v<Type, Impl::ChangeScript>) {
                             return {pending.ticket, SceneMutationKind::set_script,
                                     impl_->script(mutation)};
+                        } else if constexpr (std::is_same_v<Type, Impl::ChangeAudioSource>) {
+                            return {pending.ticket, SceneMutationKind::set_audio_source,
+                                    impl_->audio_source(mutation)};
+                        } else if constexpr (std::is_same_v<Type, Impl::ChangeAudioListener>) {
+                            return {pending.ticket, SceneMutationKind::set_audio_listener,
+                                    impl_->audio_listener(mutation)};
                         } else {
                             return {pending.ticket, SceneMutationKind::reparent,
                                     impl_->reparent(mutation)};
@@ -1469,7 +1572,8 @@ Result<void> ScenePhysicsAccess::check_destroy_static_mesh_proxy(const Scene& sc
     const auto& value = scene.impl_->record(entity.handle);
     if (!std::holds_alternative<RegionSceneScope>(scene.impl_->scope) || value.parent ||
         !value.children.empty() || value.rigid_body || value.script || value.mesh_renderer ||
-        value.camera || value.transform != Transform{})
+        value.camera || value.audio_source || value.audio_listener ||
+        value.transform != Transform{})
         return scene_error(ErrorCode::conflict, "Static world proxy identity or contents changed");
     return scene.impl_->check_revision();
 }

@@ -7,14 +7,14 @@
 namespace shark {
 namespace {
 
-const std::array<ComponentSchema, 6>& catalog() {
+const std::array<ComponentSchema, 8>& catalog() {
     constexpr auto minimum = std::numeric_limits<double>::lowest();
     constexpr auto maximum = std::numeric_limits<double>::max();
     constexpr auto writable = PropertyMutability::scene_owner_write;
     const Transform defaults;
     const Camera camera;
     const RigidBody body;
-    static const std::array<ComponentSchema, 6> schemas{
+    static const std::array<ComponentSchema, 8> schemas{
         ComponentSchema{ComponentSchemaId::name,
                         "shark.name",
                         "Name",
@@ -137,6 +137,41 @@ const std::array<ComponentSchema, 6>& catalog() {
               TextConstraints{script_minimum_source_path_bytes, script_maximum_source_path_bytes,
                               true, true, false, false}},
              {PropertyId::script_enabled, "enabled", "Enabled", PropertyType::boolean,
+              PropertyUnit::none, writable, true, BooleanConstraints{}}}},
+        ComponentSchema{
+            ComponentSchemaId::audio_source,
+            "shark.audio_source",
+            "AudioSource",
+            component_schema_version,
+            false,
+            true,
+            {{PropertyId::audio_source_clip, "clip", "Clip", PropertyType::asset_id,
+              PropertyUnit::none, writable, std::monostate{}, AssetIdConstraints{true, true}},
+             {PropertyId::audio_source_volume, "volume", "Volume", PropertyType::float64,
+              PropertyUnit::dimensionless, writable, 1.0,
+              ScalarConstraints{0, 1, true, true, true}},
+             {PropertyId::audio_source_looping, "looping", "Looping", PropertyType::boolean,
+              PropertyUnit::none, writable, false, BooleanConstraints{}},
+             {PropertyId::audio_source_spatial, "spatial", "Spatial", PropertyType::boolean,
+              PropertyUnit::none, writable, true, BooleanConstraints{}},
+             {PropertyId::audio_source_min_distance, "min_distance", "Minimum distance",
+              PropertyType::float64, PropertyUnit::meters, writable, 1.0,
+              ScalarConstraints{0, audio_source_maximum_distance, true, false, true}},
+             {PropertyId::audio_source_max_distance, "max_distance", "Maximum distance",
+              PropertyType::float64, PropertyUnit::meters, writable, 50.0,
+              ScalarConstraints{0, audio_source_maximum_distance, false, true, true}},
+             {PropertyId::audio_source_enabled, "enabled", "Enabled", PropertyType::boolean,
+              PropertyUnit::none, writable, true, BooleanConstraints{}},
+             {PropertyId::audio_source_play_on_start, "play_on_start", "Play on start",
+              PropertyType::boolean, PropertyUnit::none, writable, false, BooleanConstraints{}}}},
+        ComponentSchema{
+            ComponentSchemaId::audio_listener,
+            "shark.audio_listener",
+            "AudioListener",
+            component_schema_version,
+            false,
+            true,
+            {{PropertyId::audio_listener_enabled, "enabled", "Enabled", PropertyType::boolean,
               PropertyUnit::none, writable, true, BooleanConstraints{}}}}};
     return schemas;
 }
@@ -166,6 +201,12 @@ Result<std::size_t> schema_index(const ComponentSchemaId id, const std::uint32_t
     case ComponentSchemaId::script:
         index = 5;
         break;
+    case ComponentSchemaId::audio_source:
+        index = 6;
+        break;
+    case ComponentSchemaId::audio_listener:
+        index = 7;
+        break;
     default:
         return schema_error(operation, "Unknown component schema ID");
     }
@@ -178,7 +219,7 @@ Result<std::size_t> schema_index(const ComponentSchemaId id, const std::uint32_t
 
 } // namespace
 
-std::array<ComponentSchema, 6> component_schemas() {
+std::array<ComponentSchema, 8> component_schemas() {
     return catalog();
 }
 
@@ -259,6 +300,24 @@ Result<ComponentValue> validate_component(const ComponentSchemaId id, const std:
             return schema_error("schema.validate", "Script schema requires a Script value");
         auto valid = validate_script(*script);
         if (!valid)
+            return valid.error();
+        return value;
+    }
+    if (id == ComponentSchemaId::audio_source) {
+        const auto* source = std::get_if<AudioSource>(&value);
+        if (!source)
+            return schema_error("schema.validate",
+                                "AudioSource schema requires an AudioSource value");
+        if (auto valid = validate_audio_source(*source); !valid)
+            return valid.error();
+        return value;
+    }
+    if (id == ComponentSchemaId::audio_listener) {
+        const auto* listener = std::get_if<AudioListener>(&value);
+        if (!listener)
+            return schema_error("schema.validate",
+                                "AudioListener schema requires an AudioListener value");
+        if (auto valid = validate_audio_listener(*listener); !valid)
             return valid.error();
         return value;
     }

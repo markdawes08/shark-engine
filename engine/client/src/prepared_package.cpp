@@ -3,6 +3,7 @@
 #include <shark/project_path.hpp>
 
 #include "executable_path.hpp"
+#include "scene_references.hpp"
 #include "shader_path.hpp"
 
 #include <fstream>
@@ -93,6 +94,7 @@ Result<LoadedPreparedPackage> load_prepared_package(const std::filesystem::path&
             (loaded->world_origin() && loaded->world_origin()->world != startup.world))
             fail(ErrorCode::invalid_configuration,
                  "Package scene, world or camera differs from startup identity");
+        take(detail::validate_runtime_components(loaded->scene(), detail::SceneInput::package));
         std::vector<PreparedScript> scripts;
         if (startup.scripts) {
             const auto bytes = read_relative(prepared_startup_scripts_path,

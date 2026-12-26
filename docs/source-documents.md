@@ -52,11 +52,13 @@ default. Arrays retain their input order; JSON object key order is not semantic.
 | Project scene entry | `scene_id`, `path` | None |
 | Scene | `format`, `schema_version`, `project_id`, `scene_id`, `entities` | `world_origin`, `extras` |
 | Scene entity | `entity_id`, `components` | `parent`, `extras` |
-| Components | `shark.name`, `shark.transform` | `shark.camera`, `shark.mesh_renderer`, `shark.rigid_body`, `shark.script` |
+| Components | `shark.name`, `shark.transform` | `shark.camera`, `shark.mesh_renderer`, `shark.rigid_body`, `shark.script`, `shark.audio_source`, `shark.audio_listener` |
 | Name | `schema_version` (1) | `value` (default `Entity`) |
 | Transform | `schema_version` (1) | `translation`, `rotation`, `scale` (Core defaults) |
 | Camera | `schema_version` (1) | `projection`, `vertical_fov_radians`, `orthographic_height`, `near_clip`, `far_clip` |
 | MeshRenderer | `schema_version` (1), `asset_id` | `mesh_index` (default 0), `visible` (default true) |
+| AudioSource | `schema_version` (1), `clip` | `volume`, `looping`, `spatial`, `min_distance`, `max_distance`, `enabled`, `play_on_start` per [scene audio](scene-audio.md) |
+| AudioListener | `schema_version` (1) | `enabled` (default true) |
 | Script | `schema_version` (1), `source` | `enabled` (default true) |
 | World origin | `world_id`, `cell`, `offset` | None |
 

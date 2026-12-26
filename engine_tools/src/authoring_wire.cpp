@@ -109,8 +109,8 @@ SceneQueryFields fields(const Json& params) {
     if (found == params.end()) {
         return {};
     }
-    if (!found->is_array() || found->size() > 7) {
-        fail("/params/fields", "Expected at most seven distinct field names");
+    if (!found->is_array() || found->size() > 9) {
+        fail("/params/fields", "Expected at most nine distinct field names");
     }
     SceneQueryFields result{false, false, false, false, false};
     for (const auto& item : *found) {
@@ -130,6 +130,10 @@ SceneQueryFields fields(const Json& params) {
             selected = &result.rigid_body;
         } else if (key == "script") {
             selected = &result.script;
+        } else if (key == "audio_source") {
+            selected = &result.audio_source;
+        } else if (key == "audio_listener") {
+            selected = &result.audio_listener;
         } else {
             fail("/params/fields", "Unknown scene field name");
         }
@@ -369,6 +373,56 @@ Json script_json(const Script& value) {
     return {{"source", value.source}, {"enabled", value.enabled}};
 }
 
+void optional_flag(const Json& object, const char* key, bool& target, std::string_view path) {
+    if (const auto found = object.find(key); found != object.end()) {
+        if (!found->is_boolean())
+            fail(std::string(path) + "/" + key, "Expected a boolean");
+        target = found->get<bool>();
+    }
+}
+
+std::optional<AudioSource> audio_source(const Json& value, std::string_view path) {
+    if (value.is_null())
+        return std::nullopt;
+    object(value,
+           {"clip", "volume", "looping", "spatial", "min_distance", "max_distance", "enabled",
+            "play_on_start"},
+           path);
+    const auto clip_path = std::string(path) + "/clip";
+    AudioSource result{AssetId{
+        checked(StableId::parse(text(required(value, "clip", path), clip_path)), clip_path)}};
+    for (const auto& [key, target] : {std::pair{"volume", &result.volume},
+                                      {"min_distance", &result.min_distance},
+                                      {"max_distance", &result.max_distance}})
+        if (value.contains(key))
+            *target = scalar(value.at(key), std::string(path) + "/" + key);
+    optional_flag(value, "looping", result.looping, path);
+    optional_flag(value, "spatial", result.spatial, path);
+    optional_flag(value, "enabled", result.enabled, path);
+    optional_flag(value, "play_on_start", result.play_on_start, path);
+    return result;
+}
+
+std::optional<AudioListener> audio_listener(const Json& value, std::string_view path) {
+    if (value.is_null())
+        return std::nullopt;
+    object(value, {"enabled"}, path);
+    AudioListener result;
+    optional_flag(value, "enabled", result.enabled, path);
+    return result;
+}
+
+Json audio_source_json(const AudioSource& value) {
+    return {{"clip", value.clip.value().to_string()},
+            {"volume", value.volume},
+            {"looping", value.looping},
+            {"spatial", value.spatial},
+            {"min_distance", value.min_distance},
+            {"max_distance", value.max_distance},
+            {"enabled", value.enabled},
+            {"play_on_start", value.play_on_start}};
+}
+
 Name command_name(const Json& value, std::string_view path) {
     const auto& name = text(value, path);
     if (name.size() > authoring_maximum_mutation_name_bytes) {
@@ -386,7 +440,7 @@ AuthoringCommand command(const Json& value, std::string_view path) {
     if (type == "create_entity") {
         object(value,
                {"type", "entity_id", "name", "transform", "parent_id", "camera", "mesh_renderer",
-                "rigid_body", "script"},
+                "rigid_body", "script", "audio_source", "audio_listener"},
                path);
         CreateEntityCommand result{id};
         if (value.contains("name")) {
@@ -409,6 +463,12 @@ AuthoringCommand command(const Json& value, std::string_view path) {
             result.rigid_body = rigid_body(value["rigid_body"], std::string(path) + "/rigid_body");
         if (value.contains("script"))
             result.script = script(value["script"], std::string(path) + "/script");
+        if (value.contains("audio_source"))
+            result.audio_source =
+                audio_source(value["audio_source"], std::string(path) + "/audio_source");
+        if (value.contains("audio_listener"))
+            result.audio_listener =
+                audio_listener(value["audio_listener"], std::string(path) + "/audio_listener");
         return result;
     }
     if (type == "delete_entity") {
@@ -444,6 +504,16 @@ AuthoringCommand command(const Json& value, std::string_view path) {
         object(value, {"type", "entity_id", "script"}, path);
         return SetScriptCommand{
             id, script(required(value, "script", path), std::string(path) + "/script")};
+    }
+    if (type == "set_audio_source") {
+        object(value, {"type", "entity_id", "audio_source"}, path);
+        return SetAudioSourceCommand{id, audio_source(required(value, "audio_source", path),
+                                                      std::string(path) + "/audio_source")};
+    }
+    if (type == "set_audio_listener") {
+        object(value, {"type", "entity_id", "audio_listener"}, path);
+        return SetAudioListenerCommand{id, audio_listener(required(value, "audio_listener", path),
+                                                          std::string(path) + "/audio_listener")};
     }
     if (type == "reparent_entity") {
         object(value, {"type", "entity_id", "parent_id", "mode"}, path);
@@ -719,6 +789,13 @@ Json entity_json(const Scene& scene, const SceneInspectedEntity& entity,
             entity.rigid_body ? rigid_body_json(*entity.rigid_body) : Json(nullptr);
     if (selected.script)
         result["script"] = entity.script ? script_json(*entity.script) : Json(nullptr);
+    if (selected.audio_source)
+        result["audio_source"] =
+            entity.audio_source ? audio_source_json(*entity.audio_source) : Json(nullptr);
+    if (selected.audio_listener)
+        result["audio_listener"] = entity.audio_listener
+                                       ? Json{{"enabled", entity.audio_listener->enabled}}
+                                       : Json(nullptr);
     return result;
 }
 
@@ -871,7 +948,9 @@ Json command_schema() {
                                      {"camera", camera},
                                      {"mesh_renderer", mesh},
                                      {"rigid_body", body_schema()},
-                                     {"script", script_schema()}},
+                                     {"script", script_schema()},
+                                     {"audio_source", audio_source_value_schema()},
+                                     {"audio_listener", audio_listener_value_schema()}},
                                     {"type", "entity_id"}));
     options.push_back(object_schema({{"type", {{"const", "delete_entity"}}}, {"entity_id", entity}},
                                     {"type", "entity_id"}));
@@ -895,6 +974,14 @@ Json command_schema() {
     options.push_back(object_schema(
         {{"type", {{"const", "set_script"}}}, {"entity_id", entity}, {"script", script_schema()}},
         {"type", "entity_id", "script"}));
+    options.push_back(object_schema({{"type", {{"const", "set_audio_source"}}},
+                                     {"entity_id", entity},
+                                     {"audio_source", audio_source_value_schema()}},
+                                    {"type", "entity_id", "audio_source"}));
+    options.push_back(object_schema({{"type", {{"const", "set_audio_listener"}}},
+                                     {"entity_id", entity},
+                                     {"audio_listener", audio_listener_value_schema()}},
+                                    {"type", "entity_id", "audio_listener"}));
     options.push_back(object_schema({{"type", {{"const", "reparent_entity"}}},
                                      {"entity_id", entity},
                                      {"parent_id", parent},
@@ -1263,6 +1350,33 @@ Json rigid_body_value_schema() {
 
 Json script_value_schema() {
     return script_schema();
+}
+
+Json audio_source_value_schema() {
+    return nullable_schema(object_schema(
+        {{"clip", id_schema()},
+         {"volume", {{"type", "number"}, {"minimum", 0}, {"maximum", 1}, {"default", 1.0}}},
+         {"looping", {{"type", "boolean"}, {"default", false}}},
+         {"spatial", {{"type", "boolean"}, {"default", true}}},
+         {"min_distance",
+          {{"type", "number"},
+           {"minimum", 0},
+           {"exclusiveMaximum", audio_source_maximum_distance},
+           {"default", 1.0}}},
+         {"max_distance",
+          {{"type", "number"},
+           {"exclusiveMinimum", 0},
+           {"maximum", audio_source_maximum_distance},
+           {"default", 50.0},
+           {"description", "Meters. Must exceed min_distance."}}},
+         {"enabled", {{"type", "boolean"}, {"default", true}}},
+         {"play_on_start", {{"type", "boolean"}, {"default", false}}}},
+        {"clip"}));
+}
+
+Json audio_listener_value_schema() {
+    return nullable_schema(
+        object_schema({{"enabled", {{"type", "boolean"}, {"default", true}}}}, Json::array()));
 }
 
 } // namespace shark::tools::authoring_wire

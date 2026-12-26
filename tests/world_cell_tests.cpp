@@ -200,6 +200,15 @@ TEST_CASE("world cell static profile rejects active content in both codec direct
         invalid.scene.entities[1].script = Script{"scripts/main.lua", enabled};
         CHECK_FALSE(encode_world_cell(invalid));
         CHECK_FALSE(decode_world_cell(independent_envelope(invalid)));
+        invalid = good;
+        invalid.scene.entities[1].audio_source = AudioSource{id<AssetId>(31)};
+        invalid.scene.entities[1].audio_source->enabled = enabled;
+        CHECK_FALSE(encode_world_cell(invalid));
+        CHECK_FALSE(decode_world_cell(independent_envelope(invalid)));
+        invalid = good;
+        invalid.scene.entities[1].audio_listener = AudioListener{enabled};
+        CHECK_FALSE(encode_world_cell(invalid));
+        CHECK_FALSE(decode_world_cell(independent_envelope(invalid)));
     }
     for (const auto motion : {BodyMotion::dynamic_body, BodyMotion::kinematic_body}) {
         invalid = good;

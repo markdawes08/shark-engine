@@ -265,6 +265,44 @@ TEST_CASE("client export captures builtin startup content without saving authori
     take(validate_client_export(candidate, *owner, *fixture.catalog, *fixture.imports));
 }
 
+TEST_CASE("Audio components survive preview but reject export before staging", "[client-export]") {
+    Fixture fixture;
+    auto owner = authored();
+    const auto entity = id<AuthoredEntityId>(100);
+    std::optional<AudioSource> source;
+    std::optional<AudioListener> listener;
+    SECTION("Disabled source") {
+        source = AudioSource{.clip = id<AssetId>(15), .enabled = false};
+        edit(*owner, SetAudioSourceCommand{entity, source});
+    }
+    SECTION("Disabled listener alone") {
+        listener = AudioListener{false};
+        edit(*owner, SetAudioListenerCommand{entity, listener});
+    }
+    const auto before = take(owner->capture());
+    const auto candidate = fixture.prepare(*owner);
+    const auto preview = load(candidate);
+    const auto state = take(preview->scene().entity_state(take(preview->scene().find(entity))));
+    CHECK(state.audio_source == source);
+    CHECK(state.audio_listener == listener);
+
+    const auto output = fixture.root.parent_path() /
+                        ("shark-rejected-audio-export-" + take(generate_stable_id()).to_string());
+    const auto project_path = path("game.sharkproject");
+    const ExportProject project{*fixture.files, project_path, before.project, *fixture.catalog};
+    const auto rejected =
+        stage_client_export(candidate, project, fixture.root, fixture.root / "missing.vert.spv",
+                            fixture.root / "missing.frag.spv", output);
+    REQUIRE_FALSE(rejected);
+    CHECK(rejected.error().code == ErrorCode::capability_unavailable);
+    CHECK(rejected.error().context.operation == "content.export.stage");
+    CHECK(rejected.error().context.entity_id == entity.value().to_string());
+    const auto clip = source ? source->clip.value().to_string() : std::string{};
+    CHECK(rejected.error().context.asset_id == clip);
+    CHECK_FALSE(fs::exists(output));
+    CHECK(take(owner->capture()).scene == before.scene);
+}
+
 TEST_CASE("scripted preview retains settings while export requires a client source closure",
           "[client-export]") {
     Fixture fixture;

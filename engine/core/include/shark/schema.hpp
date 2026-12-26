@@ -1,5 +1,6 @@
 #pragma once
 
+#include "shark/audio_components.hpp"
 #include "shark/name.hpp"
 #include "shark/physics_components.hpp"
 #include "shark/render_components.hpp"
@@ -23,7 +24,9 @@ enum class ComponentSchemaId : std::uint32_t {
     camera = 3,
     mesh_renderer = 4,
     rigid_body = 5,
-    script = 6
+    script = 6,
+    audio_source = 7,
+    audio_listener = 8
 };
 enum class PropertyId : std::uint32_t {
     name_value = 1,
@@ -51,6 +54,15 @@ enum class PropertyId : std::uint32_t {
     rigid_body_is_trigger = 23,
     script_source = 24,
     script_enabled = 25,
+    audio_source_clip = 26,
+    audio_source_volume = 27,
+    audio_source_looping = 28,
+    audio_source_spatial = 29,
+    audio_source_min_distance = 30,
+    audio_source_max_distance = 31,
+    audio_source_enabled = 32,
+    audio_source_play_on_start = 33,
+    audio_listener_enabled = 34,
 };
 inline constexpr std::uint32_t component_schema_version = 1;
 
@@ -140,7 +152,7 @@ struct BooleanConstraints {
     bool operator==(const BooleanConstraints&) const = default;
 };
 
-// monostate means the caller must supply a value (MeshRenderer's asset ID).
+// monostate means the caller must supply a value, such as an asset ID.
 using PropertyDefault = std::variant<std::string, std::array<double, 3>, std::array<double, 4>,
                                      std::uint32_t, double, AssetId, bool, std::monostate>;
 using PropertyConstraints =
@@ -172,14 +184,15 @@ struct ComponentSchema {
 
 // Fixed engine-owned catalog in stable ID/property order. Every result owns its
 // strings/defaults/metadata; editing a returned copy cannot alter the catalog.
-[[nodiscard]] std::array<ComponentSchema, 6> component_schemas();
+[[nodiscard]] std::array<ComponentSchema, 8> component_schemas();
 [[nodiscard]] Result<ComponentSchema>
 component_schema(ComponentSchemaId id, std::uint32_t version = component_schema_version);
 [[nodiscard]] Result<PropertySchema>
 property_schema(ComponentSchemaId component, PropertyId property,
                 std::uint32_t version = component_schema_version);
 
-using ComponentValue = std::variant<Name, Transform, Camera, MeshRenderer, RigidBody, Script>;
+using ComponentValue = std::variant<Name, Transform, Camera, MeshRenderer, RigidBody, Script,
+                                    AudioSource, AudioListener>;
 
 // Pure local validation returns an owned, canonical value using the same Name
 // and Transform validators as Scene. It does not validate world-matrix/hierarchy
