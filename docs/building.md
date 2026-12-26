@@ -37,7 +37,8 @@ configurations leave both OFF and never fetch native graphics or window packages
 
 24a adds [private audio dependencies](dependencies/audio.md). For offline
 builds, point `SHARK_AUDIO_ARCHIVES` at the directory of locked archives.
-Client and Tools use miniaudio for device-free playback via EngineAudio.
+CPU tools use device-free EngineAudio. Windows clients use the same mixer
+with WASAPI. The [endpoint probe](audio-output.md#check-the-endpoint) is opt-in.
 Tools also imports WAV and Ogg Vorbis. Server-only builds need neither input set.
 
 18a adds private CPU Jolt in every Core configuration. Use `SHARK_JOLT_ARCHIVE`

@@ -4,17 +4,20 @@
 
 #include <shark/client/action_bindings.hpp>
 #include <shark/client/runtime_play.hpp>
+#include <shark/play_audio.hpp>
 #include <shark/prepared_startup.hpp>
 #include <shark/tools/audio_asset.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace {
@@ -223,12 +226,30 @@ auto record_game() {
         Frame{device.capture(), 14}};
 }
 
+struct CapturedAudio final : PlayAudioOutput {
+    std::array<float, 800 * 2> last{};
+    std::size_t blocks{}, resets{}, invalid{};
+
+    void submit(std::span<const float> stereo) noexcept override {
+        if (stereo.size() == last.size())
+            std::copy(stereo.begin(), stereo.end(), last.begin());
+        else
+            ++invalid;
+        ++blocks;
+    }
+    void reset() noexcept override {
+        ++resets;
+    }
+};
+
 TEST_CASE("Lua sound controls mix the same frozen clip in Editor, Runtime and terminal",
           "[editor-physics]") {
     Scratch scratch;
     const AuthoredEntityId eye{take(generate_stable_id())}, actor{take(generate_stable_id())};
     stage_game(scratch.root, eye, actor, true);
-    auto project = take(ProjectSession::create(scratch.root / "project", "game.sharkproject"));
+    CapturedAudio editor_output, runtime_output;
+    auto project =
+        take(ProjectSession::create(scratch.root / "project", "game.sharkproject", &editor_output));
     const auto revision = project->state().revision;
     PhysicsPanel play{*project};
     const auto package = scratch.root / "package/bin" / prepared_startup_filename;
@@ -236,10 +257,12 @@ TEST_CASE("Lua sound controls mix the same frozen clip in Editor, Runtime and te
         project->refresh_asset_inventory(std::array<std::string_view, 1>{"effect.wav.sharkasset"}));
     take(play.start(eye, revision, "development", 0ns));
     take(play.pause(true, 0ns));
-    auto runtime = take(RuntimePlay::open(package));
+    auto runtime = take(RuntimePlay::open(package, &runtime_output));
     const PlayAudioStats queued{0, 1, 1, 0, 0, 0.F, true};
     CHECK(play.state().audio == queued);
     CHECK(runtime->audio() == queued);
+    CHECK(editor_output.blocks == 0);
+    CHECK(runtime_output.blocks == 0);
 
     constexpr std::array<PlayAudioStats, 7> expected{{
         {800, 1, 0, 1, 0, .25F, true},
@@ -257,9 +280,17 @@ TEST_CASE("Lua sound controls mix the same frozen clip in Editor, Runtime and te
         take(runtime->step(take(input.inject(i))));
         CHECK(play.state().audio == expected[i]);
         CHECK(runtime->audio() == expected[i]);
+        CHECK(editor_output.blocks == i + 1);
+        CHECK(runtime_output.blocks == i + 1);
+        CHECK(std::ranges::equal(editor_output.last, runtime_output.last));
+        const float peak = expected[i].peak;
+        const std::array prefix{peak, peak, -peak, -peak};
+        CHECK(std::ranges::equal(std::span{editor_output.last}.first<4>(), prefix));
     }
     take(play.stop());
     take(runtime->stop());
+    CHECK(editor_output.resets == 1);
+    CHECK(runtime_output.resets == 1);
     CHECK(play.state().audio == PlayAudioStats{});
     CHECK(runtime->audio() == PlayAudioStats{});
 
@@ -290,10 +321,15 @@ TEST_CASE("Lua sound controls mix the same frozen clip in Editor, Runtime and te
     CHECK(first.at("audio").at("peak") == .25F);
     CHECK(call(step) == first);
     CHECK(call({{"op", "status"}}).at("audio") == first.at("audio"));
+    CHECK(editor_output.blocks == expected.size() + 1);
     call({{"op", "stop"}, {"session_id", start.at("session_id")}});
+    CHECK(editor_output.resets == 2);
     CHECK(project->state().revision == revision);
     CHECK_FALSE(play.start(eye, revision, "development", 0ns));
     CHECK_FALSE(play.state().active);
+    CHECK(editor_output.blocks == expected.size() + 1);
+    CHECK(editor_output.invalid == 0);
+    CHECK(runtime_output.invalid == 0);
     auto reopened = take(RuntimePlay::open(package));
     CHECK(reopened->audio() == queued);
     take(reopened->stop());

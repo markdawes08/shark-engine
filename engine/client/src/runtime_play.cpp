@@ -16,7 +16,8 @@ RuntimePlay::RuntimePlay(LoadedPreparedPackage package, InputActions actions,
       static_scene_(std::move(package.content)), simulation_(std::move(session.simulation)),
       audio_(std::move(session.audio)) {}
 
-Result<std::unique_ptr<RuntimePlay>> RuntimePlay::open(const std::filesystem::path& file) {
+Result<std::unique_ptr<RuntimePlay>> RuntimePlay::open(const std::filesystem::path& file,
+                                                       PlayAudioOutput* output) {
     try {
         auto loaded = load_prepared_package(file);
         if (!loaded)
@@ -35,7 +36,8 @@ Result<std::unique_ptr<RuntimePlay>> RuntimePlay::open(const std::filesystem::pa
             std::optional<std::span<const PreparedAudioClip>> clips;
             if (package.startup.audio)
                 clips = package.audio;
-            auto started = start_client_simulation(std::move(package.content), sources, clips);
+            auto started =
+                start_client_simulation(std::move(package.content), sources, clips, output);
             if (!started)
                 return std::move(started).error();
             session = std::move(started).value();

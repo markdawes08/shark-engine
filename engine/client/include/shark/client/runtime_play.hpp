@@ -11,7 +11,7 @@ namespace shark::client {
 class RuntimePlay final {
   public:
     [[nodiscard]] static Result<std::unique_ptr<RuntimePlay>>
-    open(const std::filesystem::path& startup_file);
+    open(const std::filesystem::path& startup_file, PlayAudioOutput* output = nullptr);
     RuntimePlay(const RuntimePlay&) = delete;
     RuntimePlay& operator=(const RuntimePlay&) = delete;
 

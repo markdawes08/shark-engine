@@ -61,4 +61,5 @@ rejects further replies. A busy close can be retried.
 The [focused tests](../tests/client_combat_audio_tests.cpp) check exact
 samples and counts. The [seamless-world test](../tests/seamless_world_tests.cpp)
 checks a shot across region transfer with real Server workers. These tests
-render into memory. Windows output follows in [24f](roadmap/audio-plan.md).
+render into memory. A client host can submit each successful render to
+[Windows output](audio-output.md) once.

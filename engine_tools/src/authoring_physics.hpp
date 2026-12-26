@@ -11,7 +11,7 @@ namespace shark::tools {
 // Private retained preview owner. Runtime bodies never borrow the authored Scene.
 class AuthoringPhysics final {
   public:
-    AuthoringPhysics();
+    explicit AuthoringPhysics(PlayAudioOutput* audio_output);
     ~AuthoringPhysics();
     AuthoringPhysics(const AuthoringPhysics&) = delete;
     AuthoringPhysics& operator=(const AuthoringPhysics&) = delete;

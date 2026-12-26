@@ -141,6 +141,7 @@ not establish file or gameplay-wire formats.
 | [0086](0086-scene-audio.md) | Scene audio, listener selection and atomic mixer updates |
 | [0087](0087-offline-audio-play.md) | Shared offline playback, client Lua and packaged clips |
 | [0088](0088-combat-audio.md) | Local playback of committed combat outcomes across corrections and region handoffs |
+| [0089](0089-audio-output.md) | Windows audio playback, bounded delivery and endpoint recovery |
 
 The [machine-readable requirements](../coverage/requirements.json) assign
 implementation and verification ownership. A later assignment may refine an

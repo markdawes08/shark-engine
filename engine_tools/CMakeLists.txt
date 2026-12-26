@@ -9,7 +9,9 @@ add_library(EngineTools STATIC src/build_info.cpp src/source_document.cpp src/pr
     src/authoring_protocol.cpp src/authoring_physics.cpp src/authoring_prefabs.cpp src/authoring_world_cells.cpp src/authoring_wire.cpp src/authoring_assets.cpp src/authoring_asset_wire.cpp
     src/authoring_run.cpp src/authoring_execution_wire.cpp src/authoring_export.cpp src/export_content_stage.cpp)
 target_include_directories(EngineTools PUBLIC include PRIVATE "${PROJECT_SOURCE_DIR}/engine/core/src")
-target_link_libraries(EngineTools PUBLIC EngineCore PRIVATE EngineAudio nlohmann_json::nlohmann_json Shark::Cgltf Shark::StbImage SharkAudioCodecs)
+# Mixed hosts receive their single matching mixer from EngineClient.
+target_link_libraries(EngineTools PRIVATE "$<$<NOT:$<BOOL:$<TARGET_PROPERTY:SHARK_CLIENT_HOST>>>:EngineAudio>")
+target_link_libraries(EngineTools PUBLIC EngineCore PRIVATE nlohmann_json::nlohmann_json Shark::Cgltf Shark::StbImage SharkAudioCodecs)
 shark_configure_target(EngineTools)
 # The private C++ parser allocator aborts on exhaustion before cgltf's unsafe
 # partial-allocation cleanup. Permit unwinding through its C-linkage functions;
@@ -36,6 +38,7 @@ shark_classify_target(SharkAuthor authoring)
 
 if(TARGET EngineClient AND SHARK_NATIVE_GRAPHICS)
     add_executable(SharkAuthorClient src/authoring_main.cpp ../editor/authoring_capture.cpp)
+    set_property(TARGET SharkAuthorClient PROPERTY SHARK_CLIENT_HOST TRUE)
     target_link_libraries(SharkAuthorClient PRIVATE EngineTools EngineClient nlohmann_json::nlohmann_json)
     target_compile_definitions(SharkAuthorClient PRIVATE SHARK_AUTHOR_CLIENT=1)
     shark_configure_target(SharkAuthorClient)

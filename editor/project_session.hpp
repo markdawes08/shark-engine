@@ -51,8 +51,10 @@ struct CloseReceipt {
 // resolve dirty state through close before destroying this application owner.
 class ProjectSession final {
   public:
+    // Optional play output is borrowed for the lifetime of the project session.
     [[nodiscard]] static Result<std::unique_ptr<ProjectSession>>
-    create(std::filesystem::path root, std::string_view initial_project = {});
+    create(std::filesystem::path root, std::string_view initial_project = {},
+           PlayAudioOutput* audio_output = nullptr);
     ~ProjectSession();
     ProjectSession(const ProjectSession&) = delete;
     ProjectSession& operator=(const ProjectSession&) = delete;

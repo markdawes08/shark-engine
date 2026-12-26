@@ -1,4 +1,4 @@
-# Device-free client PCM and Tools source codecs have disjoint input sets.
+# Device I/O is linked only in Windows clients. Source codecs remain Tools-only.
 include_guard(GLOBAL)
 
 function(shark_setup_audio_dependencies)
@@ -58,12 +58,11 @@ function(shark_setup_audio_dependencies)
         set(SHARK_${upper}_ARCHIVE_INPUT "${archive}" CACHE INTERNAL "Verified ${name} archive" FORCE)
     endforeach()
 
-    if(SHARK_BUILD_CLIENT OR SHARK_BUILD_TOOLS)
-        add_library(SharkMiniaudio STATIC "${SHARK_MINIAUDIO_SOURCE_DIR}/miniaudio.c")
-        target_include_directories(SharkMiniaudio SYSTEM PUBLIC "${SHARK_MINIAUDIO_SOURCE_DIR}")
-        target_compile_definitions(SharkMiniaudio PUBLIC MA_NO_DECODING MA_NO_ENCODING
-            MA_NO_DEVICE_IO MA_NO_RESOURCE_MANAGER MA_NO_WAV MA_NO_FLAC MA_NO_MP3 MA_NO_GENERATION)
-        shark_audio_target(SharkMiniaudio audio)
+    if(SHARK_BUILD_TOOLS OR NOT WIN32)
+        shark_miniaudio(SharkMiniaudio audio MA_NO_DEVICE_IO)
+    endif()
+    if(WIN32 AND SHARK_BUILD_CLIENT)
+        shark_miniaudio(SharkMiniaudioWasapi client MA_ENABLE_ONLY_SPECIFIC_BACKENDS MA_ENABLE_WASAPI)
     endif()
     if(SHARK_BUILD_TOOLS)
         set(ogg "${SHARK_LIBOGG_SOURCE_DIR}")
@@ -106,6 +105,14 @@ function(shark_setup_audio_dependencies)
         endif()
         shark_audio_target(SharkAudioCodecs authoring)
     endif()
+endfunction()
+
+function(shark_miniaudio target domain)
+    add_library(${target} STATIC "${SHARK_MINIAUDIO_SOURCE_DIR}/miniaudio.c")
+    target_include_directories(${target} SYSTEM PUBLIC "${SHARK_MINIAUDIO_SOURCE_DIR}")
+    target_compile_definitions(${target} PUBLIC MA_NO_DECODING MA_NO_ENCODING MA_NO_RESOURCE_MANAGER
+        MA_NO_WAV MA_NO_FLAC MA_NO_MP3 MA_NO_GENERATION ${ARGN})
+    shark_audio_target(${target} ${domain})
 endfunction()
 
 function(shark_audio_target target domain)

@@ -12,6 +12,10 @@
 #include <string>
 #include <string_view>
 
+namespace shark {
+class PlayAudioOutput;
+}
+
 namespace shark::tools {
 
 class AuthoringCaptureProvider;
@@ -24,6 +28,8 @@ struct AuthoringProtocolOptions {
     std::filesystem::path export_tool;
     // Borrowed application provider; it must outlive the protocol owner.
     AuthoringCaptureProvider* capture{nullptr};
+    // Optional host output for play only. Must outlive the protocol owner.
+    PlayAudioOutput* audio_output{nullptr};
 };
 
 inline constexpr std::uint32_t authoring_protocol_version = 1;

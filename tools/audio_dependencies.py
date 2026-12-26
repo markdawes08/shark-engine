@@ -15,7 +15,7 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGES = {
     "miniaudio": ("mackron/miniaudio", "MIT-0", "LICENSE", ["MA_NO_DECODING", "MA_NO_ENCODING",
-                   "MA_NO_DEVICE_IO", "MA_NO_RESOURCE_MANAGER", "MA_NO_WAV", "MA_NO_FLAC",
+                   "MA_NO_RESOURCE_MANAGER", "MA_NO_WAV", "MA_NO_FLAC",
                    "MA_NO_MP3", "MA_NO_GENERATION"]),
     "dr_wav": ("mackron/dr_libs", "MIT-0", "LICENSE", ["DR_WAV_NO_STDIO"]),
     "libogg": ("xiph/ogg", "BSD-3-Clause", "COPYING", []),
@@ -34,6 +34,10 @@ def entry(name: str) -> dict:
             or not 0 < data["archive_bytes"] <= 5 * 1024 * 1024
             or data["license"] != license_id or data["license_files"] != [notice]
             or notice not in data["source_sha256"] or data["compile_definitions"] != defines
+            or (name == "miniaudio" and (
+                data["options"]["offline_definitions"] != ["MA_NO_DEVICE_IO"]
+                or data["options"]["windows_client_definitions"] != [
+                    "MA_ENABLE_ONLY_SPECIFIC_BACKENDS", "MA_ENABLE_WASAPI"]))
             or [patch["file"] for patch in data["patches"]] != (["lib/sharedbook.c"] if name == "libvorbis" else [])
             or data["transitive_dependencies"] != (["libogg"] if name == "libvorbis" else [])
             or data["options"]["upstream_cmake"] or data["options"]["linkage"] != "static"):

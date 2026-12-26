@@ -2,8 +2,8 @@
 
 A [scene source](scene-audio.md) can play automatically or respond to
 client Lua. Editor, SharkAuthor and Runtime use the same offline mixer.
-This stage renders samples into memory. [24f](roadmap/audio-plan.md)
-covers speaker output.
+Windows Editor Play and packaged Runtime also send each completed block to
+[the default playback device](audio-output.md). SharkAuthor stays silent.
 
 ## Try a sound
 

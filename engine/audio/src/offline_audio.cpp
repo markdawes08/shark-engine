@@ -14,6 +14,15 @@ static_assert(block_frames * 60 == audio_mixer_sample_rate &&
 
 class OfflineAudio {
   public:
+    PlayAudioOutput* output{};
+    bool submitted{};
+    ~OfflineAudio() {
+        // A rejected replacement may briefly share the active host. Only the
+        // session that actually submitted samples owns its output lifetime.
+        if (submitted)
+            output->reset();
+    }
+
     RenderOrigin origin;
     std::vector<SceneAudioClip> clips;
     std::unique_ptr<SceneAudio> player;
@@ -30,15 +39,15 @@ class OfflineAudio {
         PlayAudioStats next{};
         next.frames = observation->frames;
         next.peak = observation->peak;
+        std::array<float, block_frames * audio_mixer_channels> samples;
         if (advance) {
-            std::array<float, block_frames * audio_mixer_channels> output;
-            if (player->render(output) != AudioRenderStatus::ok)
+            if (player->render(samples) != AudioRenderStatus::ok)
                 return Error{ErrorCode::execution_failed,
                              "Offline audio render failed",
                              {.operation = "audio.play"}};
             next.frames += block_frames;
             next.peak = 0.F;
-            for (float sample : output)
+            for (float sample : samples)
                 next.peak = std::max(next.peak, std::abs(sample));
         }
         const auto& frame = player->frame();
@@ -67,14 +76,17 @@ class OfflineAudio {
             }
         }
         *observation = next;
+        if (advance && output) {
+            submitted = true;
+            output->submit(samples);
+        }
         return {};
     }
 };
 
-Result<ClientSimulation>
-start_client_simulation(std::unique_ptr<LoadedPreparedScene> loaded,
-                        std::span<const ScriptSourceSnapshot> scripts,
-                        std::optional<std::span<const PreparedAudioClip>> audio) {
+Result<ClientSimulation> start_client_simulation(
+    std::unique_ptr<LoadedPreparedScene> loaded, std::span<const ScriptSourceSnapshot> scripts,
+    std::optional<std::span<const PreparedAudioClip>> audio, PlayAudioOutput* output) {
     try {
         PlayAudioSink sink;
         std::shared_ptr<const PlayAudioStats> observation;
@@ -84,6 +96,7 @@ start_client_simulation(std::unique_ptr<LoadedPreparedScene> loaded,
                              "Invalid offline audio inputs",
                              {.operation = "audio.play"}};
             auto playback = std::make_shared<OfflineAudio>();
+            playback->output = output;
             playback->origin.world_anchor = loaded->world_origin();
             playback->clips.reserve(audio->size());
             for (const auto& clip : *audio) {

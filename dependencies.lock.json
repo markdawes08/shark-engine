@@ -13,14 +13,13 @@
         "license_files": [
           "LICENSE"
         ],
-        "owner_target": "EngineClient (private SharkMiniaudio)",
+        "owner_target": "EngineAudio / EngineAudioWasapi (private static miniaudio)",
         "assignment": "24",
         "patches": [],
         "transitive_dependencies": [],
         "compile_definitions": [
           "MA_NO_DECODING",
           "MA_NO_ENCODING",
-          "MA_NO_DEVICE_IO",
           "MA_NO_RESOURCE_MANAGER",
           "MA_NO_WAV",
           "MA_NO_FLAC",
@@ -30,7 +29,9 @@
         "options": {
           "upstream_cmake": false,
           "linkage": "static",
-          "include": "SYSTEM"
+          "include": "SYSTEM",
+          "offline_definitions": ["MA_NO_DEVICE_IO"],
+          "windows_client_definitions": ["MA_ENABLE_ONLY_SPECIFIC_BACKENDS", "MA_ENABLE_WASAPI"]
         },
         "source_sha256": {
           "LICENSE": "457f1b500e0adf6bc059edddfa78a2f62012e7c3bb43476c20e0bd23b25ba0eb",

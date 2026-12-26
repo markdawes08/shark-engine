@@ -1,4 +1,5 @@
 #include <shark/client/action_bindings.hpp>
+#include <shark/client/audio_output.hpp>
 #include <shark/client/runtime_play.hpp>
 #include <shark/client/scene_launch.hpp>
 
@@ -130,11 +131,11 @@ struct SceneCandidate {
     }
 };
 
-Result<SceneCandidate> load_candidate(const SceneLaunchOptions& options,
+Result<SceneCandidate> load_candidate(const SceneLaunchOptions& options, AudioOutput& audio,
                                       const SceneCandidate* current = nullptr,
                                       const InputSnapshot& entry = {}) {
     if (!options.package.empty()) {
-        auto play = RuntimePlay::open(options.package);
+        auto play = RuntimePlay::open(options.package, &audio);
         if (!play)
             return std::move(play).error();
         SceneCandidate result{{}, play.value()->startup().camera, {}, {}, std::move(play).value()};
@@ -274,7 +275,8 @@ Result<void> run_scene(std::string_view title, const SceneLaunchOptions& options
                          "inspection is portable",
                          {.operation = "client.package.run"}};
 #endif
-        auto loaded = load_candidate(options);
+        AudioOutput audio;
+        auto loaded = load_candidate(options, audio);
         if (!loaded)
             return loaded.error();
         auto active = std::move(loaded).value();
@@ -344,6 +346,8 @@ Result<void> run_scene(std::string_view title, const SceneLaunchOptions& options
                     prior_pause, manual_pause, *frame.value(), loop->next_tick(), std::cout);
                 !written)
                 return written.error();
+            if (auto error = audio.service())
+                (void)diagnostics.write(LogLevel::warning, *error);
             if (active.bindings && frame.value()->timing.executed) {
                 if (auto drained = active.drain_logs(); !drained)
                     return drained.error();
@@ -357,7 +361,7 @@ Result<void> run_scene(std::string_view title, const SceneLaunchOptions& options
                  state.framebuffer != current.extent)) {
                 std::optional<SceneCandidate> candidate;
                 if (reload) {
-                    auto replacement = load_candidate(options, &active, *entry);
+                    auto replacement = load_candidate(options, audio, &active, *entry);
                     if (replacement)
                         candidate = std::move(replacement).value();
                     else if (!diagnostics.write(LogLevel::error, replacement.error()))

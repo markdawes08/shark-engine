@@ -7,22 +7,25 @@ each input. These are the reviewed upstream notices.
 
 | Dependency | Owner | License |
 | --- | --- | --- |
-| [miniaudio 0.11.26](https://github.com/mackron/miniaudio/blob/877ea4a7c2601c7b0f2a44e83dfac42e6470fea6/LICENSE) | EngineAudio | MIT-0 |
+| [miniaudio 0.11.26](https://github.com/mackron/miniaudio/blob/877ea4a7c2601c7b0f2a44e83dfac42e6470fea6/LICENSE) | EngineAudio or EngineAudioWasapi | MIT-0 |
 | [dr_wav 0.14.6](https://github.com/mackron/dr_libs/blob/35b5c392cc15456736c440a68dbe073178bbffe0/LICENSE) | EngineTools | MIT-0 |
 | [libogg 1.3.6](https://github.com/xiph/ogg/blob/be05b13e98b048f0b5a0f5fa8ce514d56db5f822/COPYING) | EngineTools | BSD-3-Clause |
 | [libvorbis 1.3.7](https://github.com/xiph/vorbis/blob/0657aee69dec8508a0011f47f3b69d7538e9d262/COPYING) | EngineTools | BSD-3-Clause |
 
 ## Build and distribution
 
-[AudioDependencies.cmake](../../cmake/AudioDependencies.cmake) creates two
+[AudioDependencies.cmake](../../cmake/AudioDependencies.cmake) creates
 private static dependencies. Core has the engine PCM format. Server-only
 builds do not resolve any of these archives.
 
-- `SharkMiniaudio` compiles upstream `miniaudio.c` once. EngineAudio
-  and this translation unit use the same definitions. Decoding, encoding,
-  built-in file codecs, signal generators, resource manager and device I/O
-  are disabled. 24a uses an in-memory PCM buffer. Runtime packages carry
-  `licenses/miniaudio/LICENSE`.
+- Each playback binary uses one build of upstream `miniaudio.c` with matching
+  definitions on its private consumers. Both profiles disable decoding,
+  encoding, file codecs, generation and the resource manager. EngineAudio
+  uses SharkMiniaudio with `MA_NO_DEVICE_IO`. Windows clients use
+  EngineAudioWasapi and SharkMiniaudioWasapi with only WASAPI enabled.
+  Mixed EngineTools and EngineClient hosts set `SHARK_CLIENT_HOST` to take
+  the client profile. CMake rejects conflicting profiles. Runtime packages
+  carry `licenses/miniaudio/LICENSE`. See [Windows playback](../audio-output.md).
 - `SharkAudioCodecs` compiles the memory-only dr_wav implementation and
   the Xiph libogg, libvorbis and libvorbisfile sources together. libvorbis
   depends on libogg. Its separate encoder library is omitted. The libogg

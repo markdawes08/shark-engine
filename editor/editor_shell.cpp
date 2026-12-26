@@ -4,6 +4,7 @@
 #include "project_session.hpp"
 #include "workspace_panel.hpp"
 
+#include <shark/client/audio_output.hpp>
 #include <shark/client/shader_bundle.hpp>
 #include <shark/time.hpp>
 
@@ -132,6 +133,8 @@ class Shell {
     }
     void draw(const GraphicsWindowFrame& frame) {
         frame_invalidated_ = false;
+        if (auto error = audio_output_.service())
+            show_error(std::move(*error));
         const bool modal = pending_close_ || pending_draft_close_ ||
                            ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
         const bool text = ImGui::GetIO().WantTextInput;
@@ -316,7 +319,7 @@ class Shell {
         if (is_open() || (session_ && !session_->state_current()))
             return;
         try {
-            auto candidate = ProjectSession::create(native_path(root_.data()));
+            auto candidate = ProjectSession::create(native_path(root_.data()), {}, &audio_output_);
             if (!candidate) {
                 show_error(std::move(candidate).error());
                 return;
@@ -408,6 +411,7 @@ class Shell {
                   << std::flush;
     }
     EditorInputTrace input_trace_;
+    AudioOutput audio_output_;
     std::unique_ptr<ProjectSession> session_;
     std::unique_ptr<WorkspacePanel> workspace_;
     ShaderArtifact scene_vertex_;

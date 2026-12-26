@@ -128,6 +128,12 @@ class SourceDocumentDependencyTests(unittest.TestCase):
                 codec_source = "CMakeFiles/SharkAudioCodecs.dir/" in command_text
                 mixer_source = any("CMakeFiles/" + target + ".dir/" in command_text
                                     for target in ("SharkMiniaudio", "EngineAudio"))
+                native_source = any("CMakeFiles/" + target + ".dir/" in command_text
+                                    for target in ("SharkMiniaudioWasapi", "EngineAudioWasapi"))
+                self.assertEqual("MA_NO_DEVICE_IO" in command_text, mixer_source, command_text)
+                for flag in ("MA_ENABLE_ONLY_SPECIFIC_BACKENDS", "MA_ENABLE_WASAPI"):
+                    self.assertEqual(flag in command_text, native_source, command_text)
+                mixer_source |= native_source
                 self.assertEqual("miniaudio-src" in command_text, mixer_source, command_text)
                 self.assertEqual("MA_NO_DECODING" in command_text, mixer_source, command_text)
                 for dependency in ("dr_wav-src", "libogg-src", "libvorbis-src", "DR_WAV_NO_STDIO"):

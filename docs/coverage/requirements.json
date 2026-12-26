@@ -577,7 +577,7 @@
       "planned_fixture": "FeatureWorld/AudioSpatial, FeatureWorld/ScriptAudio, OfflineAudioMix, AudioVoiceLifetime and RealAudioDevice platform fixtures; offline success does not establish hardware playback.",
       "verification": {
         "status": "NOT_RUN",
-        "reason": "24a through 24e cover import, PCM, mixing, spatial components, Lua controls, shared offline play, referenced clip packages and replicated combat sounds. Endpoint output and audible FeatureWorld playback remain open under docs/roadmap/audio-plan.md. Native interaction is deferred under BL-24C-UI-01 and BL-24D-UI-01."
+        "reason": "24a through 24f cover import, mixing, spatial components, Lua, packaged clips, replicated combat sounds and Windows output. Endpoint callbacks and simulated recovery passed. The listener did not hear the repeat tone (BL-24F-AUDIO-01). Audible checks are paused and FeatureWorld examples remain open under docs/roadmap/audio-plan.md. Native interaction is deferred under BL-24C-UI-01 and BL-24D-UI-01."
       }
     },
     {
@@ -1012,6 +1012,17 @@
   ],
   "implemented_surface": {
     "features": [
+      {
+        "id": "audio.windows-output",
+        "name": "Windows playback of committed stereo blocks and recovery of the default endpoint",
+        "requirement_ids": ["REQ-24"],
+        "test_ids": ["shark.client.audio-output", "shark.editor.physics", "shark.boundary"],
+        "test_sources": ["tests/client_audio_output_tests.cpp", "tests/runtime_play_parity_tests.cpp", "cmake/CheckRuntimeBoundary.cmake"],
+        "fixtures": ["engine/client/include/shark/client/audio_output.hpp", "engine/client/src/audio_output.cpp", "engine/client/src/audio_output_win32.cpp", "tests/audio_device_smoke.cpp", "docs/audio-output.md"],
+        "fixture_reason": "Check queue wrap, underrun, pressure, startup, loss, endpoint replacement, recovery and exact Editor and Runtime PCM with clean teardown.",
+        "external_fixture_reason": "The fault fixture uses a deterministic device and clock. The explicit WASAPI probe checks the real default endpoint independently of the FeatureWorld examples.",
+        "featureworld_cases": []
+      },
       {
         "id": "audio.combat",
         "name": "Local sounds for committed combat hits and interactions",

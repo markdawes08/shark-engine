@@ -543,12 +543,14 @@ struct AuthoringProtocol::Impl {
     std::filesystem::path export_python;
     std::filesystem::path export_tool;
     AuthoringCaptureProvider* capture_provider;
+    PlayAudioOutput* audio_output;
     std::unique_ptr<Session> session;
     bool outcome_may_have_changed{false};
 
     explicit Impl(AuthoringProtocolOptions value)
         : root(std::move(value.root)), export_python(std::move(value.export_python)),
-          export_tool(std::move(value.export_tool)), capture_provider(value.capture) {}
+          export_tool(std::move(value.export_tool)), capture_provider(value.capture),
+          audio_output(value.audio_output) {}
 
     bool export_available() const noexcept {
 #ifdef _WIN32
@@ -719,7 +721,7 @@ struct AuthoringProtocol::Impl {
                 (!current.physics || !current.physics->replays_start(parameters)))
                 take(validate_source());
             if (!current.physics)
-                current.physics = std::make_unique<AuthoringPhysics>();
+                current.physics = std::make_unique<AuthoringPhysics>(audio_output);
             auto reply = current.physics->dispatch(parameters, *current.owner, assets(current),
                                                    outcome_may_have_changed, validate_source,
                                                    capture_scripts, validate_scripts);

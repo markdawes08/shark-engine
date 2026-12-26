@@ -12,6 +12,16 @@ namespace shark {
 
 class Scene;
 
+// Optional host output for a single offline session. Both calls run on the
+// simulation owner. The span is valid only during submit. Device failures
+// cannot veto a committed tick. The host outlives the session.
+class PlayAudioOutput {
+  public:
+    virtual ~PlayAudioOutput() = default;
+    virtual void submit(std::span<const float> stereo) noexcept = 0;
+    virtual void reset() noexcept = 0;
+};
+
 inline constexpr std::size_t play_audio_maximum_commands = 128;
 enum class PlayAudioAction { play, pause, resume, stop, set_volume, set_looping };
 

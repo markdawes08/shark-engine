@@ -85,5 +85,5 @@ asset lookup, file access or script execution. Stop the consumer and close
 the owner on unload. Close drops queued work and releases retained sounds.
 
 [24d](audio-play.md) adds Lua controls, offline observations and startup
-v3 clip binding. Loose launch still rejects audio components. Endpoint
-output follows in 24f.
+v3 clip binding. Loose launch still rejects audio components. See
+[Windows output](audio-output.md) for playback during Play and Runtime.

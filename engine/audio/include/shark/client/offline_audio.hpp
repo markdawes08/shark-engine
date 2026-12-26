@@ -12,8 +12,7 @@ struct ClientSimulation {
     std::shared_ptr<const PlayAudioStats> audio;
 };
 
-[[nodiscard]] Result<ClientSimulation>
-start_client_simulation(std::unique_ptr<LoadedPreparedScene> loaded,
-                        std::span<const ScriptSourceSnapshot> scripts,
-                        std::optional<std::span<const PreparedAudioClip>> audio);
+[[nodiscard]] Result<ClientSimulation> start_client_simulation(
+    std::unique_ptr<LoadedPreparedScene> loaded, std::span<const ScriptSourceSnapshot> scripts,
+    std::optional<std::span<const PreparedAudioClip>> audio, PlayAudioOutput* output = nullptr);
 } // namespace shark::client

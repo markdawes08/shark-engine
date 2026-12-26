@@ -54,14 +54,25 @@ native interactive checks to [BL-20D-UI-01](docs/backlog.md#deferred-items) and
 authorized 20e; unperformed checks remain NOT_RUN and full REQ-20 stays NOT_RUN.
 Preserve prior evidence and failures.
 
-**Current handoff: [24e, combat audio](docs/handoffs/24e-combat-audio.md).**
+**Current handoff: [24f, Windows audio output](docs/handoffs/24f-audio-output.md).**
+Follow [Windows output](docs/audio-output.md) and [ADR 0089](docs/architecture/0089-audio-output.md).
+Only the host services the default endpoint. Publish one copy of each
+completed mixer block. Join the callback before clearing the queue. Drop
+stale playback on device loss without changing the simulation. Preserve one
+miniaudio profile per binary. Keep terminal play and normal tests device-free.
+Separate simulated faults, endpoint delivery and listener evidence.
+**Audible tests are paused by the user as of 2026-12-25.** Do not play
+diagnostic sounds or launch audible fixtures until explicitly resumed.
+Preserve [BL-24F-AUDIO-01](docs/backlog.md#deferred-items) and keep
+automated checks silent. 24g adds FeatureWorld examples and connected
+acceptance. Manual UI remains paused and full REQ-24 stays NOT_RUN.
+
+The [24e handoff](docs/handoffs/24e-combat-audio.md) remains applicable.
 Follow [combat audio](docs/combat-audio.md) and [ADR 0088](docs/architecture/0088-combat-audio.md).
 Use one CombatClient for sound and motion. Only new committed effects may
 trigger local one-shots. Preserve combat results when playback drops.
 Keep the binding across regional handoffs and replace it on reconnect or
-a new life. 24f adds Windows output. Preserve device-free tests, distinguish
-simulated device faults from audible evidence and keep manual UI paused.
-Full REQ-24 stays NOT_RUN.
+a new life.
 
 The [24d handoff](docs/handoffs/24d-offline-audio-play.md) remains applicable.
 Follow [audio play](docs/audio-play.md) and [ADR 0087](docs/architecture/0087-offline-audio-play.md).

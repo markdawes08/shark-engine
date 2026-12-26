@@ -71,4 +71,5 @@ The consumer uses fixed storage and lock-free atomics. It borrows a cursor
 only between start and terminal publication. It never acquires or releases
 a shared asset reference, logs, opens a file, calls a script or touches a
 Scene. [ADR 0085](architecture/0085-offline-audio-mixer.md) records the
-ownership decision. Spatial playback and devices are later [checkpoints](roadmap/audio-plan.md).
+ownership decision. See [scene audio](scene-audio.md) for spatial playback and
+[Windows output](audio-output.md) for delivery of completed blocks.

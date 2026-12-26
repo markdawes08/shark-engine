@@ -376,7 +376,8 @@ struct PlaySession {
 
     void initialize(
         const PreparedClientExport& candidate,
-        const std::function<Result<std::vector<ScriptSourceSnapshot>>(Scene&)>& capture_scripts) {
+        const std::function<Result<std::vector<ScriptSourceSnapshot>>(Scene&)>& capture_scripts,
+        PlayAudioOutput* audio_output) {
         std::vector<PreparedAssetInput> inputs;
         inputs.reserve(candidate.meshes().size());
         for (const auto& mesh : candidate.meshes())
@@ -389,7 +390,8 @@ struct PlaySession {
         std::optional<std::span<const PreparedAudioClip>> clips;
         if (candidate.has_audio())
             clips = candidate.audio();
-        auto play = take(client::start_client_simulation(std::move(loaded), sources, clips));
+        auto play =
+            take(client::start_client_simulation(std::move(loaded), sources, clips, audio_output));
         simulation = std::move(play.simulation);
         mix = std::move(play.audio);
     }
@@ -397,6 +399,8 @@ struct PlaySession {
 } // namespace
 
 struct AuthoringPhysics::Impl {
+    explicit Impl(PlayAudioOutput* output) : audio_output(output) {}
+
     struct Operation {
         StableId session;
         std::uint64_t sequence;
@@ -412,6 +416,7 @@ struct AuthoringPhysics::Impl {
         std::uint32_t executed{};
         std::optional<StepReport> report{};
     };
+    PlayAudioOutput* audio_output;
     std::uint64_t generation{0};
     std::unique_ptr<PlaySession> runtime;
     std::optional<Json> last_start_input;
@@ -533,7 +538,7 @@ struct AuthoringPhysics::Impl {
         auto actions = play_actions(parameters);
         const auto candidate = assets.prepare_current_export(owner, camera, expected, target, true);
         auto next = std::make_unique<PlaySession>(candidate.request(), origin, std::move(actions));
-        next->initialize(candidate, capture_scripts);
+        next->initialize(candidate, capture_scripts, audio_output);
         const auto logs = take(next->simulation->take_logs());
         take(assets.validate_export(candidate, owner));
         take(validate_source());
@@ -823,7 +828,8 @@ struct AuthoringPhysics::Impl {
     }
 };
 
-AuthoringPhysics::AuthoringPhysics() : impl_(std::make_unique<Impl>()) {}
+AuthoringPhysics::AuthoringPhysics(PlayAudioOutput* audio_output)
+    : impl_(std::make_unique<Impl>(audio_output)) {}
 AuthoringPhysics::~AuthoringPhysics() = default;
 bool AuthoringPhysics::active() const noexcept {
     return impl_->runtime != nullptr;

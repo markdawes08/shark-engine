@@ -1,4 +1,5 @@
 add_executable(Editor main.cpp)
+set_property(TARGET Editor PROPERTY SHARK_CLIENT_HOST TRUE)
 target_link_libraries(Editor PRIVATE EngineTools EngineClient)
 if(TARGET Shark::ImGui)
     target_sources(Editor PRIVATE editor_shell.cpp gui_adapter.cpp project_session.cpp scene_panel.cpp transform_drag.cpp inspector_panel.cpp inspector_widget.cpp asset_panel.cpp asset_widget.cpp console_log.cpp console_widget.cpp workspace_panel.cpp script_panel.cpp prefab_panel.cpp viewport_navigation.cpp viewport_gizmo.cpp gizmo_widget.cpp physics_panel.cpp physics_debug.cpp)

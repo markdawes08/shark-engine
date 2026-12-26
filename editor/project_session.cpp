@@ -202,9 +202,13 @@ ProjectSession::ProjectSession(std::unique_ptr<Impl> impl) noexcept : impl_(std:
 ProjectSession::~ProjectSession() = default;
 
 Result<std::unique_ptr<ProjectSession>> ProjectSession::create(std::filesystem::path root,
-                                                               std::string_view initial_project) {
+                                                               std::string_view initial_project,
+                                                               PlayAudioOutput* audio_output) {
     return boundary<std::unique_ptr<ProjectSession>>([&] {
-        auto owner = take(tools::AuthoringProtocol::create(root));
+        tools::AuthoringProtocolOptions options{};
+        options.root = root;
+        options.audio_output = audio_output;
+        auto owner = take(tools::AuthoringProtocol::create(std::move(options)));
         if (root.empty())
             fail(ErrorCode::invalid_path, "Editor project root must be an existing directory");
         auto impl = std::make_unique<Impl>();
