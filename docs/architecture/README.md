@@ -143,6 +143,7 @@ not establish file or gameplay-wire formats.
 | [0088](0088-combat-audio.md) | Local playback of committed combat outcomes across corrections and region handoffs |
 | [0089](0089-audio-output.md) | Windows audio playback, bounded delivery and endpoint recovery |
 | [0090](0090-wayfarer-catalog.md) | Wayfarer reference game and project-scoped item and quest authoring |
+| [0091](0091-wayfarer-entry.md) | Wayfarer character selection, world entry and reconnect |
 
 The [machine-readable requirements](../coverage/requirements.json) assign
 implementation and verification ownership. A later assignment may refine an

@@ -29,7 +29,9 @@ enum class MessageKind : std::uint8_t {
     movement_input = 9,
     movement_state = 10,
     combat_action = 11,
-    combat_state = 12
+    combat_state = 12,
+    entry_request = 13,
+    entry_reply = 14
 };
 
 // Hello/hello_ack are empty. Diagnostic and independently versioned session

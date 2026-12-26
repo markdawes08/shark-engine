@@ -50,6 +50,12 @@ with Login. It does not issue a session, select a character or change an epoch.
 Once a newer connection logs in, account-only operations on an older connection
 also reject. Account admission never advances that successful-login watermark.
 
+`selection_roster` uses the same admission and reads the bounded, committed
+account and character registry without blocking the runtime worker. Creation
+publishes membership revisions. A successful save publishes the name on owner
+drain even when its original session is gone. [Wayfarer](wayfarer-entry.md)
+sends only the account, revision and character IDs and names to the player.
+
 `apply` forwards existing Login, SetReady, Heartbeat and Logout to the same
 SessionAuthority. Login selects only an owned character. `load` and `save`
 recheck the actual live transport, current ready session, SessionId, character,

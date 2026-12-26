@@ -592,6 +592,50 @@ RegionWorld::create(Scene& scene, PhysicsWorld& physics, WorldLocalFrame frame,
             persistent_ownership)});
     });
 }
+Result<RegionEntry> RegionWorld::prepare_entry(storage::CharacterAuthority& authority,
+                                               net::AccountId account,
+                                               const storage::SelectionCharacter& character,
+                                               MonotonicTime now) {
+    return boundary<RegionEntry>("server.regions.prepare_entry", [&] {
+        impl_->clock(now);
+        if (!impl_->persistent || (impl_->authority_owner && impl_->authority_owner != &authority))
+            fail("World entry requires the persistent regional authority");
+        const auto writer = require_value(authority.entry_writer(character.character));
+        if (writer.entity != character.entity)
+            fail("Character has no matching durable writer");
+        const auto entity = require_value(impl_->scene.find(character.entity));
+        const auto state = require_value(impl_->scene.entity_state(entity));
+        const math::Vec3 local{state.world_matrix[3]};
+        const auto& resident = impl_->locate(local);
+        const auto position = require_value(
+            translate_world_position(impl_->frame.origin, {local.x, local.y, local.z}));
+        if (!require_value(
+                impl_->traversal.allows_motion(position, position, movement_body_radius)))
+            fail("Character footprint is not ready for entry");
+
+        for (const auto& actor : impl_->actors) {
+            if (actor.session.account != account && actor.grant.entity != character.entity)
+                continue;
+            // Death is not detachment. An incoming login must never evict a
+            // still-attached actor, even when that actor has no native body.
+            impl_->writer(actor, authority);
+            if (actor.session.account != account || actor.character != character.character ||
+                actor.entity != state.reference || actor.attached || actor.writer != writer)
+                fail("World entry requires the exact detached character and writer");
+            return RegionEntry{entity, writer, actor.grant};
+        }
+        if (impl_->actors.size() == movement_maximum_characters || resident.id != writer.region ||
+            std::ranges::any_of(
+                impl_->npcs, [&](const auto& npc) { return npc.grant.entity == character.entity; }))
+            fail("Character is unavailable in this region");
+        const auto body = require_value(impl_->physics.find_body(impl_->scene, state.reference));
+        const auto native = require_value(impl_->physics.body_state(impl_->scene, body));
+        if (native.entity != state.reference || !movement_body_supported(native))
+            fail("World entry requires the retained movement body");
+        return RegionEntry{entity, writer, {}};
+    });
+}
+
 Result<RegionBinding> RegionWorld::bind(storage::CharacterAuthority& authority,
                                         net::TlsTransport& transport, EntityHandle entity,
                                         MonotonicTime now) {
@@ -794,6 +838,9 @@ Result<RegionTick> RegionWorld::step(storage::CharacterAuthority& authority,
         std::array<bool, movement_maximum_characters> attached{};
         for (std::size_t i = 0; i < impl_->actors.size(); ++i) {
             const auto& actor = impl_->actors[i];
+            // A late transport cannot undo a completed gameplay detach.
+            if (!actor.attached)
+                continue;
             for (auto* transport : transports) {
                 if (!transport)
                     continue;

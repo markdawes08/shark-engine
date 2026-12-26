@@ -9,7 +9,7 @@ service. Keep player input separate from those development commands.
 | Step | What it delivers |
 | --- | --- |
 | [M07a](../handoffs/M07a-wayfarer-catalog.md) | The [Snow Pass project](../wayfarer-catalog.md), item and quest definitions, shared validation, save and reopen. Native interaction is deferred under BL-M07A-UI-01. |
-| M07b | Character selection and world entry. List only the authenticated account's characters, admit the selected character through the existing owner and reconnect without a second writer or a life reset. Expose connection and recovery state to the client. |
+| [M07b](../handoffs/M07b-wayfarer-entry.md) | [Authenticated character selection and world entry](../wayfarer-entry.md), client recovery state and reconnect with the same writer and retained life. |
 | M07c | Durable item ownership, bounded slots, stacking, split and merge. Check capacity, stale versions, retries and full bags. |
 | M07d | Equip and unequip owned gear. Derive server modifiers and replicate visual choices through the character appearance owner. |
 | M07e | Use committed combat outcomes for quest progress and loot. Deliver a reward once across retries and disconnects. Preserve death and respawn rules. |

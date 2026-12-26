@@ -92,14 +92,18 @@ class TlsTransport final {
 
     [[nodiscard]] Result<TransportStats> poll(MonotonicTime now, std::size_t budget = 16);
     // Reliable FIFO admission, not a peer/application acknowledgement. hello is
-    // automatic. Diagnostic mode accepts probe/reply; mutual-TLS session mode
-    // accepts session_request/reply and replication_control/state in their
-    // respective client/server directions. Admission and TLS grant no ownership.
+    // automatic. Diagnostic mode accepts probe/reply. Player traffic requires
+    // mutual TLS and its matching client/server direction. Queue admission
+    // and TLS alone grant no character ownership.
     [[nodiscard]] Result<void> send(MessageKind kind, std::span<const std::byte> payload);
     // Validated frames remain drainable after authenticated peer close-notify.
     // An explicit local close or a failed stream discards pending input.
     [[nodiscard]] Result<std::optional<Frame>> receive();
     [[nodiscard]] Result<TransportStats> stats() const;
+    // Stable process-local ID of this mutual-TLS client endpoint, including
+    // after close. Check stats() separately for readiness. This is never a
+    // server peer identity, credential or session.
+    [[nodiscard]] Result<std::uint64_t> client_connection_id() const;
     // Only a ready server-side mutual-TLS connection can return this identity.
     // Rechecks certificate validity; closed, failed and diagnostic peers reject.
     [[nodiscard]] Result<PeerIdentity> authenticated_peer() const;

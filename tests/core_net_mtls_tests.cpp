@@ -94,6 +94,12 @@ TEST_CASE("mutual TLS exposes only verified live server-side certificate identit
         CHECK(std::to_integer<unsigned char>(peer.value().certificate[index]) == digest[index]);
     }
     CHECK_FALSE(pair.client->authenticated_peer());
+    const auto client = pair.client->client_connection_id();
+    REQUIRE(client);
+    CHECK(client.value() != peer.value().connection_id);
+    CHECK_FALSE(pair.server->client_connection_id());
+    CHECK_FALSE(pair.server->send(MessageKind::entry_request, {}));
+    CHECK_FALSE(pair.client->send(MessageKind::entry_reply, {}));
     REQUIRE(pair.client->send(MessageKind::session_request, {}));
     CHECK_FALSE(pair.client->send(MessageKind::probe, {}));
     CHECK_FALSE(pair.server->send(MessageKind::session_request, {}));
@@ -106,6 +112,8 @@ TEST_CASE("mutual TLS exposes only verified live server-side certificate identit
     CHECK(rejected_thread);
     REQUIRE(pair.server->close());
     CHECK_FALSE(pair.server->authenticated_peer());
+    REQUIRE(pair.client->close());
+    REQUIRE(pair.client->client_connection_id().value() == client.value());
     MutualPair replacement;
     REQUIRE(replacement.ready());
     CHECK(replacement.server->authenticated_peer().value().connection_id >
@@ -141,6 +149,9 @@ TEST_CASE("diagnostic TLS cannot furnish a player identity or admit session traf
     CHECK_FALSE(pair.server->send(MessageKind::movement_state, {}));
     CHECK_FALSE(pair.client->send(MessageKind::combat_action, {}));
     CHECK_FALSE(pair.server->send(MessageKind::combat_state, {}));
+    CHECK_FALSE(pair.client->client_connection_id());
+    CHECK_FALSE(pair.client->send(MessageKind::entry_request, {}));
+    CHECK_FALSE(pair.server->send(MessageKind::entry_reply, {}));
 }
 
 TEST_CASE("mutual TLS replication channels preserve server and client message directions",

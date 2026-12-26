@@ -64,10 +64,21 @@ struct CharacterAuthority::Impl {
     WorldId world;
     std::thread::id thread;
     bool faulted{false};
+    struct Membership {
+        net::AccountId account;
+        std::uint64_t revision;
+    };
     struct Binding {
         net::AccountId account;
         net::CharacterId character;
         WorldEntityId entity;
+        // Publishing a committed checkpoint must not need an allocation.
+        // Store validates the UTF-8 size and forbids embedded NUL.
+        std::array<char, maximum_name_bytes + 1> name{};
+
+        void publish_name(const Name& value) noexcept {
+            *std::copy(value.value.begin(), value.value.end(), name.begin()) = '\0';
+        }
     };
     struct Pending {
         RuntimeTicket ticket;
@@ -83,12 +94,21 @@ struct CharacterAuthority::Impl {
         std::optional<detail::ClaimRegion> claim{};
         std::optional<RuntimeSaveRequest> save{};
         std::vector<RegionTransferRequest> region_transfers{};
+
+        bool controls(const auto& matches) const {
+            return control && ((claim && matches(claim->character)) ||
+                               (region_transfer && matches(region_transfer->source.character)) ||
+                               std::ranges::any_of(region_transfers, [&](const auto& request) {
+                                   return matches(request.source.character);
+                               }));
+        }
     };
     std::unique_ptr<detail::RuntimeWorker> worker;
     std::filesystem::path runtime_path;
     std::optional<StoreId> expected_store;
     std::optional<RuntimeId> runtime_id;
     RuntimeLimits runtime_limits;
+    std::vector<Membership> memberships;
     std::vector<Binding> bindings;
     std::vector<RegionOwnership> region_owners;
     std::array<std::optional<Pending>, maximum_runtime_pending> pending{};
@@ -99,6 +119,7 @@ struct CharacterAuthority::Impl {
          net::SessionLimits session_limits, WorldId store_world)
         : store(std::move(owned_store)), sessions(std::move(owned_sessions)),
           limits(session_limits), world(store_world), thread(std::this_thread::get_id()) {
+        memberships.reserve(maximum_durable_accounts);
         bindings.reserve(maximum_durable_characters);
         region_owners.reserve(maximum_durable_characters);
     }
@@ -106,6 +127,29 @@ struct CharacterAuthority::Impl {
     ~Impl() {
         // Join before releasing retained owner outcomes and admission context.
         worker.reset();
+    }
+
+    void add_binding(const CharacterRecord& record) {
+        bindings.push_back({record.account, record.character, record.entity});
+        bindings.back().publish_name(record.state.name);
+    }
+
+    void hydrate_bindings(const DurableRegistry& records) {
+        memberships.clear();
+        bindings.clear();
+        for (const auto& account : records.accounts)
+            memberships.push_back({account.account, account.roster_revision});
+        for (const auto& character : records.characters)
+            add_binding(character);
+    }
+
+    void publish_save(const CharacterRecord& saved) {
+        const auto row = std::ranges::find(bindings, saved.character, &Binding::character);
+        if (row == bindings.end() || row->account != saved.account || row->entity != saved.entity) {
+            faulted = true;
+            return;
+        }
+        row->publish_name(saved.state.name);
     }
 
     std::size_t retained() const {
@@ -332,8 +376,7 @@ CharacterAuthority::create(std::unique_ptr<Store> store, const net::SessionLimit
         return sessions.error();
     auto impl = std::make_unique<Impl>(std::move(store), std::move(sessions).value(), limits,
                                        metadata.value().world);
-    for (const auto& character : registry.value().characters)
-        impl->bindings.push_back({character.account, character.character, character.entity});
+    impl->hydrate_bindings(registry.value());
     impl->expected_store = metadata.value().id;
     if (auto hydrated = impl->hydrate_owners(); !hydrated)
         return hydrated.error();
@@ -367,8 +410,7 @@ CharacterAuthority::open_runtime(const std::filesystem::path& path, StoreId expe
     impl->expected_store = expected_store;
     impl->runtime_id = RuntimeId{identity.value()};
     impl->runtime_limits = runtime_limits;
-    for (const auto& character : records.characters)
-        impl->bindings.push_back({character.account, character.character, character.entity});
+    impl->hydrate_bindings(records);
     if (auto hydrated = impl->hydrate_owners(); !hydrated)
         return hydrated.error();
     return std::unique_ptr<CharacterAuthority>(new CharacterAuthority(std::move(impl)));
@@ -387,6 +429,19 @@ CharacterAuthority::region_ownership(net::CharacterId character) const {
         return checked.error();
     const auto* found = impl_->region_owner(character);
     return found ? std::optional<RegionOwnership>{*found} : std::nullopt;
+}
+
+Result<RegionWriter> CharacterAuthority::entry_writer(net::CharacterId character) const {
+    constexpr auto operation = "storage.characters.entry_writer";
+    if (auto checked = impl_->check(operation); !checked)
+        return checked.error();
+    const auto* owner = impl_->region_owner(character);
+    if (!owner)
+        return rejected(operation, "Character has no regional writer");
+    for (const auto& slot : impl_->pending)
+        if (slot && slot->controls([&](auto controlled) { return controlled == character; }))
+            return rejected(operation, "Resolve the retained ownership control before entry");
+    return owner->writer;
 }
 
 Result<std::vector<RuntimePendingCut>> CharacterAuthority::runtime_pending() const {
@@ -435,12 +490,7 @@ Result<RuntimeTicket> CharacterAuthority::Impl::submit_control(
                std::find(accounts.begin(), accounts.end(), binding->account) != accounts.end();
     };
     for (const auto& slot : pending) {
-        if (!slot || !slot->control)
-            continue;
-        if ((slot->claim && overlaps(slot->claim->character)) ||
-            (slot->region_transfer && overlaps(slot->region_transfer->source.character)) ||
-            std::any_of(slot->region_transfers.begin(), slot->region_transfers.end(),
-                        [&](const auto& request) { return overlaps(request.source.character); }))
+        if (slot && slot->controls(overlaps))
             return rejected(operation, "Account already has a retained regional control");
     }
     const auto position =
@@ -566,6 +616,7 @@ Result<void> CharacterAuthority::provision_account(net::AccountId account) {
     if (!stored) {
         return impl_->storage_error(stored.error());
     }
+    impl_->memberships.push_back({account, stored.value().roster_revision});
     return impl_->publish(impl_->sessions->provision_account(account));
 }
 
@@ -650,6 +701,29 @@ Result<CharacterRoster> CharacterAuthority::roster(net::TlsTransport& transport,
     return stored;
 }
 
+Result<SelectionRoster> CharacterAuthority::selection_roster(net::TlsTransport& transport,
+                                                             net::AccountId account,
+                                                             MonotonicTime now) {
+    constexpr auto operation = "storage.characters.selection_roster";
+    if (auto result = impl_->check(operation); !result)
+        return result.error();
+    auto admitted = impl_->sessions->authorize_account(transport, account, now);
+    if (!admitted)
+        return admitted.error();
+    const auto owner =
+        std::ranges::find(impl_->memberships, admitted.value(), &Impl::Membership::account);
+    if (owner == impl_->memberships.end())
+        return impl_->storage_error(
+            rejected(operation, "Missing durable membership", ErrorCode::execution_failed));
+    SelectionRoster result{owner->account, owner->revision, {}};
+    result.characters.reserve(maximum_characters_per_account);
+    for (const auto& row : impl_->bindings)
+        if (row.account == owner->account)
+            result.characters.push_back({row.character, row.entity, Name{row.name.data()}});
+    std::ranges::sort(result.characters, {}, &SelectionCharacter::character);
+    return result;
+}
+
 Result<CharacterRecord> CharacterAuthority::create_character(net::TlsTransport& transport,
                                                              net::AccountId account,
                                                              std::uint64_t expected_roster_revision,
@@ -670,6 +744,11 @@ Result<CharacterRecord> CharacterAuthority::create_character(net::TlsTransport& 
     if (stats.value().characters >= impl_->limits.characters) {
         return rejected(operation, "Character admission capacity exhausted");
     }
+    const auto owner =
+        std::ranges::find(impl_->memberships, admitted.value(), &Impl::Membership::account);
+    if (owner == impl_->memberships.end())
+        return impl_->storage_error(
+            rejected(operation, "Missing durable membership", ErrorCode::execution_failed));
     auto stored = impl_->call<CharacterRecord>(
         detail::CreateCharacter{admitted.value(), expected_roster_revision, initial});
     if (!stored) {
@@ -680,8 +759,8 @@ Result<CharacterRecord> CharacterAuthority::create_character(net::TlsTransport& 
         !result) {
         return result.error();
     }
-    impl_->bindings.push_back(
-        {stored.value().account, stored.value().character, stored.value().entity});
+    impl_->add_binding(stored.value());
+    owner->revision = expected_roster_revision + 1;
     return stored;
 }
 
@@ -821,6 +900,10 @@ Result<CharacterRecord> CharacterAuthority::save(net::TlsTransport& transport,
     if (!saved) {
         return impl_->storage_error(saved.error());
     }
+    impl_->publish_save(saved.value());
+    if (impl_->faulted)
+        return rejected(operation, "Saved character binding requires reconciliation",
+                        ErrorCode::execution_failed);
     return saved;
 }
 
@@ -1013,7 +1096,10 @@ Result<RuntimeStats> CharacterAuthority::poll(MonotonicTime now) {
             if (!result) {
                 slot.outcome.emplace(impl_->storage_error(std::move(result).error()));
             } else if (auto* saved = std::get_if<CharacterRecord>(&result.value());
-                       saved && !slot.transfer) {
+                       saved && slot.save) {
+                // Keep the committed name even if the original gameplay
+                // session has since been replaced and delivery will be fenced.
+                impl_->publish_save(*saved);
                 slot.outcome.emplace(RuntimeValue{std::move(*saved)});
             } else if (auto* transferred = std::get_if<TransferResult>(&result.value());
                        transferred && slot.transfer) {
@@ -1175,12 +1261,8 @@ Result<void> CharacterAuthority::recover() {
     auto sessions = hydrate(records, impl_->limits);
     if (!sessions)
         return sessions.error();
-    std::vector<Impl::Binding> bindings;
-    bindings.reserve(maximum_durable_characters);
-    for (const auto& character : records.characters)
-        bindings.push_back({character.account, character.character, character.entity});
     impl_->sessions = std::move(sessions).value();
-    impl_->bindings.swap(bindings);
+    impl_->hydrate_bindings(records);
     impl_->worker = std::move(worker).value();
     impl_->runtime_id = RuntimeId{identity.value()};
     impl_->last_ticket = 0;

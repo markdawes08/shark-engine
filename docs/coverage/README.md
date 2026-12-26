@@ -10,7 +10,9 @@ evidence effort; historical full-profile counts are not recurring run lists.
 
 [M07a](../handoffs/M07a-wayfarer-catalog.md) adds [Wayfarer item and quest authoring](../wayfarer-catalog.md)
 through the Editor and SharkAuthor. The sample project has two named scene
-entities, three items and a quest. Full REQ-M07 remains NOT_RUN pending the
+entities, three items and a quest. [M07b](../handoffs/M07b-wayfarer-entry.md)
+adds [authenticated character selection and reconnect](../wayfarer-entry.md)
+on a prepared regional world. Full REQ-M07 remains NOT_RUN pending the
 [remaining checkpoints](../roadmap/reference-game-plan.md).
 
 [24a](../handoffs/24a-audio-clips.md) adds client [WAV and Ogg Vorbis import](../audio-clips.md)

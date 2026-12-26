@@ -177,6 +177,7 @@ class AfterCommitFault final {
 
 void frozen(Fixture& fixture, Pair& pair, const SessionSnapshot& session) {
     reject(fixture.service->metadata());
+    reject(fixture.service->selection_roster(*pair.server, account(), 0ns));
     reject(fixture.service->roster(*pair.server, account(), 0ns));
     reject(fixture.service->create_character(*pair.server, account(), 2, state(), 0ns));
     reject(fixture.service->apply(*pair.server, HeartbeatRequest{envelope(session, 3)}, 0ns));
@@ -208,12 +209,16 @@ TEST_CASE("authenticated character creation save and restart preserve complete d
     CHECK(saved.account == first.account);
     CHECK(saved.revision == 2);
     CHECK(saved.state == state(true));
+    const SelectionRoster expected{
+        account(), 2, {{first.character, first.entity, saved.state.name}}};
+    CHECK(take(fixture.service->selection_roster(*a.server, account(), 0ns)) == expected);
     fixture.reopen();
     Pair next;
     CHECK(take(fixture.service->metadata()) == metadata);
     const auto roster = take(fixture.service->roster(*next.server, account(), 0ns));
     REQUIRE(roster.characters.size() == 1);
     CHECK(roster.characters.front() == saved);
+    CHECK(take(fixture.service->selection_roster(*next.server, account(), 0ns)) == expected);
     const auto replacement = login(fixture, next, saved);
     CHECK(replacement.session != session.session);
     reject(fixture.service->load(*next.server, envelope(session, 4), 0ns));
@@ -230,6 +235,8 @@ TEST_CASE("character roster comparison prevents duplicate creation from a stale 
     const auto empty = take(fixture.service->roster(*pair.server, account(), 0ns));
     CHECK(empty.revision == 1);
     CHECK(empty.characters.empty());
+    CHECK(take(fixture.service->selection_roster(*pair.server, account(), 0ns)) ==
+          SelectionRoster{account(), 1, {}});
     const auto first = take(
         fixture.service->create_character(*pair.server, account(), empty.revision, state(), 0ns));
     reject(
@@ -242,6 +249,50 @@ TEST_CASE("character roster comparison prevents duplicate creation from a stale 
     CHECK(second.character != first.character);
     CHECK(second.entity != first.entity);
     CHECK(take(fixture.service->roster(*pair.server, account(), 0ns)).revision == one.revision + 1);
+    const auto choices = take(fixture.service->selection_roster(*pair.server, account(), 0ns));
+    REQUIRE(choices.characters.size() == 2);
+    CHECK(choices.revision == one.revision + 1);
+    CHECK(choices.characters[0].character == std::min(first.character, second.character));
+    CHECK(choices.characters[1].character == std::max(first.character, second.character));
+}
+
+TEST_CASE("selection observes drained commits even when a replacement session fences delivery",
+          "[storage-characters]") {
+    Fixture fixture;
+    Pair first;
+    const auto record = fixture.create(first);
+    const auto metadata = take(fixture.service->metadata());
+    fixture.service.reset();
+    fixture.service = take(CharacterAuthority::open_runtime(fixture.path, metadata.id, world()));
+    auto scene = take(Scene::create(RegionSceneScope{
+        world(),
+        {RegionId{take(generate_stable_id())}, RegionInstanceId{take(generate_stable_id())}, 1}}));
+    const auto entity = take(scene->create_entity({record.entity}));
+    const auto session = login(fixture, first, record);
+    auto changed = state(true);
+    changed.name.value.assign(maximum_name_bytes, 'W');
+    const auto ticket = take(fixture.service->submit_save(*first.server, envelope(session, 2),
+                                                          *scene, entity, 1, changed, 10s, 0ns));
+    // Maintenance rejects while the ticket is held. Selection uses only the
+    // last published data, regardless of how far the worker has progressed.
+    reject(fixture.service->roster(*first.server, account(), 0ns));
+    auto before = take(fixture.service->selection_roster(*first.server, account(), 0ns));
+    REQUIRE(before.characters.size() == 1);
+    CHECK(before.characters.front().name == record.state.name);
+    Pair next;
+    login(fixture, next, record);
+    reject(fixture.service->selection_roster(*first.server, account(), 0ns));
+    const auto deadline = std::chrono::steady_clock::now() + 5s;
+    while (take(fixture.service->poll(0ns)).unsettled != 0) {
+        REQUIRE(std::chrono::steady_clock::now() < deadline);
+        std::this_thread::yield();
+    }
+    const SelectionRoster expected{account(), 2, {{record.character, record.entity, changed.name}}};
+    CHECK(take(fixture.service->selection_roster(*next.server, account(), 0ns)) == expected);
+    CHECK(take(fixture.service->take(ticket, *next.server, *scene, 0ns)).delivery ==
+          RuntimeDelivery::fenced);
+    take(fixture.service->recover());
+    CHECK(take(fixture.service->selection_roster(*next.server, account(), 0ns)) == expected);
 }
 
 TEST_CASE("character admission rejects foreign and nonauthenticated transport provenance",
@@ -253,6 +304,9 @@ TEST_CASE("character admission rejects foreign and nonauthenticated transport pr
     const auto first = fixture.create(a);
     const auto other = fixture.create(b, true);
     reject(fixture.service->roster(*b.server, account(), 0ns));
+    reject(fixture.service->selection_roster(*b.server, account(), 0ns));
+    reject(fixture.service->selection_roster(*a.client, account(), 0ns));
+    reject(fixture.service->selection_roster(*diagnostic.server, account(), 0ns));
     reject(fixture.service->create_character(*b.server, account(), 2, state(), 0ns));
     reject(fixture.service->roster(*a.client, account(), 0ns));
     reject(fixture.service->roster(*diagnostic.server, account(), 0ns));
@@ -487,6 +541,7 @@ TEST_CASE("character account admission shares bounded budgets across fresh trans
     reject(fixture.service->roster(*first.server, account(), 0ns));
     Pair next;
     reject(fixture.service->roster(*next.server, account(), 0ns));
+    reject(fixture.service->selection_roster(*next.server, account(), 0ns));
     reject(fixture.service->create_character(*next.server, account(), roster.revision + 1, state(),
                                              0ns));
 }

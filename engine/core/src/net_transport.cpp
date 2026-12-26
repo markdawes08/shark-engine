@@ -39,6 +39,19 @@ Error net_error(ErrorCode code, const char* operation, const char* message) {
     return Error{code, message, {.operation = operation}};
 }
 
+// Shared by receive and send, with the direction reversed at the recipient.
+bool allowed_message(MessageKind kind, bool from_server, bool authenticated) {
+    if (!authenticated)
+        return kind == (from_server ? MessageKind::probe_reply : MessageKind::probe);
+    if (from_server)
+        return kind == MessageKind::session_reply || kind == MessageKind::replication_state ||
+               kind == MessageKind::movement_state || kind == MessageKind::combat_state ||
+               kind == MessageKind::entry_reply;
+    return kind == MessageKind::session_request || kind == MessageKind::replication_control ||
+           kind == MessageKind::movement_input || kind == MessageKind::combat_action ||
+           kind == MessageKind::entry_request;
+}
+
 Error tls_error(const char* operation, const char* message, int code) {
     return Error{ErrorCode::io_failure,
                  std::string{message} + " (TLS code " + std::to_string(code) + ")",
@@ -471,19 +484,7 @@ struct TlsTransport::Impl {
             }
             counters.state = TransportState::ready;
         } else {
-            const auto expected =
-                config->authenticated
-                    ? (config->server ? MessageKind::session_request : MessageKind::session_reply)
-                    : (config->server ? MessageKind::probe : MessageKind::probe_reply);
-            const auto replication =
-                config->server ? MessageKind::replication_control : MessageKind::replication_state;
-            const auto movement =
-                config->server ? MessageKind::movement_input : MessageKind::movement_state;
-            const auto combat =
-                config->server ? MessageKind::combat_action : MessageKind::combat_state;
-            if (frame.kind != expected &&
-                !(config->authenticated &&
-                  (frame.kind == replication || frame.kind == movement || frame.kind == combat))) {
+            if (!allowed_message(frame.kind, !config->server, config->authenticated)) {
                 return net_error(ErrorCode::invalid_argument, "net.transport.receive",
                                  "Message kind is unavailable for this connection role");
             }
@@ -772,18 +773,7 @@ Result<void> TlsTransport::send(MessageKind kind, std::span<const std::byte> pay
         return net_error(ErrorCode::conflict, "net.transport.send",
                          "Wire negotiation is not ready");
     }
-    const auto expected =
-        self.config->authenticated
-            ? (self.config->server ? MessageKind::session_reply : MessageKind::session_request)
-            : (self.config->server ? MessageKind::probe_reply : MessageKind::probe);
-    const auto replication =
-        self.config->server ? MessageKind::replication_state : MessageKind::replication_control;
-    const auto movement =
-        self.config->server ? MessageKind::movement_state : MessageKind::movement_input;
-    const auto combat =
-        self.config->server ? MessageKind::combat_state : MessageKind::combat_action;
-    if (kind != expected && !(self.config->authenticated &&
-                              (kind == replication || kind == movement || kind == combat))) {
+    if (!allowed_message(kind, self.config->server, self.config->authenticated)) {
         return net_error(ErrorCode::invalid_argument, "net.transport.send",
                          "Message kind is unavailable for this connection role");
     }
@@ -816,6 +806,14 @@ Result<TransportStats> TlsTransport::stats() const {
                          "Transport has another owner thread");
     }
     return impl_->snapshot();
+}
+
+Result<std::uint64_t> TlsTransport::client_connection_id() const {
+    const auto& self = *impl_;
+    if (!self.owned() || self.config->server || !self.config->authenticated || !self.connection_id)
+        return net_error(ErrorCode::conflict, "net.tls.client-connection",
+                         "A mutual-TLS client endpoint on its owning thread is required");
+    return self.connection_id;
 }
 
 Result<PeerIdentity> TlsTransport::authenticated_peer() const {

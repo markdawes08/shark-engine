@@ -73,6 +73,8 @@ LUA_CASES = {
     'lua.input.action': 'featureworld.input-actions',
 }
 GAMEPLAY_SURFACES = {
+    'wayfarer.roster': 'shark.wayfarer.entry',
+    'wayfarer.enter': 'shark.wayfarer.entry',
     'server.combat.reconnect': 'shark.server.gameplay-lifecycle',
     'server.combat.active-entities': 'shark.server.gameplay-lifecycle',
     'net.combat.client': 'shark.core.combat-client',
@@ -169,7 +171,8 @@ def audit(manifest, cpu, gpu, registered, declared):
           'Play lifecycle coverage drift')
     # These tests share CMake target guards with the respective profile markers.
     # A disabled target still needs its literal CTest declaration below.
-    server_tests = {'shark.server.movement', 'shark.server.combat', 'shark.server.gameplay-lifecycle'}
+    server_tests = {'shark.server.movement', 'shark.server.combat', 'shark.server.gameplay-lifecycle',
+                    'shark.wayfarer.entry', 'shark.storage.characters'}
     other_profile = {}
     if 'shark.storage.store' not in registered:
         other_profile.update(dict.fromkeys(GAMEPLAY_SURFACES, server_tests))

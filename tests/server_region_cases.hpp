@@ -17,7 +17,7 @@ struct RegionalFixture {
     std::optional<StoreMetadata> durable;
 
     explicit RegionalFixture(bool runtime = false, bool npc = false, bool persistent = false,
-                             const char* rules_source = nullptr)
+                             const char* rules_source = nullptr, bool await_player_entry = false)
         : base{false, false, character_body(), true, false, npc} {
         base.movement.reset(); // The regional host privately owns the gameplay owners.
         if (runtime) {
@@ -31,7 +31,8 @@ struct RegionalFixture {
             limits.commands_per_window = 128;
             base.authority = take(CharacterAuthority::open_runtime(
                 base.root / "Movement.db", durable->id, durable->world, limits));
-            base.session = base.login(base.pair);
+            if (!await_player_entry)
+                base.session = base.login(base.pair);
             const auto logged = take(base.authority->apply(
                 *base.peer->server, LoginRequest{peer.account, peer.character}, base.now));
             base.peer_session = take(base.authority->apply(
@@ -117,7 +118,8 @@ struct RegionalFixture {
                      : "function on_combat(kind,tick,actor,target,distance) "
                        "if kind==1 or kind==3 then return true,25,10 end return true,0,5 end"})),
             regions, limits, persistent));
-        a = take(world->bind(*base.authority, *base.pair.server, base.entity, base.now));
+        if (!await_player_entry)
+            a = take(world->bind(*base.authority, *base.pair.server, base.entity, base.now));
         b = take(world->bind(*base.authority, *base.peer->server, base.peer_entity, base.now));
     }
     ~RegionalFixture() {

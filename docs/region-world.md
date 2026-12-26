@@ -40,6 +40,12 @@ does not install a second visibility cutoff or independent scheduler.
 
 ## Player admission and continuity
 
+`prepare_entry` checks [Wayfarer admission](wayfarer-entry.md) before login.
+It resolves the actual entity and settled writer and checks overlap with existing
+players, NPCs and resident traversal. After a tick detaches a player, only
+explicit reconnect restores the binding. Returning an old socket to a later
+tick cannot make the player visible again.
+
 `bind` requires a real ready CharacterAuthority session, authenticated transport
 and checked native player entity. At most 32 player records are retained across
 all regions; dead and detached records count toward this same limit. Duplicate

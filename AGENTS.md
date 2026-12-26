@@ -54,14 +54,20 @@ native interactive checks to [BL-20D-UI-01](docs/backlog.md#deferred-items) and
 authorized 20e; unperformed checks remain NOT_RUN and full REQ-20 stays NOT_RUN.
 Preserve prior evidence and failures.
 
-**Current handoff: [M07a, Wayfarer catalog](docs/handoffs/M07a-wayfarer-catalog.md).**
+**Current handoff: [M07b, Wayfarer entry](docs/handoffs/M07b-wayfarer-entry.md).**
+Follow [ADR 0091](docs/architecture/0091-wayfarer-entry.md) and the
+[entry contract](docs/wayfarer-entry.md). Recheck the authenticated roster and
+settled regional writer before login. Only explicit reconnect can restore a
+detached actor. Preserve life and original pending operations across fresh
+session and stream identities. M07c adds durable inventory. Full REQ-M07
+remains NOT_RUN. Manual UI and audible checks remain paused.
+
+The [M07a handoff](docs/handoffs/M07a-wayfarer-catalog.md) remains applicable.
 Follow the [reference game plan](docs/roadmap/reference-game-plan.md),
 [ADR 0090](docs/architecture/0090-wayfarer-catalog.md) and
 [catalog contract](docs/wayfarer-catalog.md). Keep game rules in SharkWayfarer
 and source I/O in Tools. Preserve project and scene identity, exact file revisions
 and atomic item/quest validation. Authoring never grants player or server authority.
-M07b adds character selection, authenticated world entry and reconnect.
-Manual UI and audible checks remain paused.
 
 The [24g handoff](docs/handoffs/24g-audio-acceptance.md) remains applicable.
 Follow [audio acceptance](docs/audio-acceptance.md). Keep the four-entity
@@ -740,7 +746,8 @@ allocation boundary.
 | --- | --- |
 | EngineCore | Shared scene/math/timing/networking and CPU contracts; no presentation/authoring dependencies |
 | EngineClient / Engine | Client presentation; Engine is the client composition interface |
-| SharkWayfarer | Reference game definitions using only Core, with file access and JSON kept in EngineTools |
+| SharkWayfarer | Reference game definitions, entry protocol and client state using only Core |
+| SharkWayfarerServer | Authenticated player entry using SharkWayfarer and EngineStorage |
 | EngineTools | CPU authoring and imports using Core, with private Wayfarer validation, independently buildable without Client or Editor |
 | Editor | Tools and Client; adapters use shared authoring services |
 | Runtime | Engine only; no Editor, Tools, ImGui/ImGuizmo, source parsers/decoders or offline shader compiler |

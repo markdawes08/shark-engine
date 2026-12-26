@@ -888,7 +888,7 @@
       "planned_fixture": "MMOWorld/QuestTradePartyLoop, ConcurrentTradeDisconnect, CharacterReconnectUI and BoundedChat fixtures.",
       "verification": {
         "status": "NOT_RUN",
-        "reason": "M07a supplies Wayfarer item and quest authoring. Character entry, authoritative gameplay, persistence, social features, client UI and connected two-player acceptance remain open. Native authoring interaction is deferred under BL-M07A-UI-01."
+        "reason": "M07a and M07b supply Wayfarer authoring, authenticated character selection, world entry and reconnect. Inventory, equipment, quest rewards, trade, social features, client UI and two-player acceptance remain open. Native authoring interaction is deferred under BL-M07A-UI-01."
       }
     },
     {
@@ -1012,6 +1012,17 @@
   ],
   "implemented_surface": {
     "features": [
+      {
+        "id": "wayfarer.entry",
+        "name": "Wayfarer character selection, persistent world entry and reconnect",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.entry", "shark.storage.characters", "shark.core.net-mtls", "shark.boundary"],
+        "test_sources": ["tests/wayfarer_entry_cases.hpp", "tests/wayfarer_wire_tests.cpp", "tests/storage_character_tests.cpp", "tests/core_net_mtls_tests.cpp", "cmake/CheckRuntimeBoundary.cmake"],
+        "fixtures": ["games/wayfarer/src/entry_client.cpp", "games/wayfarer/server/src/entry_server.cpp", "tests/server_gameplay_fixture.hpp", "tests/server_region_cases.hpp", "docs/wayfarer-entry.md"],
+        "fixture_reason": "Real authenticated connections exercise prepared regional actors and reconnect after damage, death and failed reply publication.",
+        "external_fixture_reason": "The regional owner needs SQLite, native physics and resident traversal with live mTLS peers.",
+        "featureworld_cases": []
+      },
       {
         "id": "wayfarer.catalog",
         "name": "Wayfarer item, gear and quest definitions",
@@ -4393,6 +4404,28 @@
         "fixtures": ["docs/character-authoring.md", "tests/fixtures/gltf_character/rig.gltf", "tests/fixtures/gltf_character/rig.bin", "editor/asset_widget.cpp"],
         "fixture_reason": "Public discovery and a fresh terminal process inspect the same saved rig, clip phase, attachment and LOD through retained imports. The Editor adapter exercises typed preparation, ownable pose data and stale dependency rejection.",
         "external_fixture_reason": "The asset inventory, cache and exact metadata revisions need real project files and process owners. They do not mutate a FeatureWorld Scene.",
+        "featureworld_cases": []
+      },
+      {
+        "id": "wayfarer.roster",
+        "name": "List the authenticated player's character choices",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.entry", "shark.storage.characters"],
+        "test_sources": ["tests/wayfarer_entry_cases.hpp", "tests/wayfarer_wire_tests.cpp", "tests/storage_character_tests.cpp"],
+        "fixtures": ["games/wayfarer/include/shark/wayfarer/entry_wire.hpp", "server/storage/src/characters.cpp", "docs/wayfarer-entry.md"],
+        "fixture_reason": "Verify bounded character IDs and names, certificate ownership, membership revisions and committed names during pending saves.",
+        "external_fixture_reason": "Account admission uses a live player certificate and the durable character registry.",
+        "featureworld_cases": []
+      },
+      {
+        "id": "wayfarer.enter",
+        "name": "Enter or resume an authenticated regional character",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.entry"],
+        "test_sources": ["tests/wayfarer_entry_cases.hpp", "tests/wayfarer_wire_tests.cpp"],
+        "fixtures": ["games/wayfarer/include/shark/wayfarer/entry_client.hpp", "games/wayfarer/server/include/shark/wayfarer/entry_server.hpp", "games/wayfarer/src/entry_wire.cpp", "tests/server_region_cases.hpp", "docs/wayfarer-entry.md"],
+        "fixture_reason": "Reject stale and foreign choices, protect the current writer and restore a detached life on fresh session and gameplay streams.",
+        "external_fixture_reason": "The entry exchange needs real transports, durable ownership and the live regional simulation.",
         "featureworld_cases": []
       },
       {

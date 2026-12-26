@@ -63,6 +63,21 @@ struct RuntimeStats {
     bool reconciliation_required;
 };
 
+// A server-side observation only. Entity identity is for resolving a trusted
+// scene binding and must not be transmitted as part of a player roster.
+struct SelectionCharacter {
+    net::CharacterId character;
+    WorldEntityId entity;
+    Name name;
+    bool operator==(const SelectionCharacter&) const = default;
+};
+struct SelectionRoster {
+    net::AccountId account;
+    std::uint64_t revision;
+    std::vector<SelectionCharacter> characters;
+    bool operator==(const SelectionRoster&) const = default;
+};
+
 // Server-only creating-thread owner. Hydrates one SessionAuthority from complete
 // durable records before admission; never exposes a mutable store/session bypass.
 // Synchronous I/O is for the current idle service/fixtures, not a live tick loop.
@@ -88,6 +103,9 @@ class CharacterAuthority final {
     // updated only when the original worker result is drained on this owner.
     [[nodiscard]] Result<std::optional<RegionOwnership>>
     region_ownership(net::CharacterId character) const;
+    // Entry needs a settled writer. Even a completed ownership control can
+    // have changed the database before the host has taken its receipt.
+    [[nodiscard]] Result<RegionWriter> entry_writer(net::CharacterId character) const;
     [[nodiscard]] Result<std::vector<RuntimePendingCut>> runtime_pending() const;
     // Trusted host controls, not player intents. They share the sixteen-slot
     // worker budget; one control and one gameplay operation per account may
@@ -118,6 +136,10 @@ class CharacterAuthority final {
     // bounded authentication budgets. It does not issue or restore a session.
     [[nodiscard]] Result<CharacterRoster> roster(net::TlsTransport& transport,
                                                  net::AccountId account, MonotonicTime now);
+    // Same account admission, without worker or Store I/O. Revision tracks
+    // membership only. Names reflect committed saves drained by this owner.
+    [[nodiscard]] Result<SelectionRoster>
+    selection_roster(net::TlsTransport& transport, net::AccountId account, MonotonicTime now);
     [[nodiscard]] Result<CharacterRecord> create_character(net::TlsTransport& transport,
                                                            net::AccountId account,
                                                            std::uint64_t expected_roster_revision,

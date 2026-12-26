@@ -17,6 +17,7 @@ namespace shark::server {
 
 inline constexpr std::size_t movement_maximum_characters = 32;
 inline constexpr std::size_t movement_pending_inputs = net::movement_maximum_pending_inputs;
+inline constexpr double movement_body_radius = 0.5;
 inline constexpr double movement_speed = net::movement_profile_speed;
 // Leaves headroom below the native 256 m/s total-vector ceiling even after
 // horizontal input is packed to float. Ordinary falling velocity is preserved.
@@ -24,6 +25,8 @@ inline constexpr double movement_maximum_vertical_speed = net::movement_profile_
 inline constexpr std::uint32_t movement_tick_hz = net::movement_profile_tick_hz;
 inline constexpr std::uint32_t movement_collision_substeps =
     net::movement_profile_collision_substeps;
+
+[[nodiscard]] bool movement_body_supported(const PhysicsBodyState& body) noexcept;
 
 struct MovementDelivery {
     std::uint64_t connection;

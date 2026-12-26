@@ -23,15 +23,17 @@ bool same_session(const net::SessionSnapshot& a, const net::SessionSnapshot& b) 
     return a.session == b.session && a.account == b.account && a.character == b.character &&
            a.ownership_epoch == b.ownership_epoch && b.active && b.ready;
 }
-bool character_body(const PhysicsBodyState& body) {
+} // namespace
+
+bool movement_body_supported(const PhysicsBodyState& body) noexcept {
     return body.settings && body.geometry == PhysicsBodyGeometry::primitive &&
            body.motion == BodyMotion::dynamic_body &&
-           body.settings->shape == ColliderShape::sphere && body.settings->radius == 0.5 &&
-           body.settings->mass == 1 && body.settings->friction == 0 &&
-           body.settings->restitution == 0 && !body.settings->is_trigger &&
-           body.settings->collision_mask != 0 && body.pose.scale == math::Vec3{1};
+           body.settings->shape == ColliderShape::sphere &&
+           body.settings->radius == movement_body_radius && body.settings->mass == 1 &&
+           body.settings->friction == 0 && body.settings->restitution == 0 &&
+           !body.settings->is_trigger && body.settings->collision_mask != 0 &&
+           body.pose.scale == math::Vec3{1};
 }
-} // namespace
 
 Result<bool> movement_coverage(std::span<const MovementDomain> domains, math::Vec3 from,
                                math::Vec3 to) {
@@ -168,7 +170,7 @@ struct CharacterMovement::Impl {
         if (!state)
             return state.error();
         if (actor.body.world != physics_world || state.value().entity != actor.entity ||
-            !character_body(state.value()))
+            !movement_body_supported(state.value()))
             return rejected("server.movement.body", "Character body profile or identity changed");
         return state;
     }
@@ -491,7 +493,8 @@ Result<MovementTick> CharacterMovement::step_host(GameplayAccess& access, Scene&
                     translate_world_position(impl_->origin, {intended.x, intended.y, intended.z});
                 if (!to)
                     return to.error();
-                const auto allowed = traversal->allows_motion(from.value(), to.value(), 0.5);
+                const auto allowed =
+                    traversal->allows_motion(from.value(), to.value(), movement_body_radius);
                 if (!allowed)
                     return allowed.error();
                 if (!allowed.value()) {

@@ -34,6 +34,13 @@ struct RegionGrant {
     std::uint64_t generation;
     bool operator==(const RegionGrant&) const = default;
 };
+// A preflight observation for a trusted host. The normal bind/reconnect path
+// still checks the actual ready transport and writer at publication.
+struct RegionEntry {
+    EntityHandle entity;
+    storage::RegionWriter writer;
+    std::optional<RegionGrant> detached;
+};
 struct RegionBinding {
     RegionGrant grant;
     CombatBinding gameplay;
@@ -163,6 +170,10 @@ class RegionWorld final {
     RegionWorld(RegionWorld&&) = delete;
     RegionWorld& operator=(RegionWorld&&) = delete;
 
+    [[nodiscard]] Result<RegionEntry> prepare_entry(storage::CharacterAuthority& authority,
+                                                    net::AccountId account,
+                                                    const storage::SelectionCharacter& character,
+                                                    MonotonicTime now);
     [[nodiscard]] Result<RegionBinding> bind(storage::CharacterAuthority& authority,
                                              net::TlsTransport& transport, EntityHandle entity,
                                              MonotonicTime now);
