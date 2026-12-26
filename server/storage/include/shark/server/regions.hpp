@@ -263,6 +263,11 @@ class RegionWorld final {
     // same immutable request before submit. A ticket settles without peers.
     [[nodiscard]] Result<TradeParticipant>
     trade_participant(TradePeer peer, storage::CharacterAuthority& authority, MonotonicTime now);
+    [[nodiscard]] Result<TradeParticipant>
+    social_participant(TradePeer peer, storage::CharacterAuthority& authority, MonotonicTime now);
+    // Trusted host lifecycle operations still obey the regional execution fence.
+    [[nodiscard]] Result<void> social_context(storage::CharacterAuthority& authority,
+                                              MonotonicTime now);
     [[nodiscard]] Result<storage::RuntimeTicket>
     submit_trade(TradePeer first, TradePeer second, storage::CharacterAuthority& authority,
                  const net::SessionEnvelope& confirmation, const storage::TradeRequest& request,

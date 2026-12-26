@@ -1276,12 +1276,17 @@ function on_combat(kind,tick,actor,target,distance) return true,25,10 end
     duel.fixture.complete = true;
 }
 
+// Fixtures depend on the regional and entry helpers above their cases.
+// clang-format off
 #include "server_region_cases.hpp"
 #include "server_transfer_cases.hpp"
 #include "wayfarer_entry_cases.hpp"
 #include "wayfarer_equipment_cases.hpp"
 #include "wayfarer_inventory_cases.hpp"
 #include "wayfarer_quest_cases.hpp"
+#include "wayfarer_social_cases.hpp"
+#include "wayfarer_chat_cases.hpp"
 #include "wayfarer_trade_cases.hpp"
+// clang-format on
 
 #include "server_region_process_cases.hpp"

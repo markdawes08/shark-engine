@@ -169,6 +169,11 @@ the worker ticket. `take_trade` settles it for the host even after either
 connection closes. Only a separately authorized read can refresh a player's
 private bag.
 
+[Party and chat](wayfarer-social.md) use `social_participant` to check
+the current session, attached actor and settled writer. Social operations
+stop during a frozen regional cut. The retained game host keeps parties
+and pending chat alongside the co-located world across its handoff.
+
 ## Persistent prepare, cut and commit
 
 The persistent profile allows one active handoff and at most eight retained

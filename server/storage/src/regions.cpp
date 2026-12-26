@@ -1412,6 +1412,29 @@ Result<TradeParticipant> RegionWorld::trade_participant(TradePeer peer,
     });
 }
 
+Result<TradeParticipant> RegionWorld::social_participant(TradePeer peer,
+                                                         storage::CharacterAuthority& authority,
+                                                         MonotonicTime now) {
+    return boundary<TradeParticipant>("server.regions.social.participant", [&] {
+        const auto& actor = impl_->durable_actor(RegionDurableKind::inventory, peer.grant,
+                                                 authority, peer.transport, now);
+        if (require_value(authority.entry_writer(actor.character)) != *actor.writer)
+            fail("Social access requires a settled writer");
+        return TradeParticipant{{actor.writer->store, actor.session.account, actor.character},
+                                actor.session.session,
+                                actor.session.ownership_epoch,
+                                actor.binding.target};
+    });
+}
+
+Result<void> RegionWorld::social_context(storage::CharacterAuthority& authority,
+                                         MonotonicTime now) {
+    return boundary<void>("server.regions.social.context", [&] {
+        impl_->clock(now);
+        impl_->owner_authority(authority);
+    });
+}
+
 Result<storage::RuntimeTicket> RegionWorld::submit_trade(TradePeer first, TradePeer second,
                                                          storage::CharacterAuthority& authority,
                                                          const net::SessionEnvelope& confirmation,

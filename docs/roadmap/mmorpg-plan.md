@@ -449,6 +449,8 @@ strikes. A claim commits the item and completion flag together.
 [Trades](../wayfarer-trade.md) exchange one stack or part of it per player.
 Both players confirm the same revision. A single ticket follows the exchange
 across a regional handoff.
+[Party membership and chat](../wayfarer-social.md) use authenticated regional
+sessions and remain available across co-located handoffs.
 Build a small game module and data set covering character selection,
 equipment/inventory, a combat/loot/quest loop, death/respawn, atomic two-player
 trade, party and bounded authenticated chat. Add HUD/input focus for health,

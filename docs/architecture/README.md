@@ -148,6 +148,7 @@ not establish file or gameplay-wire formats.
 | [0093](0093-wayfarer-equipment.md) | Owned equipment, combat power and replicated character appearance |
 | [0094](0094-wayfarer-quests.md) | NPC combat, persistent quest credit and one-time loot |
 | [0095](0095-wayfarer-trade.md) | Two-player trade and paired inventory receipts |
+| [0096](0096-wayfarer-social.md) | Party membership and authenticated bounded chat |
 
 The [machine-readable requirements](../coverage/requirements.json) assign
 implementation and verification ownership. A later assignment may refine an

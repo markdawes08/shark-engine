@@ -21,6 +21,8 @@ server combat power and replicated weapon and armor choices.
 to durable progress, one-time loot and reconnect recovery.
 [M07f](../handoffs/M07f-wayfarer-trade.md) adds [two-player trade](../wayfarer-trade.md)
 with revised offers, two approvals and atomic settlement through handoff.
+[M07g](../handoffs/M07g-wayfarer-social.md) adds [party membership and chat](../wayfarer-social.md)
+through the authenticated regional owner.
 Full REQ-M07 remains NOT_RUN pending the
 [remaining checkpoints](../roadmap/reference-game-plan.md).
 

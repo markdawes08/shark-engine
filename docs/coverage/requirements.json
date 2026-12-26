@@ -888,7 +888,7 @@
       "planned_fixture": "MMOWorld/QuestTradePartyLoop, ConcurrentTradeDisconnect, CharacterReconnectUI and BoundedChat fixtures.",
       "verification": {
         "status": "NOT_RUN",
-        "reason": "M07a through M07f supply Wayfarer authoring, authenticated entry, reconnect, durable inventory, equipment, NPC combat, one-time quest rewards and atomic two-player trade. Party, chat, client UI and full two-player acceptance remain open. Native authoring interaction is deferred under BL-M07A-UI-01."
+        "reason": "M07a through M07g supply Wayfarer authoring, authenticated entry, reconnect, durable inventory, equipment, quests, atomic trade, party membership and bounded authenticated chat. Client UI and full two-player acceptance remain open. Native authoring interaction is deferred under BL-M07A-UI-01."
       }
     },
     {
@@ -1012,6 +1012,28 @@
   ],
   "implemented_surface": {
     "features": [
+      {
+        "id": "wayfarer.party",
+        "name": "Authenticated party membership and visibility",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.social"],
+        "test_sources": ["tests/server_movement_tests.cpp", "tests/wayfarer_social_cases.hpp"],
+        "fixtures": ["games/wayfarer/server/include/shark/wayfarer/party.hpp", "games/wayfarer/server/src/party.cpp", "tests/server_region_cases.hpp"],
+        "fixture_reason": "Exercise membership, current session checks and visibility across a regional handoff.",
+        "external_fixture_reason": "Party membership requires authenticated players and an active regional world.",
+        "featureworld_cases": []
+      },
+      {
+        "id": "wayfarer.chat",
+        "name": "Bounded authenticated player chat",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.social"],
+        "test_sources": ["tests/server_movement_tests.cpp", "tests/wayfarer_chat_cases.hpp"],
+        "fixtures": ["games/wayfarer/server/include/shark/wayfarer/chat.hpp", "games/wayfarer/server/src/chat.cpp", "tests/server_region_cases.hpp"],
+        "fixture_reason": "Exercise authorized senders and recipients, message limits and flood handling.",
+        "external_fixture_reason": "Chat delivery requires actual authenticated player connections and regional ownership.",
+        "featureworld_cases": []
+      },
       {
         "id": "wayfarer.trade",
         "name": "Two-player trade with revised offers, mutual confirmation and atomic inventory exchange",
@@ -4450,6 +4472,116 @@
         "fixtures": ["docs/character-authoring.md", "tests/fixtures/gltf_character/rig.gltf", "tests/fixtures/gltf_character/rig.bin", "editor/asset_widget.cpp"],
         "fixture_reason": "Public discovery and a fresh terminal process inspect the same saved rig, clip phase, attachment and LOD through retained imports. The Editor adapter exercises typed preparation, ownable pose data and stale dependency rejection.",
         "external_fixture_reason": "The asset inventory, cache and exact metadata revisions need real project files and process owners. They do not mutate a FeatureWorld Scene.",
+        "featureworld_cases": []
+      },
+      {
+        "id": "wayfarer.party.create",
+        "name": "Create a party for an authenticated player",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.social"],
+        "test_sources": ["tests/server_movement_tests.cpp", "tests/wayfarer_social_cases.hpp"],
+        "fixtures": ["games/wayfarer/server/include/shark/wayfarer/party.hpp", "games/wayfarer/server/src/party.cpp", "tests/server_region_cases.hpp"],
+        "fixture_reason": "Create membership for the current regional player.",
+        "external_fixture_reason": "The game server checks live player sessions and party ownership.",
+        "featureworld_cases": []
+      },
+      {
+        "id": "wayfarer.party.invite",
+        "name": "Invite an authenticated player to a party",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.social"],
+        "test_sources": ["tests/server_movement_tests.cpp", "tests/wayfarer_social_cases.hpp"],
+        "fixtures": ["games/wayfarer/server/include/shark/wayfarer/party.hpp", "games/wayfarer/server/src/party.cpp", "tests/server_region_cases.hpp"],
+        "fixture_reason": "Bind a bounded invitation to the party and current target session.",
+        "external_fixture_reason": "The game server checks live player sessions and party ownership.",
+        "featureworld_cases": []
+      },
+      {
+        "id": "wayfarer.party.accept",
+        "name": "Accept an outstanding party invitation",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.social"],
+        "test_sources": ["tests/server_movement_tests.cpp", "tests/wayfarer_social_cases.hpp"],
+        "fixtures": ["games/wayfarer/server/include/shark/wayfarer/party.hpp", "games/wayfarer/server/src/party.cpp", "tests/server_region_cases.hpp"],
+        "fixture_reason": "Check the recipient and retain membership for the current party.",
+        "external_fixture_reason": "The game server checks live player sessions and party ownership.",
+        "featureworld_cases": []
+      },
+      {
+        "id": "wayfarer.party.leave",
+        "name": "Leave the current party",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.social"],
+        "test_sources": ["tests/server_movement_tests.cpp", "tests/wayfarer_social_cases.hpp"],
+        "fixtures": ["games/wayfarer/server/include/shark/wayfarer/party.hpp", "games/wayfarer/server/src/party.cpp", "tests/server_region_cases.hpp"],
+        "fixture_reason": "Remove the caller from its party and resolve the remaining membership.",
+        "external_fixture_reason": "The game server checks live player sessions and party ownership.",
+        "featureworld_cases": []
+      },
+      {
+        "id": "wayfarer.party.view",
+        "name": "Observe the current party membership",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.social"],
+        "test_sources": ["tests/server_movement_tests.cpp", "tests/wayfarer_social_cases.hpp"],
+        "fixtures": ["games/wayfarer/server/include/shark/wayfarer/party.hpp", "games/wayfarer/server/src/party.cpp", "tests/server_region_cases.hpp"],
+        "fixture_reason": "Return membership only to an authorized current participant.",
+        "external_fixture_reason": "The game server checks live player sessions and party ownership.",
+        "featureworld_cases": []
+      },
+      {
+        "id": "wayfarer.party.same_party",
+        "name": "Check shared party membership",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.social"],
+        "test_sources": ["tests/server_movement_tests.cpp", "tests/wayfarer_social_cases.hpp"],
+        "fixtures": ["games/wayfarer/server/include/shark/wayfarer/party.hpp", "games/wayfarer/server/src/party.cpp", "tests/server_region_cases.hpp"],
+        "fixture_reason": "Check membership for authorized server operations.",
+        "external_fixture_reason": "The game server checks live player sessions and party ownership.",
+        "featureworld_cases": []
+      },
+      {
+        "id": "wayfarer.chat.send",
+        "name": "Send bounded authenticated chat",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.social"],
+        "test_sources": ["tests/server_movement_tests.cpp", "tests/wayfarer_chat_cases.hpp"],
+        "fixtures": ["games/wayfarer/server/include/shark/wayfarer/chat.hpp", "games/wayfarer/server/src/chat.cpp", "games/wayfarer/server/src/party.cpp"],
+        "fixture_reason": "Validate the sender, message content, delivery scope and flood limits.",
+        "external_fixture_reason": "Chat requires current authenticated connections and recipient checks.",
+        "featureworld_cases": []
+      },
+      {
+        "id": "wayfarer.chat.take",
+        "name": "Receive authorized chat messages",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.social"],
+        "test_sources": ["tests/server_movement_tests.cpp", "tests/wayfarer_chat_cases.hpp"],
+        "fixtures": ["games/wayfarer/server/include/shark/wayfarer/chat.hpp", "games/wayfarer/server/src/chat.cpp", "games/wayfarer/server/src/party.cpp"],
+        "fixture_reason": "Deliver bounded pending messages only to their current authorized recipient.",
+        "external_fixture_reason": "Chat requires current authenticated connections and recipient checks.",
+        "featureworld_cases": []
+      },
+      {
+        "id": "wayfarer.party.shared_revision",
+        "name": "Check a shared party revision",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.social"],
+        "test_sources": ["tests/server_movement_tests.cpp", "tests/wayfarer_social_cases.hpp", "tests/wayfarer_chat_cases.hpp"],
+        "fixtures": ["games/wayfarer/server/include/shark/wayfarer/party.hpp", "games/wayfarer/server/src/party.cpp", "tests/server_region_cases.hpp"],
+        "fixture_reason": "Validate both live participants and bind their current party revision.",
+        "external_fixture_reason": "The game server checks party membership under its retained regional owner.",
+        "featureworld_cases": []
+      },
+      {
+        "id": "wayfarer.party.forget",
+        "name": "Remove a party through trusted host cleanup",
+        "requirement_ids": ["REQ-M07"],
+        "test_ids": ["shark.wayfarer.social"],
+        "test_sources": ["tests/server_movement_tests.cpp", "tests/wayfarer_social_cases.hpp", "tests/wayfarer_chat_cases.hpp"],
+        "fixtures": ["games/wayfarer/server/include/shark/wayfarer/party.hpp", "games/wayfarer/server/src/party.cpp", "tests/server_region_cases.hpp"],
+        "fixture_reason": "Allow the trusted host to release a party and its membership.",
+        "external_fixture_reason": "The game server checks party membership under its retained regional owner.",
         "featureworld_cases": []
       },
       {

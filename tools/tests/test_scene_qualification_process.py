@@ -73,6 +73,16 @@ LUA_CASES = {
     'lua.input.action': 'featureworld.input-actions',
 }
 GAMEPLAY_SURFACES = {
+    'wayfarer.party.shared_revision': 'shark.wayfarer.social',
+    'wayfarer.party.forget': 'shark.wayfarer.social',
+    'wayfarer.chat.send': 'shark.wayfarer.social',
+    'wayfarer.chat.take': 'shark.wayfarer.social',
+    'wayfarer.party.create': 'shark.wayfarer.social',
+    'wayfarer.party.invite': 'shark.wayfarer.social',
+    'wayfarer.party.accept': 'shark.wayfarer.social',
+    'wayfarer.party.leave': 'shark.wayfarer.social',
+    'wayfarer.party.view': 'shark.wayfarer.social',
+    'wayfarer.party.same_party': 'shark.wayfarer.social',
     'wayfarer.trade.open': 'shark.wayfarer.trade',
     'wayfarer.trade.offer': 'shark.wayfarer.trade',
     'wayfarer.trade.confirm': 'shark.wayfarer.trade',
@@ -189,7 +199,7 @@ def audit(manifest, cpu, gpu, registered, declared):
     # These tests share CMake target guards with the respective profile markers.
     # A disabled target still needs its literal CTest declaration below.
     server_tests = {'shark.server.movement', 'shark.server.combat', 'shark.server.gameplay-lifecycle',
-                    'shark.wayfarer.entry', 'shark.wayfarer.quests', 'shark.wayfarer.trade',
+                    'shark.wayfarer.entry', 'shark.wayfarer.quests', 'shark.wayfarer.trade', 'shark.wayfarer.social',
                     'shark.storage.characters',
                     'shark.wayfarer.inventory', 'shark.storage.inventory', 'shark.wayfarer.equipment'}
     other_profile = {}
