@@ -1,5 +1,6 @@
 // Original Shark-authored offline source and geometry fixtures; project MIT license.
 #include "export_content_stage.hpp"
+#include "shark/tools/audio_asset.hpp"
 #include "shark/tools/client_export.hpp"
 #include "shark/tools/gltf_asset.hpp"
 
@@ -128,6 +129,7 @@ struct Fixture {
     CountedGltf gltf;
     GltfResourceImporter resource;
     ByteAssetImporter bytes;
+    AudioAssetImporter audio;
     std::unique_ptr<ProjectFiles> files;
     std::unique_ptr<AssetCatalog> catalog;
     std::unique_ptr<AssetImports> imports;
@@ -138,7 +140,7 @@ struct Fixture {
         REQUIRE(fs::create_directory(root));
         files = take(ProjectFiles::open(root));
         catalog = take(AssetCatalog::create(*files, id<ProjectId>(1)));
-        const std::array<AssetImporter*, 3> registry{&gltf, &resource, &bytes};
+        const std::array<AssetImporter*, 4> registry{&gltf, &resource, &bytes, &audio};
         imports = take(AssetImports::open(*files, *catalog, id<ProjectId>(1), registry));
     }
     ~Fixture() {
@@ -265,7 +267,8 @@ TEST_CASE("client export captures builtin startup content without saving authori
     take(validate_client_export(candidate, *owner, *fixture.catalog, *fixture.imports));
 }
 
-TEST_CASE("Audio components survive preview but reject export before staging", "[client-export]") {
+TEST_CASE("Viewport-only preparation keeps audio settings but cannot stage them",
+          "[client-export]") {
     Fixture fixture;
     auto owner = authored();
     const auto entity = id<AuthoredEntityId>(100);
@@ -280,7 +283,12 @@ TEST_CASE("Audio components survive preview but reject export before staging", "
         edit(*owner, SetAudioListenerCommand{entity, listener});
     }
     const auto before = take(owner->capture());
-    const auto candidate = fixture.prepare(*owner);
+    auto request = fixture.request(*owner);
+    request.resolve_audio = false;
+    const auto candidate =
+        take(prepare_client_export(*owner, *fixture.catalog, *fixture.imports, request));
+    CHECK(candidate.has_audio());
+    CHECK(candidate.audio().empty());
     const auto preview = load(candidate);
     const auto state = take(preview->scene().entity_state(take(preview->scene().find(entity))));
     CHECK(state.audio_source == source);
@@ -301,6 +309,85 @@ TEST_CASE("Audio components survive preview but reject export before staging", "
     CHECK(rejected.error().context.asset_id == clip);
     CHECK_FALSE(fs::exists(output));
     CHECK(take(owner->capture()).scene == before.scene);
+    if (source) {
+        request.resolve_audio = true;
+        CHECK_FALSE(prepare_client_export(*owner, *fixture.catalog, *fixture.imports, request));
+    } else {
+        const auto full = fixture.prepare(*owner);
+        CHECK(full.has_audio());
+        CHECK(full.audio().empty());
+    }
+}
+
+TEST_CASE("Client export stages one attributed PCM file per fresh clip", "[client-export]") {
+    Fixture fixture;
+    auto owner = authored();
+    const auto asset = id<AssetId>(15);
+    edit(*owner, SetAudioSourceCommand{id<AuthoredEntityId>(100), AudioSource{asset}});
+    edit(*owner, SetAudioSourceCommand{id<AuthoredEntityId>(101), AudioSource{asset}});
+    const auto camera = id<AuthoredEntityId>(4);
+    edit(*owner, SetAudioListenerCommand{camera, AudioListener{}});
+
+    // Two mono PCM16 samples at 48 kHz, +0.5 and -0.5.
+    constexpr char wave[] = "RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\1\0\1\0\x80\xbb\0\0\0\x77\1\0"
+                            "\2\0\x10\0data\4\0\0\0\0\x40\0\xc0";
+    const std::string_view bytes{wave, sizeof(wave) - 1};
+    fixture.seed(15, bytes, "audio", "shark.audio", "{}", {}, AssetAudience::client);
+    fixture.refresh();
+    const auto prepare = [&] {
+        return prepare_client_export(*owner, *fixture.catalog, *fixture.imports,
+                                     fixture.request(*owner));
+    };
+    CHECK_FALSE(prepare()); // No implicit import.
+    const auto key = fixture.publish(15);
+    const auto candidate = take(prepare());
+    REQUIRE(candidate.audio().size() == 1);
+    REQUIRE(candidate.sources().size() == 1);
+    const auto& clip = candidate.audio().front();
+    CHECK(clip.asset == asset);
+    CHECK(clip.payload == take(prepare_audio_clip({48000, 1, {.5F, -.5F}})));
+    CHECK(candidate.payload_bytes() == candidate.scene_payload().size() + clip.payload.size());
+    CHECK(candidate.sources().front().key == key);
+
+    Fixture scratch;
+    const auto output = scratch.root / "stage";
+    const auto shader = scratch.root / "test.spv";
+    write(shader, std::string{"\x03\x02\x23\x07"} + std::string(16, '\0'));
+    const auto before = take(owner->capture());
+    const auto project_path = path("game.sharkproject");
+    const ExportProject project{*fixture.files, project_path, before.project, *fixture.catalog};
+    const auto stage =
+        take(stage_client_export(candidate, project, fixture.root, shader, shader, output));
+    CHECK(stage.content.at("schema_version") == 3);
+    const auto& source = stage.content.at("sources").at(0);
+    CHECK(source.at("origin") == "Original Shark source 15");
+    CHECK(source.at("license") == "MIT");
+    CHECK(source.at("key") == key.to_hex());
+    const auto file = "bin/" + prepared_startup_audio_path(asset);
+    CHECK(stage.content.at("files").contains(file));
+    const auto payload = read(output / file);
+    CHECK(std::ranges::equal(std::as_bytes(std::span{payload}), clip.payload));
+    const auto startup_bytes = read(output / "bin" / prepared_startup_filename);
+    const auto startup = take(decode_prepared_startup(std::as_bytes(std::span{startup_bytes})));
+    REQUIRE(startup.audio);
+    REQUIRE(startup.audio->size() == 1);
+    CHECK(startup.audio->front().key == key);
+    CHECK(startup.audio->front().file.digest == take(sha256(clip.payload)));
+    CHECK_FALSE(startup.scripts);
+    take(validate_client_export(candidate, *owner, *fixture.catalog, *fixture.imports));
+    SECTION("A source replacement invalidates both publication and another preparation") {
+        write(fixture.root / fixture.source(15).text(), "invalid");
+    }
+    SECTION("Attribution must still name the original sidecar revision") {
+        auto metadata = fixture.metadata(15);
+        metadata.origin = "Changed attribution";
+        fixture.metadata(15, std::move(metadata));
+    }
+    SECTION("A second enabled listener invalidates the scene") {
+        edit(*owner, SetAudioListenerCommand{id<AuthoredEntityId>(100), AudioListener{}});
+    }
+    CHECK_FALSE(validate_client_export(candidate, *owner, *fixture.catalog, *fixture.imports));
+    CHECK_FALSE(prepare());
 }
 
 TEST_CASE("scripted preview retains settings while export requires a client source closure",

@@ -1,5 +1,9 @@
 # Terminal authoring protocol
 
+[Offline audio](audio-play.md) adds the `audio` observation to `scene.physics`
+start, status and sequenced receipts. Supply current client imports for all
+referenced clips. Status and request replay never advance the mixer.
+
 `SharkAuthor` is a CPU terminal adapter over the existing
 [ProjectFiles](project-files.md), [AuthoredScene](authored-scenes.md),
 [component schemas and bounded queries](scene-inspection.md). 15a supplies discovery
@@ -248,7 +252,7 @@ Query the actual host rather than assuming a method count or device capability:
 
 The fixed capabilities are `cpu_authoring:true`, `mutations:true`, `imports:true`,
 `background_jobs:true`, `scene_runs:true`, `offline_play:true`, `physics_preview:true`,
-`input_actions:true`, `play_hud:true`, `script_preview:true`, `prefabs:true` and `world_cells:true`. `standalone_export` reflects the
+`input_actions:true`, `play_hud:true`, `offline_audio:true`, `script_preview:true`, `prefabs:true` and `world_cells:true`. `standalone_export` reflects the
 configured Windows helper, and `device_capture` reflects the installed Client
 adapter. These flags advertise supported paths, not a claim that arbitrary inputs
 or hardware will succeed. Unavailable export/capture requests fail explicitly even

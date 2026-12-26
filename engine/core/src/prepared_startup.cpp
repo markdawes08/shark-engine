@@ -38,11 +38,30 @@ void validate(const PreparedStartup& value) {
         remaining -= mesh.file.bytes;
         previous = mesh.asset;
     }
-    if (value.scripts)
+    if (value.scripts) {
         require(value.scripts->bytes >= envelope_bytes + 92 + script_record_minimum &&
                     value.scripts->bytes <= prepared_scripts_maximum_bytes &&
                     value.scripts->bytes <= remaining,
                 "Prepared scripts exceed file or aggregate limits");
+        remaining -= value.scripts->bytes;
+    }
+    if (!value.audio)
+        return;
+    require(value.audio->size() <= prepared_audio_maximum_clips,
+            "Prepared startup exceeds its audio clip count bound");
+    previous.reset();
+    for (const auto& clip : *value.audio) {
+        require(clip.asset != builtin_cube_asset_id() && clip.asset != builtin_plane_asset_id() &&
+                    (!previous || *previous < clip.asset) &&
+                    std::none_of(value.meshes.begin(), value.meshes.end(),
+                                 [&](const auto& mesh) { return mesh.asset == clip.asset; }),
+                "Expected sorted unique audio assets distinct from meshes");
+        require(clip.file.bytes >= 68 && clip.file.bytes <= prepared_audio_maximum_bytes &&
+                    clip.file.bytes % 4 == 0 && clip.file.bytes <= remaining,
+                "Prepared audio exceeds file or aggregate limits");
+        remaining -= clip.file.bytes;
+        previous = clip.asset;
+    }
 }
 
 void validate_sources(std::span<const PreparedScript> scripts) {
@@ -74,10 +93,15 @@ void validate_bundle(const PreparedStartup& startup, std::span<const PreparedScr
     validate(startup);
     require(!scripts.empty(), "A prepared script bundle cannot be empty");
     validate_sources(scripts);
-    for (const auto& script : scripts)
+    for (const auto& script : scripts) {
         require(std::none_of(startup.meshes.begin(), startup.meshes.end(),
                              [&](const auto& mesh) { return mesh.asset == script.asset; }),
                 "Script asset conflicts with a prepared mesh");
+        if (startup.audio)
+            require(std::none_of(startup.audio->begin(), startup.audio->end(),
+                                 [&](const auto& clip) { return clip.asset == script.asset; }),
+                    "Script asset conflicts with a prepared audio clip");
+    }
 }
 void write_file(Writer& writer, const PreparedFileIdentity& value) {
     writer.u32(value.bytes);
@@ -94,6 +118,10 @@ PreparedFileIdentity read_file(Reader& reader) {
 
 std::string prepared_startup_mesh_path(AssetId asset) {
     return "content/" + asset.value().to_string() + ".sharkmesh";
+}
+
+std::string prepared_startup_audio_path(AssetId asset) {
+    return "content/audio/" + asset.value().to_string() + ".sharkpcm";
 }
 
 Result<std::vector<std::byte>> encode_prepared_startup(const PreparedStartup& value) {
@@ -114,9 +142,20 @@ Result<std::vector<std::byte>> encode_prepared_startup(const PreparedStartup& va
             writer.id(mesh.asset.value());
             write_file(writer, mesh.file);
         }
+        if (value.audio)
+            writer.u8(value.scripts ? 1 : 0);
         if (value.scripts)
             write_file(writer, *value.scripts);
-        return wrap(magic, writer.output, prepared_startup_maximum_bytes, value.scripts ? 2 : 1);
+        if (value.audio) {
+            writer.u32(static_cast<std::uint32_t>(value.audio->size()));
+            for (const auto& clip : *value.audio) {
+                writer.id(clip.asset.value());
+                write_file(writer, clip.file);
+                writer.raw(clip.key.bytes);
+            }
+        }
+        const auto version = value.audio ? 3U : value.scripts ? 2U : 1U;
+        return wrap(magic, writer.output, prepared_startup_maximum_bytes, version);
     });
 }
 
@@ -125,7 +164,7 @@ Result<PreparedStartup> decode_prepared_startup(std::span<const std::byte> paylo
         Reader header{payload, 0};
         static_cast<void>(header.raw(8));
         const auto version = header.u32();
-        require(version == 1 || version == 2, "Unsupported startup version (expected 1 or 2)");
+        require(version >= 1 && version <= 3, "Unsupported startup version (expected 1, 2 or 3)");
         Reader reader{unwrap(payload, magic, prepared_startup_maximum_bytes, version),
                       prepared_startup_maximum_bytes};
         PreparedStartup result{reader.id(),
@@ -145,6 +184,22 @@ Result<PreparedStartup> decode_prepared_startup(std::span<const std::byte> paylo
             result.meshes.push_back({AssetId{reader.id()}, read_file(reader)});
         if (version == 2)
             result.scripts = read_file(reader);
+        if (version == 3) {
+            const auto has_scripts = reader.u8();
+            require(has_scripts <= 1, "Invalid startup script presence flag");
+            if (has_scripts)
+                result.scripts = read_file(reader);
+            const auto clips =
+                reader.count(prepared_audio_maximum_clips, 84, sizeof(PreparedStartupAudio));
+            auto& audio = result.audio.emplace();
+            audio.reserve(clips);
+            for (std::size_t i = 0; i < clips; ++i) {
+                PreparedStartupAudio clip{AssetId{reader.id()}, read_file(reader), {}};
+                const auto key = reader.raw(clip.key.bytes.size());
+                std::copy(key.begin(), key.end(), clip.key.bytes.begin());
+                audio.push_back(clip);
+            }
+        }
         reader.finish();
         validate(result);
         return result;

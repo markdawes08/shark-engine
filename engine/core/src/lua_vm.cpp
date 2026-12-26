@@ -289,6 +289,69 @@ struct LuaVm::Impl {
         lua_setfield(state, -2, "repeated");
         return 1;
     }
+    // Keep Scene observations and all C++ temporaries out of luaL_error's frame.
+    static BindingResult queue_audio(lua_State* state, PlayAudioAction action) noexcept {
+        BindingResult output;
+        auto* self = current(state);
+        if (!valid_context(self, output))
+            return output;
+        auto& context = *self->active;
+        if (!context.audio || context.profile != LuaProfile::client_presentation ||
+            context.phase == LuaPhase::load || context.phase == LuaPhase::destroy) {
+            binding_error(output, "shark.audio requires an active client audio host");
+            return output;
+        }
+        double value = 0.0;
+        if (action == PlayAudioAction::set_volume) {
+            if (lua_gettop(state) != 1 || lua_type(state, 1) != LUA_TNUMBER) {
+                binding_error(output, "shark.audio.set_volume expects one number in [0, 1]");
+                return output;
+            }
+            value = lua_tonumber(state, 1);
+            if (!std::isfinite(value) || value < 0.0 || value > 1.0) {
+                binding_error(output, "shark.audio.set_volume expects one number in [0, 1]");
+                return output;
+            }
+        } else if (action == PlayAudioAction::set_looping) {
+            if (lua_gettop(state) != 1 || !lua_isboolean(state, 1)) {
+                binding_error(output, "shark.audio.set_looping expects one boolean");
+                return output;
+            }
+            value = lua_toboolean(state, 1) ? 1.0 : 0.0;
+        } else if (lua_gettop(state) != 0) {
+            binding_error(output, "Audio playback controls expect no arguments");
+            return output;
+        }
+        if (context.audio->size() >= play_audio_maximum_commands) {
+            binding_error(output, "Audio command buffer is full");
+            return output;
+        }
+        try {
+            auto entity = context.scene->inspect_entity(
+                context.entity.handle,
+                {.name = false, .transform = false, .hierarchy = false, .audio_source = true});
+            if (!entity) {
+                binding_error(output, entity.error().message);
+                return output;
+            }
+            const auto& current_entity = entity.value().entities().front();
+            if (current_entity.reference != context.entity || !current_entity.audio_source ||
+                !current_entity.audio_source->enabled) {
+                binding_error(output, "shark.audio requires an enabled AudioSource on self");
+                return output;
+            }
+            context.audio->push_back({context.entity.handle, action, value});
+        } catch (...) {
+            binding_error(output, "Cannot queue audio command");
+        }
+        return output;
+    }
+
+    template <PlayAudioAction Action> static int audio_control(lua_State* state) {
+        const auto result = queue_audio(state, Action);
+        return result.error[0] ? luaL_error(state, "%s", result.error) : 0;
+    }
+
     static int hud_show(lua_State* state) {
         const auto* self = current(state);
         const auto* context = self ? self->active : nullptr;
@@ -676,6 +739,20 @@ struct LuaVm::Impl {
         lua_pushcfunction(state, &Impl::hud_show);
         lua_setfield(state, -2, "show");
         lua_setfield(state, -2, "hud");
+        lua_newtable(state);
+        lua_pushcfunction(state, &Impl::audio_control<PlayAudioAction::play>);
+        lua_setfield(state, -2, "play");
+        lua_pushcfunction(state, &Impl::audio_control<PlayAudioAction::pause>);
+        lua_setfield(state, -2, "pause");
+        lua_pushcfunction(state, &Impl::audio_control<PlayAudioAction::resume>);
+        lua_setfield(state, -2, "resume");
+        lua_pushcfunction(state, &Impl::audio_control<PlayAudioAction::stop>);
+        lua_setfield(state, -2, "stop");
+        lua_pushcfunction(state, &Impl::audio_control<PlayAudioAction::set_volume>);
+        lua_setfield(state, -2, "set_volume");
+        lua_pushcfunction(state, &Impl::audio_control<PlayAudioAction::set_looping>);
+        lua_setfield(state, -2, "set_looping");
+        lua_setfield(state, -2, "audio");
         lua_newtable(state);
         lua_pushcfunction(state, &Impl::clamp);
         lua_setfield(state, -2, "clamp");

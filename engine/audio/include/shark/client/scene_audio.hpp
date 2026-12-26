@@ -1,6 +1,7 @@
 #pragma once
 
 #include "shark/client/audio_mixer.hpp"
+#include "shark/play_audio.hpp"
 #include "shark/scene_render.hpp"
 
 namespace shark::client {
@@ -20,6 +21,11 @@ struct SceneAudioSource {
     std::optional<AudioVoiceHandle> voice{};
     // A stopping voice may still occupy a mixer slot. Render and update again.
     bool pending_start{};
+    // Overrides last for this attachment only. Authored settings stay unchanged.
+    std::optional<double> volume_override{};
+    std::optional<bool> loop_override{};
+    bool paused{};
+    bool restart{};
 };
 
 struct SceneAudioFrame {
@@ -52,6 +58,10 @@ class SceneAudio final {
     [[nodiscard]] Result<void> close();
 
   private:
+    friend class OfflineAudio;
+    Result<void> submit(const Scene&, SceneRevision, std::span<const SceneAudioClip>,
+                        const RenderOrigin&, std::span<const EntityHandle>,
+                        std::span<const PlayAudioCommand>);
     explicit SceneAudio(std::unique_ptr<AudioMixer> mixer);
     std::unique_ptr<AudioMixer> mixer_;
     SceneAudioFrame frame_{};

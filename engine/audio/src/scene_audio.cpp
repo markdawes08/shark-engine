@@ -77,7 +77,10 @@ float gain(const Emitter& emitter, const std::optional<math::Vec3>& listener) no
 
 SceneAudioFrame capture(const Scene& scene, SceneRevision expected, const RenderOrigin& origin,
                         std::span<const SceneAudioClip> clips, std::span<const EntityHandle> starts,
-                        const SceneAudioFrame& previous) {
+                        const SceneAudioFrame& previous,
+                        std::span<const PlayAudioCommand> commands) {
+    if (commands.size() > play_audio_maximum_commands)
+        fail("Too many script audio controls");
     if (previous.revision.scene_instance &&
         expected.scene_instance != previous.revision.scene_instance)
         fail("Audio owner belongs to another scene", ErrorCode::conflict);
@@ -139,8 +142,8 @@ SceneAudioFrame capture(const Scene& scene, SceneRevision expected, const Render
         page = take(scene.continue_query(*page.next_cursor()));
     }
     result.sources.reserve(emitters.size());
-    std::size_t matched{};
-    for (const auto& emitter : emitters) {
+    std::size_t matched{}, controlled{};
+    for (auto& emitter : emitters) {
         const auto& source = emitter.settings;
         const auto old =
             std::find_if(previous.sources.begin(), previous.sources.end(), [&](const auto& value) {
@@ -150,11 +153,54 @@ SceneAudioFrame capture(const Scene& scene, SceneRevision expected, const Render
         const bool start = std::find(starts.begin(), starts.end(), emitter.entity) != starts.end();
         if (start)
             ++matched;
-        result.sources.push_back({emitter.entity, source.clip, gain(emitter, listener),
-                                  source.looping, source.play_on_start,
-                                  attached ? old->voice : std::nullopt,
-                                  start || (attached ? old->pending_start : source.play_on_start)});
+        SceneAudioSource next{emitter.entity, source.clip, 0.F, source.looping,
+                              source.play_on_start};
+        next.pending_start = start || (attached ? old->pending_start : source.play_on_start);
+        if (attached) {
+            next.voice = old->voice;
+            next.volume_override = old->volume_override;
+            next.loop_override = old->loop_override;
+            next.paused = old->paused;
+        }
+        // No samples elapse within one callback batch. Fold its controls in order
+        // before deriving spatial gain and publishing one mixer snapshot.
+        for (const auto& command : commands) {
+            if (command.entity != emitter.entity)
+                continue;
+            ++controlled;
+            switch (command.action) {
+            case PlayAudioAction::play:
+                if (attached)
+                    next.voice = old->voice;
+                next.pending_start = true;
+                next.restart = true;
+                next.paused = false;
+                break;
+            case PlayAudioAction::stop:
+                next.voice.reset();
+                next.pending_start = next.restart = next.paused = false;
+                break;
+            case PlayAudioAction::pause:
+            case PlayAudioAction::resume:
+                if (next.voice || next.pending_start)
+                    next.paused = command.action == PlayAudioAction::pause;
+                break;
+            case PlayAudioAction::set_volume:
+                next.volume_override = command.value;
+                break;
+            case PlayAudioAction::set_looping:
+                next.loop_override = command.value != 0.0;
+                break;
+            }
+        }
+        if (next.volume_override)
+            emitter.settings.volume = *next.volume_override;
+        next.gain = gain(emitter, listener);
+        next.looping = next.loop_override.value_or(source.looping);
+        result.sources.push_back(next);
     }
+    if (controlled != commands.size())
+        fail("Stale or disabled script audio source", ErrorCode::invalid_id);
     if (matched != starts.size())
         fail("Duplicate, stale or disabled audio start", ErrorCode::invalid_id);
     return result;
@@ -173,9 +219,15 @@ Result<std::unique_ptr<SceneAudio>> SceneAudio::create() {
 Result<void> SceneAudio::update(const Scene& scene, SceneRevision expected,
                                 std::span<const SceneAudioClip> clips, const RenderOrigin& origin,
                                 std::span<const EntityHandle> starts) {
+    return submit(scene, expected, clips, origin, starts, {});
+}
+Result<void> SceneAudio::submit(const Scene& scene, SceneRevision expected,
+                                std::span<const SceneAudioClip> clips, const RenderOrigin& origin,
+                                std::span<const EntityHandle> starts,
+                                std::span<const PlayAudioCommand> commands) {
     try {
         take(mixer_->check_owner());
-        auto next = capture(scene, expected, origin, clips, starts, frame_);
+        auto next = capture(scene, expected, origin, clips, starts, frame_, commands);
         take(mixer_->sync_sources(next.sources, clips));
         frame_ = std::move(next);
         return {};

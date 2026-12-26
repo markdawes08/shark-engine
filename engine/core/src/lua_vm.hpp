@@ -3,6 +3,7 @@
 #include "shark/combat_rules.hpp"
 #include "shark/error.hpp"
 #include "shark/input_actions.hpp"
+#include "shark/play_audio.hpp"
 #include "shark/play_hud.hpp"
 #include "shark/scene.hpp"
 
@@ -10,6 +11,7 @@
 #include <cstdint>
 #include <memory>
 #include <string_view>
+#include <vector>
 
 namespace shark::detail {
 
@@ -102,6 +104,7 @@ struct LuaCallContext {
                         LuaEntityReply&) noexcept {nullptr};
     const ActionFrame* actions{nullptr};
     PlayHud* hud{nullptr};
+    std::vector<PlayAudioCommand>* audio{nullptr};
 };
 
 class LuaVm final {

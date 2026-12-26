@@ -1,5 +1,6 @@
 #pragma once
 
+#include "shark/audio_clip.hpp"
 #include "shark/content_digest.hpp"
 #include "shark/prepared_scene.hpp"
 #include "shark/script_runtime.hpp"
@@ -14,6 +15,9 @@ inline constexpr std::string_view prepared_startup_scene_path = "content/startup
 inline constexpr std::string_view prepared_startup_scripts_path = "content/startup.sharkscripts";
 inline constexpr std::size_t prepared_scripts_maximum_bytes = 1024 * 1024;
 inline constexpr std::size_t prepared_scripts_maximum_instances = 16;
+inline constexpr std::size_t prepared_audio_maximum_clips = 32;
+inline constexpr std::size_t prepared_audio_maximum_bytes =
+    64 + audio_clip_maximum_samples * sizeof(float);
 inline constexpr std::string_view prepared_startup_vertex_path = "assets/scene-vs.spv";
 inline constexpr std::string_view prepared_startup_pixel_path = "assets/scene-ps.spv";
 
@@ -26,6 +30,16 @@ struct PreparedStartupMesh {
     AssetId asset;
     PreparedFileIdentity file;
     bool operator==(const PreparedStartupMesh&) const = default;
+};
+struct PreparedStartupAudio {
+    AssetId asset;
+    PreparedFileIdentity file;
+    ContentDigest key; // Import cache identity used by the attribution inventory.
+    bool operator==(const PreparedStartupAudio&) const = default;
+};
+struct PreparedAudioClip {
+    AssetId asset;
+    std::vector<std::byte> payload;
 };
 
 // Engine-owned development startup inventory. Project is the source project's
@@ -45,6 +59,8 @@ struct PreparedStartup {
     std::vector<PreparedStartupMesh> meshes{};
     // Absent in v1. A v2 descriptor always binds one client source bundle.
     std::optional<PreparedFileIdentity> scripts{};
+    // Present in v3, even if the scene only has listeners. Includes disabled sources.
+    std::optional<std::vector<PreparedStartupAudio>> audio{};
     bool operator==(const PreparedStartup&) const = default;
 };
 
@@ -65,6 +81,7 @@ decode_prepared_scripts(const PreparedStartup& startup, std::span<const std::byt
                                                      std::span<const PreparedScript> scripts);
 
 [[nodiscard]] std::string prepared_startup_mesh_path(AssetId asset);
+[[nodiscard]] std::string prepared_startup_audio_path(AssetId asset);
 [[nodiscard]] Result<std::vector<std::byte>> encode_prepared_startup(const PreparedStartup& value);
 [[nodiscard]] Result<PreparedStartup> decode_prepared_startup(std::span<const std::byte> payload);
 

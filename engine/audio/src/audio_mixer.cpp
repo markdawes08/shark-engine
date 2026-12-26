@@ -55,6 +55,7 @@ struct Slot {
     std::uint64_t generation{};
     bool stop_requested{};
     AudioPlayback submitted{};
+    bool submitted_paused{};
     std::atomic<std::uint64_t> observation{};
 
     AudioVoiceStatus status() const noexcept {
@@ -66,7 +67,7 @@ struct Slot {
     }
 };
 
-enum class Action { start, pause, resume, volume, loop, stop, stop_all };
+enum class Action { start, restart, pause, resume, volume, loop, stop, stop_all };
 struct Command {
     Action action;
     AudioVoiceHandle handle{};
@@ -235,6 +236,9 @@ struct AudioMixer::Impl {
             voice.state == State::stopped)
             return;
         switch (command.action) {
+        case Action::restart:
+            voice = Voice{voice.buffer, command.handle.generation, command.playback};
+            break;
         case Action::pause:
             voice.state = State::paused;
             break;
@@ -330,7 +334,9 @@ Result<void> AudioMixer::check_owner() const {
 // capacity checks before publishing a complete frame to the existing consumer.
 Result<void> AudioMixer::sync_sources(std::span<SceneAudioSource> sources,
                                       std::span<const SceneAudioClip> clips) {
-    std::array<Command, 2 * audio_mixer_maximum_voices> batch{};
+    // A retained voice uses at most volume, loop and pause. Each other slot
+    // receives a stop or start, with an optional initial pause.
+    std::array<Command, 3 * audio_mixer_maximum_voices> batch{};
     std::array<std::unique_ptr<Buffer>, audio_mixer_maximum_voices> prepared{};
     std::array<bool, audio_mixer_maximum_voices> occupied{};
     std::size_t count{};
@@ -354,19 +360,28 @@ Result<void> AudioMixer::sync_sources(std::span<SceneAudioSource> sources,
             batch[count++] = {Action::stop, handle};
             continue;
         }
-        if (found->pending_start)
+        if (found->pending_start && !found->restart)
             return conflict("Audio source is already playing");
     }
-    // Each still-playing source may need two updates. Compare to the previous
+    // Compare controls with the previous
     // submission, not an observation which can lag behind queued commands.
     for (auto& source : sources) {
         const AudioPlayback playback{source.gain, source.looping};
         if (source.voice) {
-            const auto& previous = impl_->slots[source.voice->slot].submitted;
-            if (previous.volume != playback.volume)
-                batch[count++] = {Action::volume, *source.voice, playback};
-            if (previous.looping != playback.looping)
-                batch[count++] = {Action::loop, *source.voice, playback};
+            const auto& slot = impl_->slots[source.voice->slot];
+            if (source.restart) {
+                batch[count++] = {Action::restart, *source.voice, playback};
+                source.pending_start = false;
+            } else {
+                if (slot.submitted.volume != playback.volume)
+                    batch[count++] = {Action::volume, *source.voice, playback};
+                if (slot.submitted.looping != playback.looping)
+                    batch[count++] = {Action::loop, *source.voice, playback};
+            }
+            if (source.paused != (!source.restart && slot.submitted_paused))
+                batch[count++] = {source.paused ? Action::pause : Action::resume, *source.voice,
+                                  playback};
+            source.restart = false;
             continue;
         }
         if (!source.pending_start)
@@ -388,6 +403,9 @@ Result<void> AudioMixer::sync_sources(std::span<SceneAudioSource> sources,
             source.pending_start = false;
             source.voice = AudioVoiceHandle{impl_->id, i, slot.generation + 1};
             batch[count++] = {Action::start, *source.voice, playback, prepared[i].get()};
+            if (source.paused)
+                batch[count++] = {Action::pause, *source.voice, playback};
+            source.restart = false;
             break;
         }
     }
@@ -404,6 +422,10 @@ Result<void> AudioMixer::sync_sources(std::span<SceneAudioSource> sources,
             continue;
         }
         slot.submitted = command.playback;
+        if (command.action == Action::pause)
+            slot.submitted_paused = true;
+        else if (command.action != Action::volume && command.action != Action::loop)
+            slot.submitted_paused = false;
         if (command.action == Action::start) {
             slot.buffer = std::move(prepared[command.handle.slot]);
             slot.generation = command.handle.generation;

@@ -2,6 +2,7 @@
 
 #include "shark/error.hpp"
 #include "shark/physics.hpp"
+#include "shark/play_audio.hpp"
 #include "shark/play_hud.hpp"
 #include "shark/runtime_prefab.hpp"
 #include "shark/scene_identity.hpp"
@@ -209,6 +210,7 @@ class ScriptRuntime final {
   private:
     friend class OfflineSimulation;
     // Only the simulation can tell when the entire tick has succeeded.
+    void bind_audio(std::vector<PlayAudioCommand>& commands) noexcept;
     [[nodiscard]] PlayHud pending_hud() const noexcept;
     [[nodiscard]] Result<void> start_impl(Scene& scene, PhysicsWorld* physics);
     [[nodiscard]] Result<void> update_impl(Scene& scene, PhysicsWorld* physics,

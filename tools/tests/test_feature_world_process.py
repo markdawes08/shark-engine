@@ -93,6 +93,8 @@ def main():
                     assert owning_test in entry['test_ids'], entry['id']
                 mapped.append(entry['id'])
         assert {entry['id'] for entry in manifest['implemented_surface']['lua_api']} == {
+            'lua.audio.play', 'lua.audio.pause', 'lua.audio.resume', 'lua.audio.stop',
+            'lua.audio.set-volume', 'lua.audio.set-looping',
             'lua.entity.name', 'lua.entity.position', 'lua.entity.camera-near',
             'lua.entity.set-name', 'lua.time.tick', 'lua.time.delta',
             'lua.log.info', 'lua.math.clamp', 'lua.api-version',

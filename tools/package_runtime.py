@@ -44,6 +44,8 @@ STARTUP = "bin/startup.sharkstart"
 STARTUP_SCENE = "bin/content/startup.sharkscene"
 STARTUP_SCRIPTS = "bin/content/startup.sharkscripts"
 SCRIPT_BUNDLE_MAXIMUM = 1024 * 1024
+AUDIO_SAMPLES_MAXIMUM = 480_000
+AUDIO_CLIP_MAXIMUM = 64 + 4 * AUDIO_SAMPLES_MAXIMUM
 BUILTIN_ASSETS = {"00000000-0000-4000-8000-000000000013", "00000000-0000-4000-8000-000000000014"}
 SCENE_VERTEX = "bin/assets/scene-vs.spv"
 SCENE_PIXEL = "bin/assets/scene-ps.spv"
@@ -93,7 +95,7 @@ def validate_content_record(record: dict) -> dict:
     exact_record(record, {"format", "schema_version", "project", "world", "scene", "camera", "name",
                           "target", "dirty", "files", "sources"}, "client export content")
     if (record["format"] != "shark.client-export-content" or type(record["schema_version"]) is not int
-            or record["schema_version"] not in (1, 2) or type(record["dirty"]) is not bool):
+            or record["schema_version"] not in (1, 2, 3) or type(record["dirty"]) is not bool):
         raise ValueError("Unsupported client export content version/state")
     for name in ("project", "world", "scene", "camera"):
         content_id(record[name])
@@ -104,9 +106,9 @@ def validate_content_record(record: dict) -> dict:
     required = {STARTUP, STARTUP_SCENE, SCENE_VERTEX, SCENE_PIXEL}
     if record["schema_version"] == 2:
         required.add(STARTUP_SCRIPTS)
-    if not isinstance(files, dict) or not required <= files.keys() or len(files) > len(required) + 126:
+    if not isinstance(files, dict) or not required <= files.keys() or len(files) > 5 + 126 + 32:
         raise ValueError("Incomplete or oversized client export file inventory")
-    meshes, total = [], 0
+    meshes, audio, total = set(), set(), 0
     for path, identity in files.items():
         if path == STARTUP:
             maximum = 64 * 1024
@@ -114,8 +116,11 @@ def validate_content_record(record: dict) -> dict:
             maximum = 4 * 1024 * 1024
         elif path == STARTUP_SCENE:
             maximum = 4 * 1024 * 1024
-        elif path == STARTUP_SCRIPTS and record["schema_version"] == 2:
+        elif path == STARTUP_SCRIPTS and record["schema_version"] >= 2:
             maximum = SCRIPT_BUNDLE_MAXIMUM
+        elif record["schema_version"] == 3 and (clip := re.fullmatch(r"bin/content/audio/([^/]+)\.sharkpcm", path)):
+            audio.add(content_id(clip[1]))
+            maximum = AUDIO_CLIP_MAXIMUM
         else:
             match = re.fullmatch(r"bin/content/([^/]+)\.sharkmesh", path)
             if match is None:
@@ -123,15 +128,19 @@ def validate_content_record(record: dict) -> dict:
             asset = content_id(match[1])
             if asset in BUILTIN_ASSETS:
                 raise ValueError("Built-in assets must not be external export payloads")
-            meshes.append(asset)
+            meshes.add(asset)
             maximum = 2 * 1024 * 1024
         file_identity(identity, maximum)
         if path in (SCENE_VERTEX, SCENE_PIXEL) and (identity["bytes"] < 20 or identity["bytes"] % 4):
             raise ValueError("Invalid scene shader length")
+        if path.endswith(".sharkpcm") and (identity["bytes"] < 68 or identity["bytes"] % 4):
+            raise ValueError("Invalid audio clip length")
         if path not in (STARTUP, SCENE_VERTEX, SCENE_PIXEL):
             total += identity["bytes"]
+    if len(meshes) > 126 or len(audio) > 32 or audio & (meshes | BUILTIN_ASSETS):
+        raise ValueError("Invalid client asset count or conflicting audio identity")
     if total > CONTENT_MAXIMUM:
-        raise ValueError("Client scene, meshes and scripts exceed combined byte budget")
+        raise ValueError("Client scene and referenced content exceed combined byte budget")
     sources = record["sources"]
     if not isinstance(sources, list) or len(sources) > 128:
         raise ValueError("Invalid client attribution inventory")
@@ -143,13 +152,13 @@ def validate_content_record(record: dict) -> dict:
             raise ValueError("Invalid attribution cache key")
         content_text(source["origin"], 1024)
         content_text(source["license"], 128)
-    if source_ids != sorted(set(source_ids)) or not set(meshes) <= set(source_ids):
-        raise ValueError("Attribution must be unique, sorted and cover every exported mesh")
+    if source_ids != sorted(set(source_ids)) or not (meshes | audio) <= set(source_ids):
+        raise ValueError("Attribution must be unique, sorted and cover every exported mesh and clip")
     return record
 
 
 class _PreparedReader:
-    """Bounded little-endian reads shared by the descriptor and script inventory."""
+    """Bounded little-endian reads for prepared startup content."""
 
     def __init__(self, data: bytes, magic: bytes, version: int, maximum: int):
         if (not 44 <= len(data) <= maximum or data[:8] != magic
@@ -200,8 +209,22 @@ def validate_startup_descriptor(data: bytes, record: dict) -> None:
         if take(16) != uuid.UUID(asset).bytes:
             raise ValueError("Startup mesh identity/order differs from content")
         identity(path)
+    if record["schema_version"] == 3 and take(1)[0] != int(STARTUP_SCRIPTS in record["files"]):
+        raise ValueError("Startup script presence differs from content")
     if STARTUP_SCRIPTS in record["files"]:
         identity(STARTUP_SCRIPTS)
+    if record["schema_version"] == 3:
+        clips = sorted(path for path in record["files"] if path.endswith(".sharkpcm"))
+        if integer() != len(clips):
+            raise ValueError("Startup audio count differs from content")
+        keys = {row["asset"]: row["key"] for row in record["sources"]}
+        for path in clips:
+            asset = Path(path).stem
+            if take(16) != uuid.UUID(asset).bytes:
+                raise ValueError("Startup audio identity/order differs from content")
+            identity(path)
+            if take(32).hex() != keys.get(asset):
+                raise ValueError("Startup audio attribution key differs from content")
     reader.finish()
 
 
@@ -220,7 +243,7 @@ def validate_script_path(path: bytes) -> None:
 
 
 def validate_script_bundle(data: bytes, record: dict) -> None:
-    if (record["schema_version"] != 2 or len(data) > SCRIPT_BUNDLE_MAXIMUM
+    if (record["schema_version"] not in (2, 3) or len(data) > SCRIPT_BUNDLE_MAXIMUM
             or record["files"].get(STARTUP_SCRIPTS) != {"bytes": len(data), "sha256": digest(data)}):
         raise ValueError("Script bundle identity differs from content")
     reader = _PreparedReader(data, b"SHKSCRP1", 1, SCRIPT_BUNDLE_MAXIMUM)
@@ -234,7 +257,8 @@ def validate_script_bundle(data: bytes, record: dict) -> None:
     count = reader.integer()
     if not 1 <= count <= 16:
         raise ValueError("Invalid prepared script count")
-    assets = BUILTIN_ASSETS | {Path(path).stem for path in record["files"] if path.endswith(".sharkmesh")}
+    assets = BUILTIN_ASSETS | {Path(path).stem for path in record["files"]
+                               if path.endswith((".sharkmesh", ".sharkpcm"))}
     sources = {row["asset"]: row["key"] for row in record["sources"]}
     folded = set()
     previous = b""
@@ -262,15 +286,33 @@ def validate_script_bundle(data: bytes, record: dict) -> None:
     reader.finish()
 
 
+def validate_audio_clip(data: bytes, identity: dict) -> None:
+    if len(data) != identity["bytes"] or digest(data) != identity["sha256"]:
+        raise ValueError("Packaged audio differs from content")
+    reader = _PreparedReader(data, b"SHARKPCM", 1, AUDIO_CLIP_MAXIMUM)
+    rate, channels, frames, begin, end = struct.unpack("<5I", reader.take(20))
+    count = frames * channels
+    if (not 8000 <= rate <= 48000 or channels not in (1, 2)
+            or not 1 <= count <= AUDIO_SAMPLES_MAXIMUM or len(data) != 64 + 4 * count
+            or ((begin or end) and not begin < end <= frames)):
+        raise ValueError("Invalid packaged PCM layout or loop")
+    if any(not -1 <= sample <= 1 for sample, in struct.iter_unpack("<f", memoryview(data)[64:])):
+        raise ValueError("Invalid packaged PCM sample")
+
+
 def validate_prepared_inventory(content: dict[str, bytes], record: dict) -> None:
     validate_startup_descriptor(content[STARTUP], record)
-    if STARTUP_SCRIPTS in record["files"]:
-        # Core validates the component inventory. Check its enclosing scene
-        # version and identity here before accepting the script bundle.
-        scene = _PreparedReader(content[STARTUP_SCENE], b"SHKSCNE1", 4, 4 * 1024 * 1024)
+    if record["schema_version"] >= 2:
+        # Runtime checks the exact component inventory in the loaded Scene.
+        version = 5 if record["schema_version"] == 3 else 4
+        scene = _PreparedReader(content[STARTUP_SCENE], b"SHKSCNE1", version, 4 * 1024 * 1024)
         if scene.take(16) != uuid.UUID(record["scene"]).bytes:
-            raise ValueError("Scripted startup scene identity differs from content")
+            raise ValueError("Startup scene identity differs from content")
+    if STARTUP_SCRIPTS in record["files"]:
         validate_script_bundle(content[STARTUP_SCRIPTS], record)
+    for path, identity in record["files"].items():
+        if path.endswith(".sharkpcm"):
+            validate_audio_clip(content[path], identity)
 
 
 def scene_shader_inputs(shaders: Path) -> tuple[Path, Path, dict]:
@@ -719,7 +761,7 @@ def inspect_package(directory: Path, expected_manifest: str) -> dict:
         data = regular_file(directory / name, record["sha256"], maximum)
         if len(data) != record["bytes"]:
             raise ValueError(f"Package size mismatch: {name}")
-        if name in (STARTUP, STARTUP_SCENE, STARTUP_SCRIPTS):
+        if name in (STARTUP, STARTUP_SCENE, STARTUP_SCRIPTS) or name.endswith(".sharkpcm"):
             prepared[name] = data
         total += len(data)
     if total > MAX_PACKAGE:

@@ -2,7 +2,7 @@
 
 #include "authoring_asset_wire.hpp"
 #include "authoring_wire.hpp"
-#include "shark/offline_simulation.hpp"
+#include "shark/client/offline_audio.hpp"
 #include "shark/physics.hpp"
 #include "shark/play_hud.hpp"
 #include "shark/prepared_scene.hpp"
@@ -138,6 +138,15 @@ Json script_logs_json(const std::vector<ScriptLogEntry>& logs) {
 }
 constexpr std::size_t maximum_ticks = 8;
 
+Json audio_json(const PlayAudioStats& audio) {
+    return {{"frames", std::to_string(audio.frames)},
+            {"sources", audio.sources},
+            {"queued", audio.queued},
+            {"playing", audio.playing},
+            {"paused", audio.paused},
+            {"peak", audio.peak},
+            {"listener", audio.listener}};
+}
 Json hud_json(const PlayHud& hud) {
     return {{"score", hud.score ? Json(*hud.score) : Json(nullptr)},
             {"paused", hud.paused},
@@ -158,6 +167,7 @@ struct StoppedPlay {
                 {"completed", true},
                 {"play_state", "edit"},
                 {"hud", nullptr},
+                {"audio", nullptr},
                 {"success",
                  teardown.scripts_closed && teardown.physics_closed && teardown.scene_closed},
                 {"session_id", session.to_string()},
@@ -281,6 +291,11 @@ struct PlaySession {
     const AuthoredEntityId camera;
     const AssetTargetProfile target;
     std::unique_ptr<OfflineSimulation> simulation;
+    std::shared_ptr<const PlayAudioStats> mix;
+
+    PlayAudioStats audio() const noexcept {
+        return mix ? *mix : PlayAudioStats{};
+    }
     std::uint64_t next_sequence{1};
     bool faulted{false};
 
@@ -371,7 +386,12 @@ struct PlaySession {
         if (take(loaded->scene().stats()).instance == source.scene_instance)
             reject("Play requires a fresh runtime Scene");
         const auto sources = take(capture_scripts(loaded->scene()));
-        simulation = take(OfflineSimulation::start(std::move(loaded), sources));
+        std::optional<std::span<const PreparedAudioClip>> clips;
+        if (candidate.has_audio())
+            clips = candidate.audio();
+        auto play = take(client::start_client_simulation(std::move(loaded), sources, clips));
+        simulation = std::move(play.simulation);
+        mix = std::move(play.audio);
     }
 };
 } // namespace
@@ -388,6 +408,7 @@ struct AuthoringPhysics::Impl {
         bool faulted{false};
         PlayTiming timing{};
         PlayHud hud{};
+        PlayAudioStats audio{};
         std::uint32_t executed{};
         std::optional<StepReport> report{};
     };
@@ -423,6 +444,7 @@ struct AuthoringPhysics::Impl {
                 {"op", value.input.at("op")},
                 {"timing", value.timing.json()},
                 {"hud", hud_json(value.hud)},
+                {"audio", audio_json(value.audio)},
                 {"executed", value.executed},
                 {"discarded", value.report ? Json(value.report->discarded) : Json(nullptr)},
                 {"clamped_delta", value.report ? Json(value.report->clamped_delta) : Json(nullptr)},
@@ -443,6 +465,7 @@ struct AuthoringPhysics::Impl {
                 {"action_names", runtime ? Json(runtime->actions.names()) : Json::array()},
                 {"last_stop", last_stop ? last_stop->summary() : Json(nullptr)},
                 {"timing", runtime ? runtime->timing.json() : Json(nullptr)},
+                {"audio", runtime ? audio_json(runtime->audio()) : Json(nullptr)},
                 {"hud", runtime ? hud_json(last_operation ? last_operation->hud : runtime->hud())
                                 : Json(nullptr)},
                 {"session_id", runtime ? Json(runtime->session.to_string()) : Json(nullptr)},
@@ -508,7 +531,7 @@ struct AuthoringPhysics::Impl {
             generation == std::numeric_limits<std::uint64_t>::max())
             reject("Stop the active preview and observe its current generation before starting");
         auto actions = play_actions(parameters);
-        const auto candidate = assets.prepare_current_export(owner, camera, expected, target);
+        const auto candidate = assets.prepare_current_export(owner, camera, expected, target, true);
         auto next = std::make_unique<PlaySession>(candidate.request(), origin, std::move(actions));
         next->initialize(candidate, capture_scripts);
         const auto logs = take(next->simulation->take_logs());
@@ -526,6 +549,7 @@ struct AuthoringPhysics::Impl {
                      {"tick", "0"},
                      {"timing", next->timing.json()},
                      {"hud", hud_json(next->hud())},
+                     {"audio", audio_json(next->audio())},
                      {"action_names", next->actions.names()},
                      {"next_sequence", "1"},
                      {"script_logs", script_logs_json(logs)}};
@@ -651,6 +675,7 @@ struct AuthoringPhysics::Impl {
         // Retain the last complete display before fault handling stops the
         // clock. A blocked or faulted clock is not a user pause.
         last_operation->hud = value.hud();
+        last_operation->audio = value.audio();
         if (value.faulted) {
             value.timing.running = false;
             value.timing.alpha = 1;
@@ -1006,6 +1031,17 @@ Json AuthoringPhysics::method_schema() {
                                 {"blocked", {{"type", "boolean"}}},
                                 {"alpha", {{"type", "number"}, {"minimum", 0}, {"maximum", 1}}}},
                                {"now_ns", "running", "blocked", "alpha"});
+    const Json voices{
+        {"type", "integer"}, {"minimum", 0}, {"maximum", prepared_audio_maximum_clips}};
+    const auto audio =
+        object({{"frames", {{"type", "string"}, {"pattern", "^[0-9]+$"}}},
+                {"sources", voices},
+                {"queued", voices},
+                {"playing", voices},
+                {"paused", voices},
+                {"peak", {{"type", "number"}, {"minimum", 0}, {"maximum", 1}}},
+                {"listener", {{"type", "boolean"}}}},
+               {"frames", "sources", "queued", "playing", "paused", "peak", "listener"});
     const auto hud = object({{"score",
                               {{"type", {"integer", "null"}},
                                {"minimum", std::numeric_limits<std::int32_t>::min()},
@@ -1030,6 +1066,11 @@ Json AuthoringPhysics::method_schema() {
            "unblocked poll or explicit step. Pause, block or cancel_input:true "
            "discards pending changes and releases held actions. Read shark.input.action(name) "
            "in on_fixed_update."},
+          {"audio",
+           "Offline, 800 stereo frames per completed audio tick at 48000 Hz. Client scripts "
+           "control their own source with shark.audio.play(), pause(), resume(), stop(), "
+           "set_volume(0..1) and set_looping(boolean). Read audio on start, status and "
+           "sequenced receipts. Peak is the last block's absolute sample maximum."},
           {"hud",
            "Call shark.hud.show(score_or_nil, paused, game_over, restart) in a client init, "
            "update, fixed update or contact callback. Read hud on status, start and sequenced "
@@ -1069,6 +1110,7 @@ Json AuthoringPhysics::method_schema() {
             {"script_error_count", {{"type", "integer"}, {"minimum", 0}}},
             {"timing", {{"oneOf", Json::array({timing, Json{{"type", "null"}}})}}},
             {"hud", {{"oneOf", Json::array({hud, Json{{"type", "null"}}})}}},
+            {"audio", {{"oneOf", Json::array({audio, Json{{"type", "null"}}})}}},
             {"op", {{"type", "string"}}},
             {"executed", {{"type", "integer"}, {"minimum", 0}, {"maximum", maximum_ticks}}},
             {"discarded", {{"type", {"integer", "null"}}, {"minimum", 0}}},

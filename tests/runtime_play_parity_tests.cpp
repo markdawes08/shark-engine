@@ -5,6 +5,7 @@
 #include <shark/client/action_bindings.hpp>
 #include <shark/client/runtime_play.hpp>
 #include <shark/prepared_startup.hpp>
+#include <shark/tools/audio_asset.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
@@ -61,6 +62,25 @@ constexpr std::string_view game = R"lua(
     end
 )lua";
 
+constexpr std::string_view audio_game = R"lua(
+    function on_init()
+        shark.audio.set_volume(0.5)
+        shark.audio.set_looping(true)
+        shark.audio.play()
+    end
+    function on_fixed_update()
+        local tick = shark.time.tick()
+        if tick == 1 then shark.audio.pause()
+        elseif tick == 2 then shark.audio.resume()
+        elseif tick == 3 then shark.audio.set_volume(0.25)
+        elseif tick == 4 then shark.audio.stop()
+        elseif tick == 5 then
+            shark.audio.set_looping(false)
+            shark.audio.play()
+        end
+    end
+)lua";
+
 struct Scratch {
     fs::path root =
         fs::temp_directory_path() / ("shark-play-parity-" + take(generate_stable_id()).to_string());
@@ -70,7 +90,7 @@ struct Scratch {
     }
 };
 
-void write_shader(const fs::path& path, std::span<const std::uint32_t> words) {
+void write_words(const fs::path& path, std::span<const std::uint32_t> words) {
     std::ofstream file(path, std::ios::binary);
     for (auto word : words)
         for (unsigned shift = 0; shift < 32; shift += 8)
@@ -79,7 +99,8 @@ void write_shader(const fs::path& path, std::span<const std::uint32_t> words) {
     REQUIRE(file);
 }
 
-void stage_game(const fs::path& root, AuthoredEntityId eye, AuthoredEntityId actor) {
+void stage_game(const fs::path& root, AuthoredEntityId eye, AuthoredEntityId actor,
+                bool with_audio = false) {
     const auto source = root / "project";
     REQUIRE(fs::create_directories(source / "scripts"));
     auto files = take(ProjectFiles::open(source));
@@ -97,6 +118,11 @@ void stage_game(const fs::path& root, AuthoredEntityId eye, AuthoredEntityId act
     player.mesh_renderer = MeshRenderer{builtin_cube_asset_id()};
     player.rigid_body = RigidBody{BodyMotion::dynamic_body};
     player.script = Script{"scripts/score.lua", true};
+    if (with_audio) {
+        camera.audio_listener = AudioListener{};
+        player.audio_source =
+            AudioSource{.clip = AssetId{take(generate_stable_id())}, .min_distance = 10.0};
+    }
     SourceEntity trigger{AuthoredEntityId{take(generate_stable_id())}, {}, {"Trigger"}};
     trigger.rigid_body = RigidBody{};
     trigger.rigid_body->is_trigger = true;
@@ -104,7 +130,7 @@ void stage_game(const fs::path& root, AuthoredEntityId eye, AuthoredEntityId act
     take(files->write_scene(project, {project.project, scene, {}, {camera, player, trigger}}, {}));
     take(files->write_project(path, project, {}));
     const auto script = take(ProjectPath::parse(player.script->source));
-    take(files->write_text(script, game, {}));
+    take(files->write_text(script, with_audio ? audio_game : game, {}));
     take(files->write_asset_metadata(take(asset_sidecar_path(script)),
                                      {project.project, AssetId{take(generate_stable_id())},
                                       "script", "Shark parity fixture", "MIT", "shark.lua",
@@ -113,18 +139,38 @@ void stage_game(const fs::path& root, AuthoredEntityId eye, AuthoredEntityId act
 
     auto loaded = take(files->load_scene(project, scene));
     auto catalog = take(AssetCatalog::create(*files, project.project));
-    auto imports = take(AssetImports::open(*files, *catalog, project.project, {}));
-    auto candidate = take(prepare_client_export(*loaded.owner, *catalog, *imports,
-                                                {eye,
-                                                 take(loaded.owner->status()).revision,
-                                                 take(catalog->revision()),
-                                                 take(imports->revision()),
-                                                 {"development", AssetAudience::client}}));
-    write_shader(root / "vs.spv", test::shaders::scene_vs_words);
-    write_shader(root / "ps.spv", test::shaders::scene_ps_words);
+    AudioAssetImporter importer;
+    const std::array<AssetImporter*, 1> registry{&importer};
+    auto imports = take(AssetImports::open(*files, *catalog, project.project, registry));
+    const AssetTargetProfile target{"development", AssetAudience::client};
+    if (with_audio) {
+        // Original RIFF/WAVE, mono PCM16, two source frames at +0.5 and -0.5.
+        constexpr std::array<std::uint32_t, 12> wave{
+            0x46464952, 40,    0x45564157, 0x20746d66, 16, 0x00010001,
+            48000,      96000, 0x00100002, 0x61746164, 4,  0xc0004000};
+        write_words(source / "effect.wav", wave);
+        const auto clip = player.audio_source->clip;
+        const auto sidecar = take(ProjectPath::parse("effect.wav.sharkasset"));
+        take(files->write_asset_metadata(sidecar,
+                                         {project.project, clip, "audio", "Shark parity fixture",
+                                          "MIT", "shark.audio", AssetAudience::client, "{}"},
+                                         {}));
+        const auto revision =
+            take(catalog->refresh(std::array{sidecar}, take(catalog->revision())));
+        const auto cache = take(imports->revision());
+        auto captured = take(imports->prepare(clip, target, revision, cache));
+        take(imports->publish(std::move(captured), revision, cache));
+    }
+    auto candidate =
+        take(prepare_client_export(*loaded.owner, *catalog, *imports,
+                                   {eye, take(loaded.owner->status()).revision,
+                                    take(catalog->revision()), take(imports->revision()), target}));
+    write_words(root / "vs.spv", test::shaders::scene_vs_words);
+    write_words(root / "ps.spv", test::shaders::scene_ps_words);
     const auto stage =
         take(stage_client_export(candidate, {*files, path, project, *catalog}, source,
                                  root / "vs.spv", root / "ps.spv", root / "package"));
+    take(validate_client_export(candidate, *loaded.owner, *catalog, *imports));
     take(validate_export_content_stage(stage, *files));
 }
 
@@ -175,6 +221,82 @@ auto record_game() {
         Frame{again, 11, {edge("jump", "press")}},
         Frame{lost, 14, {edge("jump", "release")}},
         Frame{device.capture(), 14}};
+}
+
+TEST_CASE("Lua sound controls mix the same frozen clip in Editor, Runtime and terminal",
+          "[editor-physics]") {
+    Scratch scratch;
+    const AuthoredEntityId eye{take(generate_stable_id())}, actor{take(generate_stable_id())};
+    stage_game(scratch.root, eye, actor, true);
+    auto project = take(ProjectSession::create(scratch.root / "project", "game.sharkproject"));
+    const auto revision = project->state().revision;
+    PhysicsPanel play{*project};
+    const auto package = scratch.root / "package/bin" / prepared_startup_filename;
+    take(
+        project->refresh_asset_inventory(std::array<std::string_view, 1>{"effect.wav.sharkasset"}));
+    take(play.start(eye, revision, "development", 0ns));
+    take(play.pause(true, 0ns));
+    auto runtime = take(RuntimePlay::open(package));
+    const PlayAudioStats queued{0, 1, 1, 0, 0, 0.F, true};
+    CHECK(play.state().audio == queued);
+    CHECK(runtime->audio() == queued);
+
+    constexpr std::array<PlayAudioStats, 7> expected{{
+        {800, 1, 0, 1, 0, .25F, true},
+        {1600, 1, 0, 0, 1, 0.F, true},
+        {2400, 1, 0, 1, 0, .25F, true},
+        {3200, 1, 0, 1, 0, .125F, true},
+        {4000, 1, 0, 0, 0, 0.F, true},
+        {4800, 1, 0, 0, 0, .125F, true},
+        {5600, 1, 0, 0, 0, 0.F, true},
+    }};
+    auto input = take(InputActions::create(default_play_actions));
+    for (std::size_t i = 0; i < expected.size(); ++i) {
+        CAPTURE(i);
+        take(play.step(0ns));
+        take(runtime->step(take(input.inject(i))));
+        CHECK(play.state().audio == expected[i]);
+        CHECK(runtime->audio() == expected[i]);
+    }
+    take(play.stop());
+    take(runtime->stop());
+    CHECK(play.state().audio == PlayAudioStats{});
+    CHECK(runtime->audio() == PlayAudioStats{});
+
+    const auto call = [&](const Json& params) {
+        auto reply = take(project->request("scene.physics", params.dump()));
+        INFO(reply.json);
+        REQUIRE_FALSE(reply.failed);
+        return Json::parse(reply.json).at("result");
+    };
+    const auto idle = call({{"op", "status"}});
+    const auto start = call({{"op", "start"},
+                             {"owner_scope", idle.at("owner_scope")},
+                             {"expected_generation", idle.at("generation")},
+                             {"expected_revision", idle.at("last_start").at("source_revision")},
+                             {"camera", eye.value().to_string()},
+                             {"target", {{"id", "development"}, {"side", "client"}}}});
+    CHECK(start.at("audio").at("queued") == 1);
+    // The running session retains its immutable sound. A new owner must check
+    // the source again even though the catalog and cache revisions are unchanged.
+    write_words(scratch.root / "project/effect.wav", std::array<std::uint32_t, 1>{0});
+    const Json step{{"op", "step"},
+                    {"session_id", start.at("session_id")},
+                    {"ticks", 1},
+                    {"sequence", "1"},
+                    {"expected_tick", "0"}};
+    const auto first = call(step);
+    CHECK(first.at("audio").at("frames") == "800");
+    CHECK(first.at("audio").at("peak") == .25F);
+    CHECK(call(step) == first);
+    CHECK(call({{"op", "status"}}).at("audio") == first.at("audio"));
+    call({{"op", "stop"}, {"session_id", start.at("session_id")}});
+    CHECK(project->state().revision == revision);
+    CHECK_FALSE(play.start(eye, revision, "development", 0ns));
+    CHECK_FALSE(play.state().active);
+    auto reopened = take(RuntimePlay::open(package));
+    CHECK(reopened->audio() == queued);
+    take(reopened->stop());
 }
 
 TEST_CASE("Recorded gameplay survives replay across Editor, packaged Runtime and terminal",

@@ -138,7 +138,7 @@ Result<SceneCandidate> load_candidate(const SceneLaunchOptions& options,
         if (!play)
             return std::move(play).error();
         SceneCandidate result{{}, play.value()->startup().camera, {}, {}, std::move(play).value()};
-        if (result.play->startup().scripts) {
+        if (result.play->startup().scripts || result.play->startup().audio) {
             auto bindings = ActionBindings::for_play(entry);
             if (!bindings)
                 return std::move(bindings).error();

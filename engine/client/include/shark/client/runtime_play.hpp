@@ -1,7 +1,7 @@
 #pragma once
 
+#include "shark/client/offline_audio.hpp"
 #include "shark/client/prepared_package.hpp"
-#include "shark/offline_simulation.hpp"
 
 namespace shark::client {
 
@@ -37,6 +37,9 @@ class RuntimePlay final {
         value.paused |= manual_pause;
         return value;
     }
+    [[nodiscard]] PlayAudioStats audio() const noexcept {
+        return audio_ && !stopped_ ? *audio_ : PlayAudioStats{};
+    }
     // Submit exactly one default-catalog frame per scheduled tick. Input
     // rejection is atomic. Callback or native failure requires shutdown.
     [[nodiscard]] Result<void> step(const ActionFrame& frame);
@@ -45,8 +48,7 @@ class RuntimePlay final {
     [[nodiscard]] Result<void> stop();
 
   private:
-    RuntimePlay(LoadedPreparedPackage package, InputActions actions,
-                std::unique_ptr<OfflineSimulation> simulation);
+    RuntimePlay(LoadedPreparedPackage package, InputActions actions, ClientSimulation session);
     const std::thread::id owner_{std::this_thread::get_id()};
     PreparedStartup startup_;
     ShaderArtifact vertex_;
@@ -54,6 +56,7 @@ class RuntimePlay final {
     InputActions actions_;
     std::unique_ptr<LoadedPreparedScene> static_scene_;
     std::unique_ptr<OfflineSimulation> simulation_;
+    std::shared_ptr<const PlayAudioStats> audio_;
     std::optional<OfflineStopReport> stopped_;
 };
 } // namespace shark::client

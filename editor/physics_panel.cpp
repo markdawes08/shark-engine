@@ -270,6 +270,23 @@ struct PhysicsPanel::Impl {
         }
         PhysicsPreviewState result;
         const auto& timing = value.at("timing");
+        const auto& mix = value.at("audio");
+        const auto count = [&](const char* field) {
+            const auto& number = mix.at(field);
+            if (!number.is_number_unsigned() || number.get<std::uint64_t>() > 32)
+                fail("Play audio count exceeds the mixer capacity");
+            return number.get<std::uint32_t>();
+        };
+        result.audio = {decimal(mix.at("frames")),
+                        count("sources"),
+                        count("queued"),
+                        count("playing"),
+                        count("paused"),
+                        mix.at("peak").get<float>(),
+                        mix.at("listener").get<bool>()};
+        if (!(result.audio.peak >= 0.F && result.audio.peak <= 1.F) ||
+            result.audio.queued + result.audio.playing + result.audio.paused > result.audio.sources)
+            fail("Play audio observation is inconsistent");
         const auto& hud = value.at("hud");
         const auto& score = hud.at("score");
         if (!score.is_null()) {

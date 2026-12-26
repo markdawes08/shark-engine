@@ -648,7 +648,7 @@ class RuntimePackageTests(unittest.TestCase):
             self.assertEqual(failed["inspection"]["working_directory_after"],
                              [{"path": "failure.log", "kind": "file", "bytes": 20}])
 
-    def scene_inputs(self, root, scripts=None):
+    def scene_inputs(self, root, scripts=None, *, audio=False):
         """Independent byte fixture for package framing; no native/GPU claim."""
         root.mkdir()
         shaders = root / "shaders"
@@ -690,9 +690,10 @@ class RuntimePackageTests(unittest.TestCase):
                   "sources": [{"asset": mesh, "key": "b" * 64, "origin": "Original fixture", "license": "CC0-1.0"}]}
         content = {package.STARTUP_SCENE: b"synthetic prepared scene", package.SCENE_VERTEX: binaries[0],
                    package.SCENE_PIXEL: binaries[1], f"bin/content/{mesh}.sharkmesh": b"synthetic prepared mesh"}
-        if scripts is not None:
+        if scripts is not None or audio:
             scene = uuid.UUID(record["scene"]).bytes + b"synthetic script scene"
-            content[package.STARTUP_SCENE] = b"SHKSCNE1" + struct.pack("<I", 4) + hashlib.sha256(scene).digest() + scene
+            content[package.STARTUP_SCENE] = (b"SHKSCNE1" + struct.pack("<I", 5 if audio else 4)
+                                               + hashlib.sha256(scene).digest() + scene)
         if scripts:
             record["schema_version"] = 2
             bundle = struct.pack("<II", 1, 1)
@@ -706,6 +707,14 @@ class RuntimePackageTests(unittest.TestCase):
                 bundle += struct.pack("<I", len(text)) + text
             content[package.STARTUP_SCRIPTS] = (b"SHKSCRP1" + struct.pack("<I", 1)
                                                 + hashlib.sha256(bundle).digest() + bundle)
+        if audio:
+            record["schema_version"] = 3
+            clip = "60000000-0000-4000-8000-000000000001"
+            clip_path = f"bin/content/audio/{clip}.sharkpcm"
+            record["sources"].append({"asset": clip, "key": "c" * 64, "origin": "PCM fixture",
+                                      "license": "Fixture-license"})
+            samples = struct.pack("<5I2f", 48000, 1, 2, 0, 2, 0.5, -0.5)
+            content[clip_path] = b"SHARKPCM" + struct.pack("<I", 1) + hashlib.sha256(samples).digest() + samples
         identities = {path: {"sha256": package.digest(data), "bytes": len(data)} for path, data in content.items()}
         body = b"".join(uuid.UUID(record[key]).bytes for key in ("project", "world", "scene", "camera"))
         for text in (record["name"], "windows-x86_64"):
@@ -716,9 +725,15 @@ class RuntimePackageTests(unittest.TestCase):
         body += struct.pack("<I", 1) + uuid.UUID(mesh).bytes
         mesh_identity = identities[f"bin/content/{mesh}.sharkmesh"]
         body += struct.pack("<I", mesh_identity["bytes"]) + bytes.fromhex(mesh_identity["sha256"])
+        if audio:
+            body += struct.pack("<B", bool(scripts))
         if scripts:
             identity = identities[package.STARTUP_SCRIPTS]
             body += struct.pack("<I", identity["bytes"]) + bytes.fromhex(identity["sha256"])
+        if audio:
+            identity = identities[clip_path]
+            body += struct.pack("<I", 1) + uuid.UUID(clip).bytes + struct.pack("<I", identity["bytes"])
+            body += bytes.fromhex(identity["sha256"]) + bytes.fromhex("c" * 64)
         descriptor = b"SHKSTRT1" + struct.pack("<I", record["schema_version"]) + hashlib.sha256(body).digest() + body
         content[package.STARTUP] = descriptor
         record["files"] = {path: {"sha256": package.digest(data), "bytes": len(data)} for path, data in content.items()}
@@ -759,6 +774,36 @@ class RuntimePackageTests(unittest.TestCase):
                                "bytes": 22, "text": "Fixture source notice\n"}])
             self.assertEqual(actual["qualification"], "NOT_RUN")
             self.assertNotIn("shader_bundle", actual)
+
+    def test_audio_package_checks_pcm_and_attribution_with_or_without_scripts(self):
+        for scripts in (None, [(b"scripts/main.lua", b"return 1\n")]):
+            with self.subTest(scripts=bool(scripts)), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                directory, record, shaders, payload, manifest, _ = self.scene_inputs(
+                    root / "inputs", scripts, audio=True)
+                notices = {"CC0-1.0": b"Mesh notice", "Fixture-license": b"PCM notice"}
+                files, metadata = package.assemble_scene_package(payload, manifest, directory, record, shaders,
+                                                                content_notices=notices)
+                output = root / "package"
+                package.publish(output, files, metadata)
+                inspected = package.inspect_package(output, package.sha256(output / "package-manifest.json"))
+                self.assertEqual(inspected["content"], record)
+                with self.assertRaisesRegex(ValueError, "notice"):
+                    package.content_notice_payload(record, {"CC0-1.0": b"Mesh notice"})
+                changed = copy.deepcopy(record)
+                changed["sources"][-1]["key"] = "d" * 64
+                with self.assertRaisesRegex(ValueError, "audio attribution"):
+                    package.validate_prepared_inventory(files, changed)
+                with self.assertRaisesRegex(ValueError, "Attribution"):
+                    package.validate_content_record({**record, "sources": record["sources"][:-1]})
+                # A valid outer digest must not hide a corrupt loop or non-finite sample.
+                clip = next(data for path, data in files.items() if path.endswith(".sharkpcm"))
+                for offset, raw in [(60, struct.pack("<I", 3)), (64, struct.pack("<f", float("nan")))]:
+                    broken = bytearray(clip)
+                    broken[offset:offset + 4] = raw
+                    broken[12:44] = hashlib.sha256(broken[44:]).digest()
+                    with self.assertRaisesRegex(ValueError, "PCM"):
+                        package.validate_audio_clip(broken, {"bytes": len(broken), "sha256": package.digest(broken)})
 
     def test_script_bundle_is_checked_at_assembly_and_again_during_package_inspection(self):
         with tempfile.TemporaryDirectory() as temporary:

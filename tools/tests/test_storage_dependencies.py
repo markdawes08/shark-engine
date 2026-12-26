@@ -82,7 +82,7 @@ class StorageDependencyTests(unittest.TestCase):
                 populations.add("json-src")
                 populations.add("cgltf-src")
                 populations.update(("stb_image-src", "dr_wav-src", "libogg-src", "libvorbis-src"))
-            if client:
+            if client or authoring:
                 populations.add("miniaudio-src")
             self.assertEqual({path.name for path in (build / "_deps").iterdir()}, populations)
             graph = next(build.glob("shark-target-graph-*.cmake"))

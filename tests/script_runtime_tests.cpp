@@ -676,6 +676,113 @@ TEST_CASE("HUD requires strict Lua values and an active client callback", "[scri
     take(server->stop(*region));
 }
 
+TEST_CASE("Lua audio publishes one complete batch per client pass and retains committed faults",
+          "[script-runtime]") {
+    PreparedEntity actor{id<AuthoredEntityId>(1)};
+    actor.rigid_body = RigidBody{BodyMotion::dynamic_body};
+    actor.script = Script{"scripts/main.lua", true};
+    actor.audio_source = AudioSource{id<AssetId>(3)};
+    PreparedEntity trigger{id<AuthoredEntityId>(2)};
+    trigger.rigid_body = RigidBody{};
+    trigger.rigid_body->is_trigger = true;
+    const auto bytes = take(encode_prepared_scene({id<SceneId>(1), {}, {actor, trigger}}));
+    const std::array sources{ScriptSourceSnapshot{"scripts/main.lua", R"lua(
+        local a = shark.audio
+        function on_init() a.set_looping(true) a.play() end
+        function on_update() a.pause() end
+        function on_fixed_update() a.set_volume(0.25) a.resume() end
+        function on_contact_enter() a.stop() end
+        function on_destroy() a.stop() end
+    )lua"}};
+    auto loaded = take(LoadedPreparedScene::load(bytes, take(PreparedAssets::create())));
+    const auto self = take(loaded->scene().find(actor.id));
+    std::vector<std::vector<PlayAudioCommand>> batches;
+    std::vector<bool> advanced;
+    bool rejected{};
+    SECTION("body removal dispatches without advancing time") {}
+    SECTION("a consumer failure preserves committed tick and contacts") {
+        rejected = true;
+    }
+    auto play = take(OfflineSimulation::start(
+        std::move(loaded), sources,
+        [&](const Scene&, std::span<const PlayAudioCommand> commands,
+            bool advance) -> Result<void> {
+            batches.emplace_back(commands.begin(), commands.end());
+            advanced.push_back(advance);
+            if (advance && rejected)
+                return Error{ErrorCode::conflict, "no capacity", {"test.sink"}};
+            return {};
+        }));
+    auto actions = take(InputActions::create(default_play_actions));
+    const auto report = take(play->step(take(actions.inject(0))));
+    REQUIRE(report.events.size() == 1);
+    CHECK(play->completed_ticks() == 1);
+    CHECK(play->faulted() == rejected);
+    CHECK(advanced == std::vector<bool>{false, true});
+    using Action = PlayAudioAction;
+    REQUIRE(batches.size() == 2);
+    CHECK(batches[0] ==
+          std::vector<PlayAudioCommand>{{self, Action::set_looping, 1}, {self, Action::play}});
+    CHECK(batches[1] == std::vector<PlayAudioCommand>{{self, Action::pause},
+                                                      {self, Action::set_volume, .25},
+                                                      {self, Action::resume},
+                                                      {self, Action::stop}});
+    if (rejected) {
+        REQUIRE(report.error);
+        CHECK(report.error->context.operation == "test.sink");
+        CHECK_FALSE(play->step(take(actions.inject(1))));
+    } else {
+        REQUIRE_FALSE(report.error);
+        REQUIRE_FALSE(take(play->remove_body(trigger.id)).error);
+        CHECK(advanced == std::vector<bool>{false, true, false});
+        CHECK(batches.back().empty());
+    }
+    const auto stopped = play->stop();
+    CHECK(stopped.scripts.errors.size() == 1);
+    CHECK(stopped.scene_closed);
+    CHECK(batches.size() == (rejected ? 2u : 3u));
+}
+
+TEST_CASE("Lua audio rejects invalid commands and missing authority before publication",
+          "[script-runtime]") {
+    PreparedEntity actor{id<AuthoredEntityId>(1)};
+    actor.script = Script{"scripts/main.lua", true};
+    actor.audio_source = AudioSource{id<AssetId>(3)};
+    const auto load = [&] {
+        const auto bytes = take(encode_prepared_scene({id<SceneId>(1), {}, {actor}}));
+        return take(LoadedPreparedScene::load(bytes, take(PreparedAssets::create())));
+    };
+    const std::array sources{
+        ScriptSourceSnapshot{"scripts/main.lua", "function on_init() shark.audio.play() end"}};
+    CHECK_FALSE(OfflineSimulation::start(load(), sources));
+    unsigned published{};
+    const auto sink = [&](const Scene&, std::span<const PlayAudioCommand>, bool) -> Result<void> {
+        ++published;
+        return {};
+    };
+    for (const auto* bad :
+         {"a.play(2)", "a.pause(nil)", "a.resume(true)", "a.stop('id')", "a.set_volume('1')",
+          "a.set_volume(0/0)", "a.set_volume(1.1)", "a.set_volume(-0.1)", "a.set_looping(1)",
+          "a.set_looping(true, true)", "for i=1,128 do a.pause() end"}) {
+        INFO(bad);
+        auto input = sources;
+        input[0].text =
+            std::string{"function on_init() local a = shark.audio a.play() "} + bad + " end";
+        CHECK_FALSE(OfflineSimulation::start(load(), input, sink));
+    }
+    actor.audio_source->enabled = false;
+    CHECK_FALSE(OfflineSimulation::start(load(), sources, sink));
+    actor.audio_source.reset();
+    CHECK_FALSE(OfflineSimulation::start(load(), sources, sink));
+    CHECK(published == 0);
+    auto region = region_scene();
+    const auto entity = add_region(*region, 1, "Server");
+    take(region->set_audio_source(entity, AudioSource{id<AssetId>(3)}));
+    auto server = make_runtime(*region, sources[0].text);
+    CHECK_FALSE(server->start(*region));
+    take(server->stop(*region));
+}
+
 TEST_CASE("Lua logs and allocator exhaust within their bounds and remain drainable",
           "[script-runtime]") {
     auto scene = region_scene();

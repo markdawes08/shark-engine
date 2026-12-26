@@ -86,6 +86,12 @@ struct Package {
         startup.scene_file = identity(scene_bytes);
         write(root / prepared_startup_scene_path, scene_bytes);
     }
+    void publish_audio(AssetId asset, std::span<const std::byte> bytes) {
+        const auto file = root / prepared_startup_audio_path(asset);
+        REQUIRE(std::filesystem::create_directory(file.parent_path()));
+        write(file, bytes);
+        startup.audio.emplace().push_back({asset, identity(bytes), take(sha256(bytes))});
+    }
     void publish_script(std::string text) {
         const PreparedScript script{id<AssetId>('6'), {"scripts/package.lua", std::move(text)}};
         scene.entities[1].script = Script{script.source.path, true};
@@ -176,7 +182,7 @@ TEST_CASE("Package inspection is inert and loose scenes still require a script c
     }
 }
 
-TEST_CASE("Runtime rejects unsupported audio scenes before launch, including later query pages",
+TEST_CASE("Runtime rejects unbound audio scenes before launch, including later query pages",
           "[prepared-package]") {
     Package package;
     for (int suffix = 100; suffix < 164; ++suffix) {
@@ -210,6 +216,72 @@ TEST_CASE("Runtime rejects unsupported audio scenes before launch, including lat
     options.content.scene = package.root / prepared_startup_scene_path;
     options.camera = package.startup.camera;
     check(run_scene("test", options), "client.scene.run");
+}
+
+TEST_CASE("Lua can restart a playing source within one fixed update", "[prepared-package]") {
+    Package package;
+    const auto asset = id<AssetId>('7');
+    package.scene.entities[1].audio_source =
+        AudioSource{.clip = asset, .spatial = false, .play_on_start = true};
+    // Only the first sample of this two-tick clip is nonzero.
+    std::vector<float> samples(1600, 0.F);
+    samples.front() = .5F;
+    package.publish_audio(asset, take(prepare_audio_clip({48000, 1, std::move(samples)})));
+    package.publish_script(R"(
+        function on_fixed_update()
+            if shark.time.tick() == 1 then
+                shark.audio.stop()
+                shark.audio.play()
+            end
+        end
+    )");
+    auto active = take(RuntimePlay::open(package.path));
+    auto actions = take(InputActions::create(default_play_actions));
+    for (std::uint64_t tick = 0; tick < 3; ++tick) {
+        take(active->step(take(actions.inject(tick))));
+        CHECK(active->audio().peak == (tick < 2 ? .5F : 0.F));
+        CHECK(active->audio().playing == (tick < 2 ? 1U : 0U));
+    }
+}
+
+TEST_CASE("An audio-only package keeps its playback when a replacement clip fails validation",
+          "[prepared-package]") {
+    Package package;
+    auto& source = package.scene.entities[1].audio_source;
+    const auto asset = id<AssetId>('7');
+    source = AudioSource{asset, 1., true, true, 1., 9., true, true};
+    package.scene.entities[0].audio_listener = AudioListener{};
+    package.publish_scene();
+    auto bytes = take(prepare_audio_clip({48000, 1, {.5F}}));
+    const auto file = package.root / prepared_startup_audio_path(asset);
+    package.publish_audio(asset, bytes);
+    package.publish_startup();
+    auto active = take(RuntimePlay::open(package.path));
+    CHECK(active->audio().queued == 1);
+    auto actions = take(InputActions::create(default_play_actions));
+    take(active->step(take(actions.inject(0))));
+    CHECK(active->audio() == PlayAudioStats{800, 1, 0, 1, 0, .25F, true});
+
+    SECTION("Valid file under the wrong asset ID") {
+        source->clip = id<AssetId>('8');
+        package.publish_scene();
+    }
+    SECTION("Another enabled listener") {
+        package.scene.entities[1].audio_listener = AudioListener{};
+        package.publish_scene();
+    }
+    SECTION("Corrupt PCM even after refreshing the outer digest") {
+        bytes.back() ^= std::byte{1};
+        write(file, bytes);
+        CHECK_FALSE(load_prepared_package(package.path));
+        package.startup.audio->front().file = identity(bytes);
+    }
+    package.publish_startup();
+    CHECK_FALSE(RuntimePlay::open(package.path));
+    take(active->step(take(actions.inject(1))));
+    CHECK(active->audio() == PlayAudioStats{1600, 1, 0, 1, 0, .25F, true});
+    take(active->stop());
+    CHECK(active->audio() == PlayAudioStats{});
 }
 
 TEST_CASE("Packaged ticks consume window edges once, pause and restart with fresh bindings",

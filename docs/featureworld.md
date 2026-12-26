@@ -2,7 +2,8 @@
 
 24c exercises [source and listener](scene-audio.md) edits, persistence and
 undo on a separate copy in `featureworld.components`. The saved scene stays
-unchanged. Scripted audio playback follows in 24g.
+unchanged. 24d checks six Lua controls and their ordered delivery to the
+client host on a prepared copy. Audible examples follow in 24g.
 
 23a adds [named input](input-actions.md). The case records and replays four
 fixed ticks against a prepared copy of the saved scene. In 23b a client script

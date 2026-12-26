@@ -57,7 +57,8 @@ class AuthoringAssets final {
     [[nodiscard]] PreparedClientExport prepare_current_export(const AuthoredScene& owner,
                                                               AuthoredEntityId camera,
                                                               SceneRevision expected,
-                                                              const AssetTargetProfile& target);
+                                                              const AssetTargetProfile& target,
+                                                              bool resolve_audio = false);
     [[nodiscard]] Result<void> validate_export(const PreparedClientExport& candidate,
                                                const AuthoredScene& owner);
     [[nodiscard]] AuthoringCharacter prepare_character(AssetId, const AssetTargetProfile&,

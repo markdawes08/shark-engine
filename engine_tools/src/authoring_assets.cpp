@@ -178,11 +178,12 @@ PreparedClientExport AuthoringAssets::prepare_export(const AuthoredScene& owner,
 PreparedClientExport AuthoringAssets::prepare_current_export(const AuthoredScene& owner,
                                                              AuthoredEntityId camera,
                                                              SceneRevision expected,
-                                                             const AssetTargetProfile& target) {
+                                                             const AssetTargetProfile& target,
+                                                             bool resolve_audio) {
     auto& cache = impl_->cache();
-    return take(prepare_client_export(
-        owner, *impl_->catalog, cache,
-        {camera, expected, take(impl_->catalog->revision()), take(cache.revision()), target}));
+    return take(prepare_client_export(owner, *impl_->catalog, cache,
+                                      {camera, expected, take(impl_->catalog->revision()),
+                                       take(cache.revision()), target, resolve_audio}));
 }
 
 Result<void> AuthoringAssets::validate_export(const PreparedClientExport& candidate,

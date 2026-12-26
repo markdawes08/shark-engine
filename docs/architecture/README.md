@@ -139,6 +139,7 @@ not establish file or gameplay-wire formats.
 | [0084](0084-audio-clips.md) | Client audio clips, source import and prepared PCM ownership |
 | [0085](0085-offline-audio-mixer.md) | Offline client mixer, bounded voice commands and callback lifetime |
 | [0086](0086-scene-audio.md) | Scene audio, listener selection and atomic mixer updates |
+| [0087](0087-offline-audio-play.md) | Shared offline playback, client Lua and packaged clips |
 
 The [machine-readable requirements](../coverage/requirements.json) assign
 implementation and verification ownership. A later assignment may refine an

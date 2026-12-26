@@ -1,7 +1,7 @@
 # Scene audio
 
 [AudioSource and AudioListener](../engine/core/include/shark/audio_components.hpp)
-store settings on Scene entities. [SceneAudio](../engine/client/include/shark/client/scene_audio.hpp)
+store settings on Scene entities. [SceneAudio](../engine/audio/include/shark/client/scene_audio.hpp)
 applies them to one client [offline mixer](audio-mixer.md). Authoring,
 serialization and spawning never open a device or start a voice.
 
@@ -84,6 +84,6 @@ covers all commands for an accepted frame. The consumer sees no Scene,
 asset lookup, file access or script execution. Stop the consumer and close
 the owner on unload. Close drops queued work and releases retained sounds.
 
-24c provides explicit offline host calls. Loose launch, package loading and
-client export reject audio components until [24d](roadmap/audio-plan.md)
-provides the clip closure and play integration. Endpoint output follows in 24f.
+[24d](audio-play.md) adds Lua controls, offline observations and startup
+v3 clip binding. Loose launch still rejects audio components. Endpoint
+output follows in 24f.

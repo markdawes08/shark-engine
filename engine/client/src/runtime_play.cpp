@@ -10,10 +10,11 @@ Error wrong_thread() {
 } // namespace
 
 RuntimePlay::RuntimePlay(LoadedPreparedPackage package, InputActions actions,
-                         std::unique_ptr<OfflineSimulation> simulation)
+                         ClientSimulation session)
     : startup_(std::move(package.startup)), vertex_(std::move(package.vertex_shader)),
       pixel_(std::move(package.pixel_shader)), actions_(std::move(actions)),
-      static_scene_(std::move(package.content)), simulation_(std::move(simulation)) {}
+      static_scene_(std::move(package.content)), simulation_(std::move(session.simulation)),
+      audio_(std::move(session.audio)) {}
 
 Result<std::unique_ptr<RuntimePlay>> RuntimePlay::open(const std::filesystem::path& file) {
     try {
@@ -24,21 +25,23 @@ Result<std::unique_ptr<RuntimePlay>> RuntimePlay::open(const std::filesystem::pa
         auto actions = InputActions::create(default_play_actions);
         if (!actions)
             return std::move(actions).error();
-        // V1 packages keep their original static presentation. Only the
-        // explicitly declared client closure opts into offline simulation.
-        std::unique_ptr<OfflineSimulation> simulation;
-        if (package.startup.scripts) {
+        // V1 keeps its original static presentation. V3 can run audio without Lua.
+        ClientSimulation session;
+        if (package.startup.scripts || package.startup.audio) {
             std::vector<ScriptSourceSnapshot> sources;
             sources.reserve(package.scripts.size());
             for (auto& script : package.scripts)
                 sources.push_back(std::move(script.source));
-            auto started = OfflineSimulation::start(std::move(package.content), sources);
+            std::optional<std::span<const PreparedAudioClip>> clips;
+            if (package.startup.audio)
+                clips = package.audio;
+            auto started = start_client_simulation(std::move(package.content), sources, clips);
             if (!started)
                 return std::move(started).error();
-            simulation = std::move(started).value();
+            session = std::move(started).value();
         }
         return std::unique_ptr<RuntimePlay>{
-            new RuntimePlay{std::move(package), std::move(actions).value(), std::move(simulation)}};
+            new RuntimePlay{std::move(package), std::move(actions).value(), std::move(session)}};
     } catch (...) {
         return Error{ErrorCode::execution_failed,
                      "Cannot start packaged play",

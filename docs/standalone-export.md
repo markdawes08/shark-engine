@@ -1,8 +1,7 @@
 # Early standalone scene export
 
-24c preserves [scene audio](scene-audio.md) during editor preparation. Client
-export and package loading reject scenes containing AudioSource or AudioListener
-until 24d adds the clip dependencies. This includes disabled components.
+[Offline playback](audio-play.md) uses the same prepared clips as Editor
+and terminal play. See [scene audio](#scene-audio) for export requirements.
 
 Assignment 14b connects [client content preparation](client-export.md) to the
 existing Runtime packager and package-relative launch. Follow
@@ -70,6 +69,23 @@ validation. The helper never opens a second ProjectFiles owner. Its process tree
 is contained and bounded to 60 seconds; a missing completion after the grant
 reports uncertainty and requires destination inspection before retrying.
 
+## Scene audio
+
+Import each [clip](audio-clips.md) for the exact client target. Include its
+sidecar in the inventory and provide a notice for its declared license.
+Startup v3 applies when either audio component is present. Each distinct
+clip contributes one prepared PCM file and one attribution entry keyed by
+the import cache identity. Disabled sources also retain their dependencies.
+A listener alone needs no file. At most 32 distinct clip IDs and 32 enabled
+sources are supported. Multiple enabled listeners reject. Source audio and
+decoders stay out of the package.
+
+The package helper checks layout, file identities, sample values, loop
+bounds, attribution and notices. CPU Runtime inspection additionally checks
+that the loaded Scene and descriptor reference exactly the same clip IDs.
+Inspection does not run scripts or render audio. Play starts a fresh mixer
+for the accepted package generation.
+
 ## Client scripts
 
 For each enabled [Script](script-components.md) in the startup scene, put a
@@ -109,14 +125,14 @@ Disabled references do not pull in files. Each source can contain up to
 contains readable text.** Keep secrets and server rules out of it. Attribution
 uses the lowercase SHA-256 of the exact source bytes as the script key.
 
-Startup v2 includes a single bundle of up to 1 MiB. Its envelope uses
+Startup v2 and scripted v3 include a single bundle of up to 1 MiB. Its envelope uses
 `SHKSCRP1`, uint32 version 1 and the 32-byte SHA-256 of the body. The body
 contains uint32 Lua API version 1 and client profile 1, project/world/scene
 UUIDs, the prepared scene file digest, then a uint32 count of 1 to 16
 records. Each record contains a 16-byte asset UUID, logical path and text.
 Each string has a uint32 byte length. Integers are little-endian. Paths are
 strictly sorted by UTF-8 bytes and ASCII case aliases reject. Asset IDs
-cannot repeat or collide with mesh or built-in IDs.
+cannot repeat or collide with mesh, audio or built-in IDs.
 
 The packager checks identities, attribution and bounds. Runtime CPU inspection
 also checks that the bundle covers every enabled path and no others. It uses
@@ -125,7 +141,7 @@ compiles nor runs Lua. A package can pass inspection and fail to initialize
 its scripts. Launching the package, including during graphical deployment
 checks, starts [offline play](runtime-scenes.md#packaged-play) for enabled
 scripts. Only launch trusted packages. The Lua limits do not guarantee
-bounded native library work. Disabled-only packages remain static.
+bounded native library work. Packages without enabled scripts or audio remain static.
 
 ## HUD font
 
@@ -179,7 +195,8 @@ construction result retains `qualification: NOT_RUN`.
 | `bin/Runtime.exe` and declared DLLs | Protected Release client, app-local Vulkan loader and locked Release CRT |
 | `bin/startup.sharkstart` | Engine-owned startup descriptor |
 | `bin/content/startup.sharkscene` | Prepared startup scene, not source JSON |
-| `bin/content/startup.sharkscripts` | Startup v2 only, one bundle for all enabled client scripts |
+| `bin/content/startup.sharkscripts` | One bundle for enabled client scripts in v2 or v3 |
+| `bin/content/audio/<asset-uuid>.sharkpcm` | Startup v3 prepared PCM, at most 1,920,064 bytes per clip |
 | `bin/content/<asset-uuid>.sharkmesh` | One prepared payload per referenced external asset; built-ins need no file |
 | `bin/assets/scene-vs.spv`, `bin/assets/scene-ps.spv` | Verified scene-unlit vertex and pixel shaders |
 | `licenses/Content/attribution.json` | Used import and script asset/key/origin/license attribution |
@@ -203,7 +220,7 @@ Runtime's exact Release CRT closure includes `msvcp140_2.dll` for the scene
 math's three-argument hypot functions. Its bytes, version and signed source are
 pinned alongside the existing three CRT DLLs; the graphics-probe package keeps
 its original CRT selection.
-Content allows 32 MiB combined for the prepared scene, meshes and script bundle,
+Content allows 32 MiB combined for the prepared scene, meshes, PCM and script bundle,
 4 MiB per scene, 2 MiB per mesh and 126 external meshes. Each shader is 20 bytes
 through 4 MiB and a multiple of four bytes. Existing decoded scene/asset budgets
 also apply. Driver/display and supported Windows system prerequisites remain
@@ -221,7 +238,10 @@ order; uint32-length UTF-8 name and target strings; scene, vertex-shader and
 pixel-shader file identities; then a uint32 mesh count and mesh records. A file
 identity is uint32 byte length plus 32-byte SHA-256. Each mesh record adds its
 16-byte asset UUID. Version 1 ends here. Version 2 appends one file identity
-for the required script bundle. Name uses the existing 1..256-byte Name rules, target is
+for the required script bundle. Version 3 instead appends a byte flag for
+scripts, the script file identity if present, a uint32 clip count and sorted
+clip records. Each record contains the 16-byte asset UUID, file identity
+and 32-byte attribution key. Name uses the existing 1..256-byte Name rules, target is
 exactly `windows-x86_64`, and mesh IDs must be strictly ascending, unique and
 different from the reserved cube/plane IDs. Unknown versions, trailing bytes,
 malformed identities and exceeded bounds reject. Re-export incompatible data;

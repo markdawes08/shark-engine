@@ -9,8 +9,8 @@ graphics, imports a raw source file in Runtime, or provides an export command.
 
 24c adds v5 for [scene audio](scene-audio.md). It preserves source and
 listener settings, including disabled components. Scenes without audio keep
-their prior encoding. Loose launch, package inspection and export reject
-audio scenes until 24d supplies the referenced clips.
+their prior encoding. [Startup v3](standalone-export.md#scene-audio) supplies
+the referenced clips. Loose launch rejects audio scenes.
 
 19b adds prepared scene v4 for inert [Script settings](script-components.md).
 V1-v3 decoding and their existing no-Script encoding remain compatible. V4

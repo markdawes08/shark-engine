@@ -35,11 +35,12 @@ OfflineSimulation::OfflineSimulation(std::unique_ptr<LoadedPreparedScene> loaded
 
 Result<std::unique_ptr<OfflineSimulation>>
 OfflineSimulation::start(std::unique_ptr<LoadedPreparedScene> loaded,
-                         std::span<const ScriptSourceSnapshot> sources) {
+                         std::span<const ScriptSourceSnapshot> sources, PlayAudioSink audio) {
     if (!loaded)
         return rejected("Offline play requires a prepared scene");
     try {
         auto next = std::unique_ptr<OfflineSimulation>{new OfflineSimulation{std::move(loaded)}};
+        next->audio_ = std::move(audio);
         PhysicsWorldConfig config;
         config.max_bodies = 128;
         config.max_body_pairs = 512;
@@ -58,6 +59,13 @@ OfflineSimulation::start(std::unique_ptr<LoadedPreparedScene> loaded,
                 return entity_state.error();
             const auto id = std::get<AuthoredEntityId>(entity.identity);
             next->entities_.push_back(id);
+            const auto& source = entity_state.value().audio_source;
+            if (source && source->enabled && !next->audio_)
+                return Error{ErrorCode::capability_unavailable,
+                             "An enabled AudioSource requires a client audio host",
+                             {.operation = "offline.simulation.start",
+                              .entity_id = id.value().to_string(),
+                              .asset_id = source->clip.value().to_string()}};
             if (entity_state.value().rigid_body) {
                 auto body = next->world_->create_body(scene, entity.handle);
                 if (!body)
@@ -68,6 +76,10 @@ OfflineSimulation::start(std::unique_ptr<LoadedPreparedScene> loaded,
         }));
         take(next->world_->begin_simulation(scene));
         next->scripts_ = take(ScriptRuntime::create(scene, sources));
+        if (next->audio_) {
+            next->commands_.reserve(play_audio_maximum_commands);
+            next->scripts_->bind_audio(next->commands_);
+        }
         take(next->scripts_->start(scene, *next->world_));
         const auto simulation = take(next->world_->stats());
         const auto lua = take(next->scripts_->stats());
@@ -80,7 +92,7 @@ OfflineSimulation::start(std::unique_ptr<LoadedPreparedScene> loaded,
             return Error{ErrorCode::execution_failed,
                          "Offline play did not initialize a complete runtime",
                          {.operation = "offline.simulation.start"}};
-        next->hud_ = next->scripts_->pending_hud();
+        take(next->publish(false));
         return next;
     } catch (Failure& failure) {
         return std::move(failure.error);
@@ -97,16 +109,39 @@ Result<ScriptRuntimeStats> OfflineSimulation::script_stats() const {
     return scripts_->stats();
 }
 Result<std::vector<ScriptLogEntry>> OfflineSimulation::take_logs() {
-    if (!on_owner_thread() || stopped_)
+    if (!on_owner_thread() || stopped_ || publishing_)
         return rejected("Expected a live simulation on its creating thread");
     return scripts_->take_logs();
 }
 
-Result<ScriptContactReport> OfflineSimulation::contacts() {
+Result<void> OfflineSimulation::publish(bool advance) {
+    if (audio_) {
+        publishing_ = true;
+        try {
+            auto result = audio_(loaded_->scene(), commands_, advance);
+            publishing_ = false;
+            if (!result)
+                return result;
+        } catch (...) {
+            publishing_ = false;
+            return Error{ErrorCode::execution_failed,
+                         "Client audio publication failed",
+                         {.operation = "offline.simulation.audio"}};
+        }
+        commands_.clear();
+    }
+    hud_ = scripts_->pending_hud();
+    return {};
+}
+
+Result<ScriptContactReport> OfflineSimulation::contacts(bool advance) {
     auto report = scripts_->dispatch_contacts(loaded_->scene(), *world_, maximum_events_per_tick);
+    // Keep consumed events and the committed tick even on a presentation failure.
+    if (report && !report.value().error) {
+        if (auto published = publish(advance); !published)
+            report.value().error = std::move(published).error();
+    }
     faulted_ = !report || report.value().error.has_value();
-    if (!faulted_)
-        hud_ = scripts_->pending_hud();
     return report;
 }
 
@@ -123,7 +158,7 @@ Result<ScriptContactReport> OfflineSimulation::step(const ActionFrame& frame) {
     if (auto result = world_->step(scene); !result)
         return std::move(result).error();
     ++completed_;
-    return contacts();
+    return contacts(true);
 }
 
 Result<ScriptContactReport> OfflineSimulation::remove_body(AuthoredEntityId entity) {
@@ -141,12 +176,12 @@ Result<ScriptContactReport> OfflineSimulation::remove_body(AuthoredEntityId enti
     }
     faulted_ = true;
     bodies_.erase(found);
-    return contacts();
+    return contacts(false);
 }
 
 OfflineStopReport OfflineSimulation::stop() noexcept {
     OfflineStopReport result;
-    if (!on_owner_thread() || stopped_)
+    if (!on_owner_thread() || stopped_ || publishing_)
         return result;
     stopped_ = true;
     auto& scene = loaded_->scene();
@@ -165,6 +200,8 @@ OfflineStopReport OfflineSimulation::stop() noexcept {
         });
         scripts_.reset();
     }
+    audio_ = {};
+    commands_.clear();
     if (world_) {
         result.physics_closed = attempt(result, [&] {
             take(world_->close());

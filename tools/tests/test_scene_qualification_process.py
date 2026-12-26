@@ -56,6 +56,8 @@ SCENE_CASES = {
 SCENE_SURFACES.update(SCENE_CASES)
 LUA_CASES = {
     **dict.fromkeys((
+        'lua.audio.play', 'lua.audio.pause', 'lua.audio.resume', 'lua.audio.stop',
+        'lua.audio.set-volume', 'lua.audio.set-looping',
         'lua.api-version', 'lua.entity.name', 'lua.entity.position', 'lua.entity.camera-near',
         'lua.entity.set-name', 'lua.time.tick', 'lua.time.delta', 'lua.log.info', 'lua.math.clamp',
     ), 'featureworld.components'),

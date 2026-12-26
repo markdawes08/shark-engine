@@ -1,6 +1,7 @@
 #include "shark/tools/client_export.hpp"
 
 #include "asset_cache_format.hpp"
+#include "shark/tools/audio_asset.hpp"
 
 #include <algorithm>
 #include <map>
@@ -64,26 +65,59 @@ void check_startup(const CapturedScene& capture, AuthoredEntityId camera) {
     if (found == capture.scene.entities.end() || !found->camera)
         fail(ErrorCode::invalid_id, "Export camera must name an entity with a Camera", {}, camera);
 }
-std::set<AssetId> roots(const SceneDocument& scene) {
-    std::set<AssetId> result;
+struct Roots {
+    std::set<AssetId> meshes;
+    std::set<AssetId> clips;
+    bool has_audio{};
+};
+Roots roots(const SceneDocument& scene, bool resolve_audio) {
+    Roots result;
+    std::size_t enabled_sources{};
+    bool listener{};
     for (const auto& entity : scene.entities) {
         if (entity.mesh_renderer && !builtin(entity.mesh_renderer->asset)) {
-            result.insert(entity.mesh_renderer->asset);
-            if (result.size() > client_export_maximum_meshes)
+            result.meshes.insert(entity.mesh_renderer->asset);
+            if (result.meshes.size() > client_export_maximum_meshes)
                 fail(ErrorCode::invalid_configuration,
                      "Client export exceeds 126 external mesh assets", entity.mesh_renderer->asset,
                      entity.id);
+        }
+        if (!entity.audio_source && !entity.audio_listener)
+            continue;
+        result.has_audio = true;
+        if (!resolve_audio)
+            continue;
+        if (entity.audio_listener && entity.audio_listener->enabled) {
+            if (listener)
+                fail(ErrorCode::conflict, "Only one audio listener may be enabled", {}, entity.id);
+            listener = true;
+        }
+        if (entity.audio_source) {
+            const auto& source = *entity.audio_source;
+            if (builtin(source.clip))
+                fail(ErrorCode::invalid_id, "A built-in mesh cannot be an audio clip", source.clip,
+                     entity.id);
+            result.clips.insert(source.clip);
+            if (result.clips.size() > prepared_audio_maximum_clips ||
+                (source.enabled && ++enabled_sources > prepared_audio_maximum_clips))
+                fail(ErrorCode::invalid_configuration,
+                     "Client play supports at most 32 distinct clips and 32 enabled sources",
+                     source.clip, entity.id);
         }
     }
     return result;
 }
 using Records = std::map<AssetId, AssetRecord>;
-Records preflight(const std::set<AssetId>& root_ids, ProjectId project, AssetCatalog& catalog,
+Records preflight(const Roots& roots, ProjectId project, AssetCatalog& catalog,
                   const ClientExportRequest& request) {
     if (take(catalog.revision()) != request.catalog_revision)
         fail(ErrorCode::conflict, "Export catalog scope or revision changed");
     Records records;
     std::size_t visits = 0;
+    auto root_ids = roots.meshes;
+    for (const auto clip : roots.clips)
+        if (!root_ids.insert(clip).second)
+            fail(ErrorCode::conflict, "One asset cannot be both mesh and audio", clip);
     for (const auto root : root_ids) {
         std::set<AssetId> visited;
         std::vector<AssetId> pending{root};
@@ -148,7 +182,7 @@ Result<PreparedClientExport> prepare_client_export(const AuthoredScene& owner,
         check_startup(capture, request.camera);
         take(imports.check_context(capture.project.project, request.catalog_revision,
                                    request.cache_revision));
-        const auto root_ids = roots(capture.scene);
+        const auto root_ids = roots(capture.scene, request.resolve_audio);
         const auto records = preflight(root_ids, capture.project.project, catalog, request);
         PreparedClientExport result{capture.project.project,
                                     capture.project.world,
@@ -159,7 +193,9 @@ Result<PreparedClientExport> prepare_client_export(const AuthoredScene& owner,
         result.scene_payload_ = take(prepare_scene(owner, request.scene_revision));
         result.scene_digest_ = take(sha256(result.scene_payload_));
         result.payload_bytes_ = result.scene_payload_.size();
-        result.meshes_.reserve(root_ids.size());
+        result.meshes_.reserve(root_ids.meshes.size());
+        result.has_audio_ = root_ids.has_audio;
+        result.audio_.reserve(root_ids.clips.size());
         std::map<AssetId, AssetCacheKey> selected;
         std::size_t imported_bytes = 0;
         auto charge_source = [&](const AssetArtifact& artifact) {
@@ -183,7 +219,7 @@ Result<PreparedClientExport> prepare_client_export(const AuthoredScene& owner,
                                        record->second.metadata.license});
             return true;
         };
-        for (const auto root : root_ids) {
+        for (const auto root : root_ids.meshes) {
             const auto key = fresh(imports, root, request);
             auto artifact = take(imports.read(key, request.cache_revision));
             check_artifact(artifact, root, key, request);
@@ -217,6 +253,20 @@ Result<PreparedClientExport> prepare_client_export(const AuthoredScene& owner,
                                    child.dependencies.end());
             }
         }
+        for (const auto clip : root_ids.clips) {
+            const auto key = fresh(imports, clip, request);
+            auto artifact = take(imports.read(key, request.cache_revision));
+            check_artifact(artifact, clip, key, request);
+            // Check the exact payload with the built-in reader, independently
+            // of the importer callbacks registered by this host.
+            take(AudioAssetImporter{}.validate_payload(artifact));
+            charge_source(artifact);
+            if (artifact.payload.size() > client_export_maximum_bytes - result.payload_bytes_)
+                fail(ErrorCode::invalid_configuration,
+                     "Prepared export exceeds 32 MiB of scene, mesh and audio bytes", clip);
+            result.payload_bytes_ += artifact.payload.size();
+            result.audio_.push_back({clip, std::move(artifact.payload)});
+        }
         if (selected.size() != records.size())
             fail(ErrorCode::conflict, "Cached and metadata export closures differ");
         std::sort(result.sources_.begin(), result.sources_.end(),
@@ -249,18 +299,23 @@ Result<void> validate_client_export(const PreparedClientExport& candidate,
             fail(ErrorCode::conflict, "Export candidate belongs to a different project or scene");
         take(imports.check_context(candidate.project(), request.catalog_revision,
                                    request.cache_revision));
-        const auto root_ids = roots(capture.scene);
+        const auto root_ids = roots(capture.scene, request.resolve_audio);
         const auto records = preflight(root_ids, candidate.project(), catalog, request);
-        if (root_ids.size() != candidate.meshes().size() ||
+        if (root_ids.meshes.size() != candidate.meshes().size() ||
+            root_ids.has_audio != candidate.has_audio() ||
+            root_ids.clips.size() != candidate.audio().size() ||
             records.size() != candidate.sources().size())
             fail(ErrorCode::conflict, "Export input inventory changed");
         for (const auto& mesh : candidate.meshes()) {
-            if (!root_ids.contains(mesh.asset) ||
+            if (!root_ids.meshes.contains(mesh.asset) ||
                 fresh(imports, mesh.asset, request) != mesh.source_key)
                 fail(ErrorCode::conflict, "Export mesh inputs changed since preparation",
                      mesh.asset);
         }
         for (const auto& source : candidate.sources()) {
+            if (root_ids.clips.contains(source.asset) &&
+                fresh(imports, source.asset, request) != source.key)
+                fail(ErrorCode::conflict, "Audio inputs changed since preparation", source.asset);
             const auto record = records.find(source.asset);
             if (record == records.end() || record->second.metadata.origin != source.origin ||
                 record->second.metadata.license != source.license)

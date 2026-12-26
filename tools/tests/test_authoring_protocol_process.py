@@ -250,7 +250,7 @@ class AuthoringProtocolProcessTests(unittest.TestCase):
                                                     "standalone_export": False,
                                                     "physics_preview": True, "script_preview": True,
                                                     "offline_play": True, "input_actions": True,
-                                                    "play_hud": True,
+                                                    "play_hud": True, "offline_audio": True,
                                                     "prefabs": True, "world_cells": True})
         self.assertEqual({method["name"] for method in discovery["methods"]}, METHODS)
         methods = {method["name"]: method for method in discovery["methods"]}

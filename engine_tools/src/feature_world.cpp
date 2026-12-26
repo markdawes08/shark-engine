@@ -1,6 +1,7 @@
 #include "shark/tools/feature_world.hpp"
 
 #include "shark/input_actions.hpp"
+#include "shark/offline_simulation.hpp"
 #include "shark/physics.hpp"
 #include "shark/runtime_prefab.hpp"
 #include "shark/scene_render.hpp"
@@ -154,6 +155,57 @@ void baseline(SceneRunContext& context) {
     require(context, state(context.owner(), leaf()).world_matrix[3][0] == 15.0,
             "Saved hierarchy did not compose the leaf world transform", leaf());
 }
+void audio_controls(SceneRunContext& context, PreparedScene scratch) {
+    // Run the actual client binding on a separate prepared copy. This case
+    // checks the host handoff without resolving a file or opening a device.
+    auto& emitter = scratch.entities[2];
+    emitter.audio_source->play_on_start = false;
+    emitter.script = Script{"scripts/audio.lua", true};
+    auto loaded = take(LoadedPreparedScene::load(take(encode_prepared_scene(scratch)),
+                                                 take(PreparedAssets::create())));
+    const auto self = take(loaded->scene().find(leaf()));
+    const std::array scripts{ScriptSourceSnapshot{"scripts/audio.lua", R"lua(
+        local audio = shark.audio
+        function on_init()
+            audio.set_volume(0.375)
+            audio.set_looping(false)
+            audio.play()
+        end
+        function on_update() audio.pause() end
+        function on_fixed_update() audio.resume() audio.stop() end
+    )lua"}};
+    std::vector<PlayAudioCommand> received;
+    std::vector<bool> advances;
+    auto play =
+        take(OfflineSimulation::start(std::move(loaded), scripts,
+                                      [&](const Scene&, std::span<const PlayAudioCommand> commands,
+                                          bool advance) -> Result<void> {
+                                          received.insert(received.end(), commands.begin(),
+                                                          commands.end());
+                                          advances.push_back(advance);
+                                          return {};
+                                      }));
+    using Action = PlayAudioAction;
+    std::vector<PlayAudioCommand> expected{
+        {self, Action::set_volume, .375}, {self, Action::set_looping, 0}, {self, Action::play}};
+    require(context, received == expected && advances == std::vector<bool>{false},
+            "Audio initialization did not deliver the expected self controls", leaf());
+    auto actions = take(InputActions::create(default_play_actions));
+    const auto report = take(play->step(take(actions.inject(0))));
+    expected.insert(expected.end(),
+                    {{self, Action::pause}, {self, Action::resume}, {self, Action::stop}});
+    require(context,
+            !report.error && received == expected && advances == std::vector<bool>{false, true} &&
+                take(play->content().scene().entity_state(self)).audio_source ==
+                    emitter.audio_source,
+            "Client audio dispatch changed source settings or control order", leaf());
+    const auto stopped = play->stop();
+    require(context,
+            !stopped.error && stopped.scripts.errors.empty() && stopped.scene_closed &&
+                advances.size() == 2,
+            "Audio teardown failed or dispatched another batch");
+}
+
 void components(SceneRunContext& context) {
     baseline(context);
     auto& owner = context.owner();
@@ -248,6 +300,7 @@ void components(SceneRunContext& context) {
                 audio_prepared.entities[0].audio_listener == listener &&
                 audio_prepared.entities[2].audio_source == source,
             "Source or prepared scene lost audio settings");
+    audio_controls(context, audio_prepared);
     history = take(scripted->history());
     take(take(scripted->undo(history.next_undo->ticket, revision(*scripted))).outcome);
     require(context, take(scripted->capture()).scene == expected_scene(),

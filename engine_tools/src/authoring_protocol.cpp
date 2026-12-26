@@ -415,6 +415,7 @@ Json discovery(bool export_available, bool capture_available, bool characters) {
               {"offline_play", true},
               {"input_actions", true},
               {"play_hud", true},
+              {"offline_audio", true},
               {"script_preview", true},
               {"prefabs", true},
               {"world_cells", true},
@@ -812,8 +813,9 @@ struct AuthoringProtocol::Impl {
                 fail(-32000, ErrorCode::capability_unavailable,
                      "This host has no configured adapter for the requested artifact operation");
             auto& current = require_session();
-            const auto request = take(authoring_execution_wire::parse_content(parameters), -32602);
+            auto request = take(authoring_execution_wire::parse_content(parameters), -32602);
             const bool exporting = method == "scene.export";
+            request.resolve_audio = exporting;
             const auto export_request =
                 exporting ? std::optional{take(authoring_execution_wire::parse_export(parameters),
                                                -32602)}

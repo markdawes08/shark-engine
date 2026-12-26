@@ -16,6 +16,8 @@ struct LoadedPreparedPackage {
     // Exact enabled source closure, owned by this package generation. Inspection
     // neither executes Lua nor opens the project paths stored in these records.
     std::vector<PreparedScript> scripts;
+    // Same verified payloads that the play host will bind. No device is opened here.
+    std::vector<PreparedAudioClip> audio{};
 };
 
 // CPU-only validation of one complete package generation. All file references

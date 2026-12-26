@@ -1,6 +1,6 @@
 # Offline audio mixer
 
-[AudioMixer](../engine/client/include/shark/client/audio_mixer.hpp) renders
+[AudioMixer](../engine/audio/include/shark/client/audio_mixer.hpp) renders
 client sound into a caller-owned span. It needs no endpoint or elapsed-time
 input. The [behavior tests](../tests/client_audio_mixer_tests.cpp) show the
 public calls and exact expected samples.

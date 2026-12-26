@@ -1081,8 +1081,10 @@ struct ScriptRuntime::Impl {
         }
         context.contact = contact;
         context.actions = actions;
-        if (config.profile == ScriptProfile::client_presentation && phase != ScriptPhase::destroy)
+        if (config.profile == ScriptProfile::client_presentation && phase != ScriptPhase::destroy) {
             context.hud = &hud;
+            context.audio = audio;
+        }
         context.entity_user = &bridge;
         context.entity_call = &Impl::entity_call;
         auto result = entry.vm->invoke(callback, context);
@@ -1101,6 +1103,7 @@ struct ScriptRuntime::Impl {
     std::size_t original_count{0};
     std::vector<ScriptLogEntry> logs;
     PlayHud hud{};
+    std::vector<PlayAudioCommand>* audio{}; // Owned by the enclosing OfflineSimulation.
     std::size_t log_bytes{0};
     Entry* active{nullptr};
     ScriptPhase active_phase{ScriptPhase::load};
@@ -1113,6 +1116,10 @@ struct ScriptRuntime::Impl {
 
 ScriptRuntime::ScriptRuntime(std::unique_ptr<Impl> impl) noexcept : impl_(std::move(impl)) {}
 ScriptRuntime::~ScriptRuntime() = default;
+
+void ScriptRuntime::bind_audio(std::vector<PlayAudioCommand>& commands) noexcept {
+    impl_->audio = &commands;
+}
 
 PlayHud ScriptRuntime::pending_hud() const noexcept {
     return impl_->hud;

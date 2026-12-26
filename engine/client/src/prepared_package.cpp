@@ -94,7 +94,8 @@ Result<LoadedPreparedPackage> load_prepared_package(const std::filesystem::path&
             (loaded->world_origin() && loaded->world_origin()->world != startup.world))
             fail(ErrorCode::invalid_configuration,
                  "Package scene, world or camera differs from startup identity");
-        take(detail::validate_runtime_components(loaded->scene(), detail::SceneInput::package));
+        take(detail::validate_runtime_components(loaded->scene(), detail::SceneInput::package,
+                                                 startup.audio ? &*startup.audio : nullptr));
         std::vector<PreparedScript> scripts;
         if (startup.scripts) {
             const auto bytes = read_relative(prepared_startup_scripts_path,
@@ -103,6 +104,16 @@ Result<LoadedPreparedPackage> load_prepared_package(const std::filesystem::path&
         }
         // A descriptor without a bundle must still account for every enabled script.
         take(validate_prepared_scripts(loaded->scene(), scripts));
+        std::vector<PreparedAudioClip> audio;
+        if (startup.audio) {
+            audio.reserve(startup.audio->size());
+            for (const auto& clip : *startup.audio) {
+                auto bytes = read_relative(prepared_startup_audio_path(clip.asset),
+                                           prepared_audio_maximum_bytes, clip.file);
+                take(load_audio_clip(bytes));
+                audio.push_back({clip.asset, std::move(bytes)});
+            }
+        }
         const auto vertex_bytes =
             read_relative(prepared_startup_vertex_path, prepared_startup_shader_maximum_bytes,
                           startup.vertex_shader);
@@ -114,7 +125,8 @@ Result<LoadedPreparedPackage> load_prepared_package(const std::filesystem::path&
         auto pixel = take(
             decode_shader_artifact(pixel_bytes, ShaderStage::pixel, ShaderInterface::scene_unlit));
         return LoadedPreparedPackage{std::move(startup), descriptor_digest, std::move(loaded),
-                                     std::move(vertex),  std::move(pixel),  std::move(scripts)};
+                                     std::move(vertex),  std::move(pixel),  std::move(scripts),
+                                     std::move(audio)};
     } catch (Failure& failure) {
         failure.error.context.operation = operation;
         if (failure.error.context.path.empty())

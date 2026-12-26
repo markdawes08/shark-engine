@@ -1,4 +1,5 @@
 #include "export_content_stage.hpp"
+#include "shark/tools/audio_asset.hpp"
 #include "shark/tools/client_export.hpp"
 #include "shark/tools/gltf_asset.hpp"
 
@@ -164,7 +165,8 @@ int run(std::span<const std::string> args) {
     const auto catalog_revision = take(catalog->refresh(opt.sidecars, take(catalog->revision())));
     GltfAssetImporter gltf;
     GltfResourceImporter resource;
-    std::array<AssetImporter*, 2> importers{&gltf, &resource};
+    AudioAssetImporter audio;
+    std::array<AssetImporter*, 3> importers{&gltf, &resource, &audio};
     auto imports = take(AssetImports::open(*files, *catalog, document.project, importers));
     const auto request = ClientExportRequest{camera,
                                              take(loaded.owner->status()).revision,

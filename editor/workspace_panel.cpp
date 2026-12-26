@@ -1500,6 +1500,15 @@ struct WorkspacePanel::Impl {
                                                : "Running";
             ImGui::Text("%s   Tick %llu   Contacts %zu", mode,
                         static_cast<unsigned long long>(play.tick), play.events);
+            if (play.audio.sources || play.audio.listener) {
+                const auto& audio = play.audio;
+                ImGui::Text("Offline audio   %u sources   %s", audio.sources,
+                            audio.listener ? "Listener active" : "No listener");
+                ImGui::Text("Playing %u   Queued %u   Paused %u", audio.playing, audio.queued,
+                            audio.paused);
+                ImGui::Text("%llu frames   Peak %.3f",
+                            static_cast<unsigned long long>(audio.frames), audio.peak);
+            }
             if (play.faulted) {
                 ImGui::SameLine();
                 ImGui::TextUnformatted("Stop to return to editing.");

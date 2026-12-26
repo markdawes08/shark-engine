@@ -87,6 +87,8 @@ have exact argument counts and types:
 | `shark.entity.position()` | Return self's local translation as x, y, z; not a global cell position. |
 | `shark.entity.camera_near()` | Return checked Camera near clip; fail if absent. |
 | `shark.entity.set_name(text)` | Set a valid Name only in server fixed update. |
+| `shark.audio.play()`, `pause()`, `resume()`, `stop()` | Control the enabled AudioSource on self during [client play](audio-play.md#lua-api-v1). |
+| `shark.audio.set_volume(value)`, `shark.audio.set_looping(enabled)` | Supply a finite number in [0, 1] or a boolean respectively. Overrides stay local to this attachment. |
 | `shark.hud.show(score, paused, game_over, restart)` | Set the [play HUD](play-hud.md#lua) in a client init, update, fixed or contact callback. Pass an int32 or nil and three booleans. |
 | `shark.input.action(name)` | Read a declared action in a client fixed callback with host input. |
 | `shark.time.tick()` | Return the host's current fixed tick. |

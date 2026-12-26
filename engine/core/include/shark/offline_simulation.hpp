@@ -1,6 +1,7 @@
 #pragma once
 
 #include "shark/input_actions.hpp"
+#include "shark/play_audio.hpp"
 #include "shark/prepared_scene.hpp"
 #include "shark/script_runtime.hpp"
 
@@ -23,9 +24,11 @@ struct OfflineStopReport {
 class OfflineSimulation final {
   public:
     static constexpr std::size_t maximum_events_per_tick = 128;
+    // Supply a sink for enabled sources. Its lifetime ends on stop, before
+    // physics or scene teardown. A sink must not reenter the simulation.
     [[nodiscard]] static Result<std::unique_ptr<OfflineSimulation>>
     start(std::unique_ptr<LoadedPreparedScene> loaded,
-          std::span<const ScriptSourceSnapshot> sources);
+          std::span<const ScriptSourceSnapshot> sources, PlayAudioSink audio = {});
     ~OfflineSimulation();
     OfflineSimulation(const OfflineSimulation&) = delete;
     OfflineSimulation& operator=(const OfflineSimulation&) = delete;
@@ -59,7 +62,7 @@ class OfflineSimulation final {
     [[nodiscard]] Result<std::vector<ScriptLogEntry>> take_logs();
 
     // A committed physics step counts even when subsequent contact dispatch
-    // fails. Preserve the nested error and consumed events in that case.
+    // or presentation fails. Preserve the nested error and consumed events.
     [[nodiscard]] Result<ScriptContactReport> step(const ActionFrame& frame);
     [[nodiscard]] Result<ScriptContactReport> remove_body(AuthoredEntityId entity);
     // Stop once, even after a fault. Retain closed scene and world observations
@@ -68,17 +71,21 @@ class OfflineSimulation final {
 
   private:
     explicit OfflineSimulation(std::unique_ptr<LoadedPreparedScene> loaded);
-    [[nodiscard]] Result<ScriptContactReport> contacts();
+    [[nodiscard]] Result<void> publish(bool advance);
+    [[nodiscard]] Result<ScriptContactReport> contacts(bool advance);
     const std::thread::id owner_{std::this_thread::get_id()};
     std::unique_ptr<LoadedPreparedScene> loaded_;
     std::vector<AuthoredEntityId> entities_;
     std::map<AuthoredEntityId, PhysicsBodyHandle> bodies_;
     std::unique_ptr<PhysicsWorld> world_;
+    PlayAudioSink audio_;
+    std::vector<PlayAudioCommand> commands_;
     std::unique_ptr<ScriptRuntime> scripts_;
     PlayHud hud_{};
     std::uint64_t completed_{};
     bool faulted_{};
     bool stopped_{};
+    bool publishing_{};
 };
 
 } // namespace shark

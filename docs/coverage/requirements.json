@@ -577,7 +577,7 @@
       "planned_fixture": "FeatureWorld/AudioSpatial, FeatureWorld/ScriptAudio, OfflineAudioMix, AudioVoiceLifetime and RealAudioDevice platform fixtures; offline success does not establish hardware playback.",
       "verification": {
         "status": "NOT_RUN",
-        "reason": "24a through 24c cover clip import, checked PCM, offline mixing, shared component editing and spatial scene playback. Client Lua, play integration, packages, replicated events, endpoint output and FeatureWorld playback remain open under docs/roadmap/audio-plan.md. Native Inspector interaction is deferred under BL-24C-UI-01."
+        "reason": "24a through 24d cover import, PCM, mixing, spatial components, Lua controls, shared offline play and referenced clip packages. Replicated events, endpoint output and audible FeatureWorld playback remain open under docs/roadmap/audio-plan.md. Native interaction is deferred under BL-24C-UI-01 and BL-24D-UI-01."
       }
     },
     {
@@ -1013,12 +1013,23 @@
   "implemented_surface": {
     "features": [
       {
+        "id": "audio.offline-play",
+        "name": "Audio observations and client clip packaging for Editor, terminal and Runtime",
+        "requirement_ids": ["REQ-24", "REQ-14", "REQ-22"],
+        "test_ids": ["shark.editor.physics", "shark.tools.client-export", "shark.core.prepared-startup", "shark.client.prepared-package", "shark.tooling.runtime-package", "shark.tools.authoring-protocol-process"],
+        "test_sources": ["tests/runtime_play_parity_tests.cpp", "tests/client_export_tests.cpp", "tests/prepared_startup_tests.cpp", "tests/client_prepared_package_tests.cpp", "tools/tests/test_runtime_package.py", "tools/tests/test_authoring_protocol_process.py"],
+        "fixtures": ["engine/audio/src/offline_audio.cpp", "engine_tools/src/authoring_physics.cpp", "engine/client/src/runtime_play.cpp", "docs/audio-play.md"],
+        "fixture_reason": "Compare exact mixer observations across hosts, source and package replacement failures, replay, closure and attribution.",
+        "external_fixture_reason": "Tests use a real temporary cache, controlled PCM, packaged scene and independent replay. Audible FeatureWorld playback follows in 24g.",
+        "featureworld_cases": []
+      },
+      {
         "id": "audio.scene-playback",
         "name": "Revision-bound scene playback, listener selection and 3D distance attenuation",
         "requirement_ids": ["REQ-24"],
         "test_ids": ["shark.client.scene-audio", "shark.client.audio-mixer", "shark.client.prepared-package", "shark.tools.client-export"],
         "test_sources": ["tests/client_scene_audio_tests.cpp", "tests/client_audio_mixer_tests.cpp", "tests/client_prepared_package_tests.cpp", "tests/client_export_tests.cpp"],
-        "fixtures": ["engine/client/src/scene_audio.cpp", "engine/client/src/audio_mixer.cpp", "docs/scene-audio.md"],
+        "fixtures": ["engine/audio/src/scene_audio.cpp", "engine/audio/src/audio_mixer.cpp", "docs/scene-audio.md"],
         "fixture_reason": "Verify exact PCM across movement and origin changes, atomic queue pressure, source removal, scene unload and rejection of unsupported audio packages.",
         "external_fixture_reason": "Direct host control of render blocks and clip lifetimes is required. Scripted FeatureWorld playback follows in 24g.",
         "featureworld_cases": []
@@ -1029,7 +1040,7 @@
         "requirement_ids": ["REQ-24"],
         "test_ids": ["shark.client.audio-mixer", "shark.client.audio-buffer"],
         "test_sources": ["tests/client_audio_mixer_tests.cpp", "tests/client_audio_buffer_tests.cpp"],
-        "fixtures": ["engine/client/include/shark/client/audio_mixer.hpp", "engine/client/src/audio_mixer.cpp", "engine/client/src/audio_buffer.cpp", "docs/audio-mixer.md"],
+        "fixtures": ["engine/audio/include/shark/client/audio_mixer.hpp", "engine/audio/src/audio_mixer.cpp", "engine/audio/src/audio_buffer.cpp", "docs/audio-mixer.md"],
         "fixture_reason": "Check exact mixed PCM, partition-independent timing, loop seams, pause, gain, stop, admission limits, stale handles and release after consumer completion.",
         "external_fixture_reason": "Offline sample values, thread ownership and saturation require direct control of render blocks. Spatial and scripted FeatureWorld examples follow in 24g.",
         "featureworld_cases": []
@@ -1040,7 +1051,7 @@
         "requirement_ids": ["REQ-24"],
         "test_ids": ["shark.tools.audio-asset", "shark.client.audio-buffer", "shark.tools.authoring-import-process", "shark.editor.assets", "shark.tooling.runtime-package"],
         "test_sources": ["tests/audio_asset_tests.cpp", "tests/client_audio_buffer_tests.cpp", "tools/tests/test_authoring_import_process.py", "tests/editor_asset_panel_tests.cpp", "tools/tests/test_runtime_package.py"],
-        "fixtures": ["engine/core/src/audio_clip.cpp", "engine_tools/src/audio_decode.cpp", "engine_tools/src/audio_asset.cpp", "engine/client/src/audio_buffer.cpp", "tests/fixtures/audio/burst.ogg", "tests/fixtures/audio/provenance.json", "tests/fixtures/audio/LICENSE", "docs/audio-clips.md"],
+        "fixtures": ["engine/core/src/audio_clip.cpp", "engine_tools/src/audio_decode.cpp", "engine_tools/src/audio_asset.cpp", "engine/audio/src/audio_buffer.cpp", "tests/fixtures/audio/burst.ogg", "tests/fixtures/audio/provenance.json", "tests/fixtures/audio/LICENSE", "docs/audio-clips.md"],
         "fixture_reason": "Check source and payload bounds, channel order, frame loops, independent cursors, cache preservation and Runtime notices.",
         "external_fixture_reason": "Importer fixtures use a synthetic noise burst and malformed byte streams. FeatureWorld spatial and script playback follow in 24g.",
         "featureworld_cases": []
@@ -7682,6 +7693,66 @@
       }
     ],
     "lua_api": [
+      {
+        "id": "lua.audio.play",
+        "name": "shark.audio.play",
+        "requirement_ids": ["REQ-24", "REQ-19"],
+        "test_ids": ["shark.core.script-runtime", "shark.tools.featureworld", "shark.tools.featureworld-process", "shark.editor.physics"],
+        "test_sources": ["tests/script_runtime_tests.cpp", "tests/feature_world_tests.cpp", "tools/tests/test_feature_world_process.py", "tests/runtime_play_parity_tests.cpp"],
+        "fixtures": ["engine/core/src/lua_vm.cpp", "engine/core/src/offline_simulation.cpp", "engine/audio/src/scene_audio.cpp", "engine_tools/src/feature_world.cpp", "docs/audio-play.md"],
+        "fixture_reason": "Start or retrigger the current sound from frame zero. FeatureWorld checks the ordered self-only command. Session parity checks actual playback.",
+        "featureworld_cases": ["featureworld.components"]
+      },
+      {
+        "id": "lua.audio.pause",
+        "name": "shark.audio.pause",
+        "requirement_ids": ["REQ-24", "REQ-19"],
+        "test_ids": ["shark.core.script-runtime", "shark.tools.featureworld", "shark.tools.featureworld-process", "shark.editor.physics"],
+        "test_sources": ["tests/script_runtime_tests.cpp", "tests/feature_world_tests.cpp", "tools/tests/test_feature_world_process.py", "tests/runtime_play_parity_tests.cpp"],
+        "fixtures": ["engine/core/src/lua_vm.cpp", "engine/core/src/offline_simulation.cpp", "engine/audio/src/scene_audio.cpp", "engine_tools/src/feature_world.cpp", "docs/audio-play.md"],
+        "fixture_reason": "Freeze the source cursor while the mix advances. FeatureWorld checks the ordered self-only command. Session parity checks actual playback.",
+        "featureworld_cases": ["featureworld.components"]
+      },
+      {
+        "id": "lua.audio.resume",
+        "name": "shark.audio.resume",
+        "requirement_ids": ["REQ-24", "REQ-19"],
+        "test_ids": ["shark.core.script-runtime", "shark.tools.featureworld", "shark.tools.featureworld-process", "shark.editor.physics"],
+        "test_sources": ["tests/script_runtime_tests.cpp", "tests/feature_world_tests.cpp", "tools/tests/test_feature_world_process.py", "tests/runtime_play_parity_tests.cpp"],
+        "fixtures": ["engine/core/src/lua_vm.cpp", "engine/core/src/offline_simulation.cpp", "engine/audio/src/scene_audio.cpp", "engine_tools/src/feature_world.cpp", "docs/audio-play.md"],
+        "fixture_reason": "Continue a paused source without starting an idle one. FeatureWorld checks the ordered self-only command. Session parity checks actual playback.",
+        "featureworld_cases": ["featureworld.components"]
+      },
+      {
+        "id": "lua.audio.stop",
+        "name": "shark.audio.stop",
+        "requirement_ids": ["REQ-24", "REQ-19"],
+        "test_ids": ["shark.core.script-runtime", "shark.tools.featureworld", "shark.tools.featureworld-process", "shark.editor.physics"],
+        "test_sources": ["tests/script_runtime_tests.cpp", "tests/feature_world_tests.cpp", "tools/tests/test_feature_world_process.py", "tests/runtime_play_parity_tests.cpp"],
+        "fixtures": ["engine/core/src/lua_vm.cpp", "engine/core/src/offline_simulation.cpp", "engine/audio/src/scene_audio.cpp", "engine_tools/src/feature_world.cpp", "docs/audio-play.md"],
+        "fixture_reason": "Release the voice while keeping per-session overrides. FeatureWorld checks the ordered self-only command. Session parity checks actual playback.",
+        "featureworld_cases": ["featureworld.components"]
+      },
+      {
+        "id": "lua.audio.set-volume",
+        "name": "shark.audio.set_volume",
+        "requirement_ids": ["REQ-24", "REQ-19"],
+        "test_ids": ["shark.core.script-runtime", "shark.tools.featureworld", "shark.tools.featureworld-process", "shark.editor.physics"],
+        "test_sources": ["tests/script_runtime_tests.cpp", "tests/feature_world_tests.cpp", "tools/tests/test_feature_world_process.py", "tests/runtime_play_parity_tests.cpp"],
+        "fixtures": ["engine/core/src/lua_vm.cpp", "engine/core/src/offline_simulation.cpp", "engine/audio/src/scene_audio.cpp", "engine_tools/src/feature_world.cpp", "docs/audio-play.md"],
+        "fixture_reason": "Apply bounded linear volume before distance gain. FeatureWorld checks the ordered self-only command. Session parity checks actual playback.",
+        "featureworld_cases": ["featureworld.components"]
+      },
+      {
+        "id": "lua.audio.set-looping",
+        "name": "shark.audio.set_looping",
+        "requirement_ids": ["REQ-24", "REQ-19"],
+        "test_ids": ["shark.core.script-runtime", "shark.tools.featureworld", "shark.tools.featureworld-process", "shark.editor.physics"],
+        "test_sources": ["tests/script_runtime_tests.cpp", "tests/feature_world_tests.cpp", "tools/tests/test_feature_world_process.py", "tests/runtime_play_parity_tests.cpp"],
+        "fixtures": ["engine/core/src/lua_vm.cpp", "engine/core/src/offline_simulation.cpp", "engine/audio/src/scene_audio.cpp", "engine_tools/src/feature_world.cpp", "docs/audio-play.md"],
+        "fixture_reason": "Enable or disable repetition on an active or future voice. FeatureWorld checks the ordered self-only command. Session parity checks actual playback.",
+        "featureworld_cases": ["featureworld.components"]
+      },
       {
         "id": "lua.hud.show",
         "name": "shark.hud.show",

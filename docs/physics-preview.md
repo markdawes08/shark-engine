@@ -1,5 +1,9 @@
 # Shared physics preview
 
+[Offline audio](audio-play.md) shares the session's play clock. A complete
+audio tick advances 800 frames. Status, retries and paused polls preserve
+the last observation. Stop releases the session's sounds.
+
 [22a](architecture/0077-offline-play-lifecycle.md) uses this owner for
 [offline play](roadmap/play-mode-plan.md). The terminal and Editor share
 one session per open project. [22d acceptance](play-acceptance.md) checks

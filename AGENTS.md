@@ -54,14 +54,23 @@ native interactive checks to [BL-20D-UI-01](docs/backlog.md#deferred-items) and
 authorized 20e; unperformed checks remain NOT_RUN and full REQ-20 stays NOT_RUN.
 Preserve prior evidence and failures.
 
-**Current handoff: [24c, scene audio](docs/handoffs/24c-scene-audio.md).**
+**Current handoff: [24d, offline audio play](docs/handoffs/24d-offline-audio-play.md).**
+Follow [audio play](docs/audio-play.md) and [ADR 0087](docs/architecture/0087-offline-audio-play.md).
+EngineAudio owns the device-free mixer for Tools and Runtime. Keep miniaudio
+out of Core and Server. Client Lua targets self only. Publish once after
+successful dispatch, with 800 stereo frames per completed audio tick. Preserve
+original receipts, faulted ticks and last complete observations. Startup v3
+binds all referenced PCM and attribution with optional scripts. Loose audio
+launch rejects. Manual UI remains paused under BL-24C-UI-01 and BL-24D-UI-01.
+24e maps committed replicated events to bounded local playback. Full REQ-24
+stays NOT_RUN.
+
+The [24c handoff](docs/handoffs/24c-scene-audio.md) remains applicable.
 Follow [scene audio](docs/scene-audio.md) and [ADR 0086](docs/architecture/0086-scene-audio.md).
 Keep settings inert and preserve v1 through v4 bytes without audio. Resolve
 clips on the client and publish each revision's gain and voice changes together.
 Use one enabled listener, the shared render origin and checked entity generations.
-24d adds client Lua, play observations and packaged clip closure. Replace the
-explicit launch and export rejections only with validated playback support.
-Native Inspector interaction is deferred under BL-24C-UI-01. Full REQ-24 stays NOT_RUN.
+Native Inspector interaction is deferred under BL-24C-UI-01.
 
 The [24b handoff](docs/handoffs/24b-offline-audio-mixer.md) remains applicable.
 Follow the [mixer contract](docs/audio-mixer.md) and [ADR 0085](docs/architecture/0085-offline-audio-mixer.md).

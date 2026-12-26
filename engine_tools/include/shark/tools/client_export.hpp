@@ -1,5 +1,6 @@
 #pragma once
 
+#include "shark/prepared_startup.hpp"
 #include "shark/tools/asset_import.hpp"
 #include "shark/tools/prepared_content.hpp"
 
@@ -19,6 +20,9 @@ struct ClientExportRequest {
     AssetCacheRevision cache_revision;
     // Declared content profile, not a binary-platform compatibility claim.
     AssetTargetProfile target;
+    // Static viewport and capture reads can inspect scenes with unresolved clips.
+    // Play and package staging require the complete audio closure.
+    bool resolve_audio{true};
 };
 
 struct ClientExportMesh {
@@ -76,6 +80,13 @@ class PreparedClientExport final {
         return meshes_;
     }
     std::span<const ClientExportMesh> meshes() const&& = delete;
+    [[nodiscard]] bool has_audio() const noexcept {
+        return has_audio_;
+    }
+    [[nodiscard]] std::span<const PreparedAudioClip> audio() const& noexcept {
+        return audio_;
+    }
+    std::span<const PreparedAudioClip> audio() const&& = delete;
     [[nodiscard]] std::span<const ClientExportSource> sources() const& noexcept {
         return sources_;
     }
@@ -98,6 +109,8 @@ class PreparedClientExport final {
     std::vector<std::byte> scene_payload_;
     ContentDigest scene_digest_{};
     std::vector<ClientExportMesh> meshes_;
+    bool has_audio_{};
+    std::vector<PreparedAudioClip> audio_;
     std::vector<ClientExportSource> sources_;
     std::size_t payload_bytes_{0};
     friend Result<PreparedClientExport> prepare_client_export(const AuthoredScene&, AssetCatalog&,
@@ -107,8 +120,9 @@ class PreparedClientExport final {
 
 // The active scene must be this project's declared startup scene. Every renderer
 // reference, including hidden entities, is resolved; only builtin geometry and
-// fresh shark.gltf artifacts are accepted. Imports must be performed explicitly
-// beforehand. Returned meshes and source attributions are sorted by AssetId.
+// fresh shark.gltf artifacts are accepted. Audio includes disabled references
+// and requires fresh client shark.audio imports. Returned meshes, clips and
+// source attributions are sorted by AssetId.
 [[nodiscard]] Result<PreparedClientExport>
 prepare_client_export(const AuthoredScene& owner, AssetCatalog& catalog, AssetImports& imports,
                       const ClientExportRequest& request);

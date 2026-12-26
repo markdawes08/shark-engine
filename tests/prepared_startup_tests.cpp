@@ -58,12 +58,22 @@ std::vector<std::byte> independent(const PreparedStartup& value) {
         raw(body, mesh.asset.value().bytes());
         file(body, mesh.file);
     }
+    if (value.audio)
+        body.push_back(value.scripts ? std::byte{1} : std::byte{0});
     if (value.scripts)
         file(body, *value.scripts);
+    if (value.audio) {
+        u32(body, static_cast<std::uint32_t>(value.audio->size()));
+        for (const auto& clip : *value.audio) {
+            raw(body, clip.asset.value().bytes());
+            file(body, clip.file);
+            raw(body, clip.key.bytes);
+        }
+    }
     std::vector<std::byte> result;
     constexpr std::string_view magic = "SHKSTRT1";
     raw(result, std::as_bytes(std::span{magic.data(), magic.size()}));
-    u32(result, value.scripts ? 2 : 1);
+    u32(result, value.audio ? 3 : value.scripts ? 2 : 1);
     raw(result, take(sha256(body)).bytes);
     raw(result, body);
     return result;
@@ -131,6 +141,58 @@ TEST_CASE("Client script bundles bind source bytes and the exact scene generatio
     value.scripts = PreparedFileIdentity{prepared_scripts_maximum_bytes + 1, {}};
     CHECK_FALSE(encode_prepared_startup(value));
     CHECK_FALSE(decode_prepared_startup(independent(value)));
+}
+
+TEST_CASE("Startup v3 binds sorted clip files and attribution with optional client scripts",
+          "[prepared-startup]") {
+    auto value = startup();
+    auto& audio = value.audio.emplace();
+    const auto check = [&] {
+        const auto expected = independent(value);
+        CHECK(take(encode_prepared_startup(value)) == expected);
+        CHECK(take(decode_prepared_startup(expected)) == value);
+    };
+    check(); // Listener only.
+    const auto asset = id<AssetId>('6');
+    CHECK(prepared_startup_audio_path(asset) ==
+          "content/audio/10000000-0000-4000-8000-000000000006.sharkpcm");
+    const auto key = take(sha256({}));
+    audio.push_back({asset, {68, value.scene_file.digest}, key});
+    check();
+    const std::array scripts{PreparedScript{asset, {"scripts/sound.lua", "return 1"}}};
+    CHECK_FALSE(encode_prepared_scripts(value, scripts));
+    value.scripts = PreparedFileIdentity{256, key};
+    check();
+
+    const auto reject = [&] {
+        CHECK_FALSE(encode_prepared_startup(value));
+        CHECK_FALSE(decode_prepared_startup(independent(value)));
+    };
+    audio.push_back(audio.front());
+    reject();
+    audio.front().asset = value.meshes.front().asset;
+    reject();
+    audio.front().asset = asset;
+    audio.back().asset = id<AssetId>('7');
+    std::swap(audio.front(), audio.back());
+    reject();
+    std::swap(audio.front(), audio.back());
+    for (const auto size : {64U, 69U, 1920068U}) {
+        audio.back().file.bytes = size;
+        reject();
+    }
+    value.meshes.clear();
+    value.scene_file.bytes = static_cast<std::uint32_t>(prepared_scene_maximum_payload_bytes);
+    for (unsigned i = 0; i < 14; ++i) {
+        value.meshes.push_back(
+            {id<AssetId>("0123456789abcd"[i]),
+             {static_cast<std::uint32_t>(prepared_mesh_maximum_payload_bytes), {}}});
+    }
+    audio.clear();
+    value.scripts.reset();
+    check(); // Exactly 32 MiB combined.
+    audio.push_back({id<AssetId>('e'), {68, key}, key});
+    reject();
 }
 
 TEST_CASE("Startup codec rejects corrupt framing and unsupported versions", "[prepared-startup]") {

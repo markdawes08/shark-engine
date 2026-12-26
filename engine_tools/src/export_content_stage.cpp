@@ -165,15 +165,14 @@ ScriptCapture capture_scripts(const PreparedClientExport& candidate, const Expor
     std::size_t enabled = 0;
     std::set<std::string> paths;
     for (const auto& entity : scene.entities) {
-        if (entity.audio_source || entity.audio_listener) {
+        if (!candidate.request().resolve_audio && (entity.audio_source || entity.audio_listener)) {
             ErrorContext context{.operation = "content.export.stage",
                                  .entity_id = entity.id.value().to_string()};
             if (entity.audio_source)
                 context.asset_id = entity.audio_source->clip.value().to_string();
-            throw Failure{
-                {ErrorCode::capability_unavailable,
-                 "Client export does not yet support prepared audio scenes or clip dependencies",
-                 std::move(context)}};
+            throw Failure{{ErrorCode::capability_unavailable,
+                           "Viewport-only preparation cannot package an audio scene",
+                           std::move(context)}};
         }
         if (entity.script && entity.script->enabled) {
             if (++enabled > prepared_scripts_maximum_instances)
@@ -276,6 +275,16 @@ stage_client_export(const PreparedClientExport& candidate, const ExportProject& 
                                        {}};
         for (const auto& mesh : candidate.meshes())
             startup.meshes.push_back({mesh.asset, identity(mesh.payload)});
+        if (candidate.has_audio()) {
+            auto& audio = startup.audio.emplace();
+            for (const auto& clip : candidate.audio()) {
+                const auto source =
+                    std::ranges::find(candidate.sources(), clip.asset, &ClientExportSource::asset);
+                if (source == candidate.sources().end())
+                    fail("Missing audio attribution", ErrorCode::conflict);
+                audio.push_back({clip.asset, identity(clip.payload), source->key});
+            }
+        }
         std::vector<std::byte> bundle;
         if (!scripts.sources.empty()) {
             bundle = take(encode_prepared_scripts(startup, scripts.sources));
@@ -293,6 +302,9 @@ stage_client_export(const PreparedClientExport& candidate, const ExportProject& 
         for (const auto& mesh : candidate.meshes())
             write_file(output, "bin/" + prepared_startup_mesh_path(mesh.asset), mesh.payload,
                        inventory);
+        for (const auto& clip : candidate.audio())
+            write_file(output, "bin/" + prepared_startup_audio_path(clip.asset), clip.payload,
+                       inventory);
         if (startup.scripts)
             write_file(output, "bin/" + std::string{prepared_startup_scripts_path}, bundle,
                        inventory);
@@ -305,7 +317,7 @@ stage_client_export(const PreparedClientExport& candidate, const ExportProject& 
                                {"origin", item.origin},
                                {"license", item.license}});
         Json content = {{"format", "shark.client-export-content"},
-                        {"schema_version", startup.scripts ? 2 : 1},
+                        {"schema_version", startup.audio ? 3 : (startup.scripts ? 2 : 1)},
                         {"project", candidate.project().value().to_string()},
                         {"world", candidate.world().value().to_string()},
                         {"scene", candidate.scene().value().to_string()},

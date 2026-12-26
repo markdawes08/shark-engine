@@ -8,7 +8,7 @@ does not run imports, and initializes no Client/device. The 14b
 [standalone export command](standalone-export.md) consumes this candidate while
 retaining its owners through publication. The
 [export checkpoints](roadmap/export-plan.md) retain isolated acceptance in 14c.
-The candidate preserves Script settings in prepared scene v4. Preview
+The candidate preserves Script settings in prepared scene v4 or v5. Preview
 uses this candidate without requiring shipment metadata. To publish a
 package, the shared staging step adds [client script sources](standalone-export.md#client-scripts),
 attribution and revision checks. Final cooking remains assignment 31.
@@ -21,6 +21,13 @@ the selected entity must have a Camera. Current unsaved edits are captured;
 dirty state, source baseline, revisions, history and retained operations stay
 unchanged. Authoring-only extras and unrelated project scenes are not exported.
 
+For [offline play](audio-play.md) and export, resolve each source clip,
+including disabled ones, through its fresh client `shark.audio` import.
+Check at most 32 distinct clips, 32 enabled sources and one enabled listener.
+Revalidate the keys and attribution before publication. The visual viewport
+and capture path can skip clip resolution. Such a candidate cannot stage an
+audio package.
+
 Every renderer, including hidden entities, is checked. Built-in cube/plane use
 the Core IDs; other roots must be fresh `shark.gltf` version-1 cache artifacts.
 Missing/stale/blocked inputs reject with owned context and require explicit
@@ -32,7 +39,7 @@ dependency rules. A complete Core prepared load validates every mesh index.
 
 The immutable move-only candidate contains project/world/name, startup scene,
 camera/request revisions, source dirty status, prepared scene bytes/digest,
-sorted unique prepared mesh payloads/digests/source keys and sorted source
+sorted unique mesh payloads/digests/source keys, prepared PCM and sorted source
 attributions (asset/key/origin/license) for the used import closure. Import-only
 dependencies contribute attribution, not raw payload files. Engine/library
 redistribution notices remain the package builder's responsibility. Prepared
@@ -40,7 +47,7 @@ material limitations remain temporary opaque unlit; original cache textures/PBR
 are not erased, but are absent from these runtime payloads.
 
 Limits reuse 4096 scene entities, 126 external prepared meshes, 128 total import
-closure sources, existing per-format limits and 32 MiB combined scene/mesh bytes.
+closure sources, existing per-format limits and 32 MiB combined scene, mesh and PCM bytes.
 Each freshness pass admits at most 512 dependency-node visits summed separately
 per root, so shared dependencies count again for each root. The metadata graph is
 precharged before source recapture. Existing cache queries read at most 1 MiB per

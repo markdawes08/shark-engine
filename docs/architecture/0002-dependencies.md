@@ -259,6 +259,8 @@ Catch2 v3 integrates with CMake/CTest. Other upstream projects may use their own
 
 [ADR 0084](0084-audio-clips.md) records the initial PCM profile and
 [locked audio dependencies](../dependencies/audio.md).
+[ADR 0087](0087-offline-audio-play.md) shares the device-free EngineAudio
+library between Tools play and EngineClient. Core and Server stay separate.
 
 Keep miniaudio for runtime device I/O, mixing and spatialization, fed through engine-owned PCM data sources. Compile its sole implementation with `MA_NO_DECODING` and `MA_NO_ENCODING`; configure all miniaudio consumers consistently. It must not pull a source decoder into Runtime through a resource-manager convenience path. These switches disable the documented decoder/encoder interfaces; assignment 24 must verify the selected playback configuration with cooked PCM. [miniaudio build configuration](https://raw.githubusercontent.com/mackron/miniaudio/master/miniaudio.h).
 

@@ -38,12 +38,13 @@ controls never affect a server or grant gameplay authority.
 From a trusted export directory run `bin\Runtime.exe` or pass
 `--package bin\startup.sharkstart`. Use `--check-package bin\startup.sharkstart`
 to [inspect the bundle](standalone-export.md#client-scripts) without compiling
-or executing Lua. Loose `--scene` files containing any Script component
-reject. Packages without enabled scripts keep their static presentation,
-even with RigidBody components.
+or executing Lua. Loose `--scene` files reject Script and either audio component.
+Packages without enabled scripts or audio components keep their static
+presentation, even with RigidBody components. Startup v3 runs [offline audio](audio-play.md)
+with or without a script bundle. Read `RuntimePlay::audio()` for the current mix.
 
 [RuntimePlay](../engine/client/include/shark/client/runtime_play.hpp) opens the
-validated startup file on the creating thread. With enabled scripts it starts
+validated startup file on the creating thread. With a script bundle or audio it starts
 the same [offline simulation](architecture/0082-packaged-runtime-play.md) as
 Editor and terminal play. Each 60 Hz tick runs update, fixed update with
 [named actions](input-actions.md#packaged-runtime), one physics step and
