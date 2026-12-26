@@ -39,6 +39,7 @@ METHODS |= {
 METHODS.add("character.prepare")
 METHODS.add("scene.run")
 METHODS.add("scene.physics")
+METHODS |= {"wayfarer.read", "wayfarer.validate", "wayfarer.write"}
 METHODS |= {"scene.cell.prepare", "scene.cell.export", "cell.inspect"}
 METHODS |= {"prefab.read", "prefab.write", "prefab.capture", "prefab.prepare",
             "prefab.instantiate", "prefab.release", "prefab.release_preparation"}
@@ -251,7 +252,8 @@ class AuthoringProtocolProcessTests(unittest.TestCase):
                                                     "physics_preview": True, "script_preview": True,
                                                     "offline_play": True, "input_actions": True,
                                                     "play_hud": True, "offline_audio": True,
-                                                    "prefabs": True, "world_cells": True})
+                                                    "prefabs": True, "world_cells": True,
+                                                    "wayfarer": True})
         self.assertEqual({method["name"] for method in discovery["methods"]}, METHODS)
         methods = {method["name"]: method for method in discovery["methods"]}
         play = methods["scene.physics"]
@@ -275,7 +277,8 @@ class AuthoringProtocolProcessTests(unittest.TestCase):
         for method in discovery["methods"]:
             self.assertTrue(method["params"] and method["result"] and method["example"], method)
             self.assertEqual(method["execution_context"], "cpu_owner_thread")
-            self.assertIs(method["requires_open_project"], method["name"].startswith(("scene.", "text.", "asset.", "prefab.", "cell.", "character.")))
+            self.assertIs(method["requires_open_project"], method["name"].startswith(
+                ("scene.", "text.", "asset.", "prefab.", "cell.", "character.", "wayfarer.")))
             self.assertIs(method["requires_project_root"], method["name"] in {"project.open", "project.create"})
         schema = self.finite("--request", encoded(request("schema.components")), root=False)["result"]
         self.assertEqual(schema["components"], discovery["components"])
@@ -320,6 +323,151 @@ class AuthoringProtocolProcessTests(unittest.TestCase):
         self.assertIsNone(inspection["next_cursor"])
         self.assertEqual(len(inspection["entities"]), 1)
         self.assertEqual(inspection["entities"][0]["name"], "Waypoint \u96ea")
+
+    def test_wayfarer_catalog_revisions_and_project_guards(self):
+        path = self.project / "Wayfarer.sharkgame"
+        project = {"path": "FeatureWorld.sharkproject"}
+        with self.client() as client:
+            self.error(client.call("wayfarer.read"), -32000, "conflict")
+            status = client.result("project.open", project)
+            initial = client.result("wayfarer.read")
+            self.assertEqual((initial["path"], initial["revision"]), (path.name, None))
+            self.assertEqual(initial["catalog"], {"format": "shark.wayfarer", "schema_version": 1,
+                             "project_id": PROJECT, "scene_id": SCENE, "items": [], "quests": []})
+            self.assertEqual({npc["id"]: npc["name"] for npc in initial["npcs"]},
+                             dict(zip(ENTITIES, ("Root", "Branch", "Waypoint \u96ea", "Root"))))
+
+            item = {"id": "71000000-0000-4000-8000-000000000001", "name": "Token \u96ea",
+                    "stack_limit": 5, "slot": "none", "power": 0}
+            quest = {"id": "71000000-0000-4000-8000-000000000002", "name": "Patrol",
+                     "giver": ENTITIES[1], "target": ENTITIES[2], "count": 1,
+                     "reward_item": item["id"], "reward_count": 5}
+            catalog = {**initial["catalog"], "items": [item], "quests": [quest]}
+            for changes in ({"project_id": SCENE}, {"scene_id": PROJECT}, {"schema_version": 2},
+                            {"schema_version": 1.0}, {"items": [item, item]},
+                            {"items": [{**item, "slot": "armor"}]},
+                            {"items": [{**item, "stack_limit": 2**32 + 1}]},
+                            {"quests": [{**quest, "id": item["id"]}]},
+                            {"quests": [{**quest, "target": quest["giver"]}]},
+                            {"items": [{**item, "price": 1}]}, {"items": [{**item, "power": 256}]},
+                            {"items": [{**item, "name": "\u96ea" * 22}]},
+                            {"quests": [{**quest, "count": True}]},
+                            {"quests": [{**quest, "target": SCENE}]},
+                            {"quests": [{**quest, "reward_count": 6}]}):
+                with self.subTest(changes=changes):
+                    self.error(client.call("wayfarer.validate", {"catalog": {**catalog, **changes}}),
+                               -32602)
+            self.assertEqual(client.result("wayfarer.validate", {"catalog": catalog}), {"valid": True})
+            self.error(client.call("wayfarer.write", {"catalog": {**catalog, "items": []},
+                                                      "expected_revision": None}), -32602)
+            self.assertFalse(path.exists())
+            create = {"catalog": catalog, "expected_revision": None}
+            created = client.result("wayfarer.write", create)
+            self.assertEqual(created["path"], path.name)
+            self.assertIsInstance(created["revision"], str)
+            self.assertTrue(created["publication"]["published"])
+            self.assertEqual(created["publication"]["bytes"], path.stat().st_size)
+            self.assertEqual(json.loads(path.read_bytes(), object_pairs_hook=unique), catalog)
+            self.error(client.call("wayfarer.write", create), -32000, "conflict")
+            loaded = client.result("wayfarer.read")
+            self.assertEqual(loaded["catalog"], catalog)
+            self.assertIsInstance(loaded["revision"], str)
+            changed = {**catalog, "quests": [{**quest, "count": 2}]}
+            update = {"catalog": changed, "expected_revision": loaded["revision"]}
+            self.error(client.call("wayfarer.write", {**update, "expected_revision": created["revision"]}),
+                       -32000, "conflict")
+
+            idle = client.result("scene.physics", {"op": "status"})
+            play = client.result("scene.physics", {
+                "op": "start", "owner_scope": idle["owner_scope"], "expected_generation": idle["generation"],
+                "expected_revision": status["revision"], "camera": ENTITIES[0],
+                "target": {"id": "development", "side": "client"}})
+            self.assertTrue(play["success"])
+            self.error(client.call("wayfarer.write", update), -32000, "conflict")
+            client.result("scene.physics", {"op": "stop", "session_id": play["session_id"]})
+            saved = client.result("wayfarer.write", update)
+            self.error(client.call("wayfarer.write", update), -32000, "conflict")
+            self.assertEqual(client.result("project.status")["revision"], status["revision"])
+            client.result("project.close")
+            client.result("project.open", project)
+            self.error(client.call("wayfarer.write", {**create, "expected_revision": saved["revision"]}),
+                       -32000, "conflict")
+            reopened = client.result("wayfarer.read")
+            self.assertEqual(reopened["catalog"], changed)
+            external = path.read_bytes() + b"\n"
+            path.write_bytes(external)
+            self.error(client.call("wayfarer.write", {**create, "expected_revision": reopened["revision"]}),
+                       -32000, "conflict")
+            # Refresh the game file alone. The retained project must still match its source.
+            current = client.result("wayfarer.read")["revision"]
+            source = self.project / project["path"]
+            original = source.read_bytes()
+            try:
+                source.write_bytes(original + b"\n")
+                self.error(client.call("wayfarer.write", {**create, "expected_revision": current}),
+                           -32000, "conflict")
+            finally:
+                source.write_bytes(original)
+            self.assertEqual(path.read_bytes(), external)
+            # Keep a valid source readable when a referenced NPC disappears.
+            orphan = {**catalog, "quests": [{**quest, "target": SCENE}]}
+            path.write_bytes(encoded(orphan))
+            draft = client.result("wayfarer.read")
+            self.assertEqual(draft["catalog"], orphan)
+            self.error(client.call("wayfarer.write", {"catalog": orphan,
+                       "expected_revision": draft["revision"]}), -32602)
+            client.result("wayfarer.write", {**create, "expected_revision": draft["revision"]})
+            self.assertEqual(json.loads(path.read_bytes(), object_pairs_hook=unique), catalog)
+            duplicate = b'{"format":"shark.wayfarer",' + encoded(catalog)[1:]
+            path.write_bytes(duplicate)
+            self.error(client.call("wayfarer.read"), -32000)
+            self.assertEqual(path.read_bytes(), duplicate)
+            client.finish()
+
+    def test_wayfarer_rejects_unsaved_scene_and_protected_paths(self):
+        path = self.project / "Wayfarer.sharkgame"
+        with self.client(opened=True) as client:
+            catalog = client.result("wayfarer.read")["catalog"]
+            create = {"catalog": catalog, "expected_revision": None}
+            state = client.result("scene.mutation_status")
+            client.result("scene.mutate", {"mutation_id": state["next"], "expected_revision": state["revision"],
+                          "operation": {"type": "command", "command": {
+                              "type": "set_name", "entity_id": ENTITIES[1], "name": "Unsaved"}}})
+            self.assertTrue(client.result("project.status")["dirty"])
+            self.error(client.call("wayfarer.write", create), -32000, "conflict")
+            self.assertFalse(path.exists())
+            client.finish()
+        # An unopened scene still owns its declared source path, even with a case alias.
+        project = json.loads(self.original["FeatureWorld.sharkproject"])
+        project["scenes"].append({"scene_id": "71000000-0000-4000-8000-000000000003",
+                                  "path": path.name.lower()})
+        (self.project / "Other.sharkproject").write_bytes(encoded(project))
+        with self.client() as client:
+            client.result("project.open", {"path": "Other.sharkproject"})
+            self.error(client.call("wayfarer.write", create), -32000, "conflict")
+            self.assertFalse(path.exists())
+            client.finish()
+
+    def test_wayfarer_example_reopens_its_own_catalog(self):
+        output = self.root / "Wayfarer"
+        result = run_process([sys.executable, "-B", str(ROOT / "examples/wayfarer.py"),
+                              "--author", str(ARGS.author), "--output", str(output)],
+                             cwd=self.root, timeout=40)
+        self.assertEqual(result.returncode, 0, result)
+        self.assertFalse(result.timed_out or result.cleanup_errors or result.stderr, result)
+        report = json.loads(result.stdout, object_pairs_hook=unique)
+        saved = json.loads((output / "Wayfarer.sharkgame").read_bytes(), object_pairs_hook=unique)
+        self.assertEqual(report["catalog"], saved)
+        for source in ("Wayfarer.sharkproject", "scenes/SnowPass.sharkscene", "Wayfarer.sharkgame"):
+            self.assertEqual(json.loads((output / source).read_bytes(), object_pairs_hook=unique),
+                             json.loads((ROOT / "assets/Wayfarer" / source).read_bytes(), object_pairs_hook=unique))
+        self.assertEqual({item["slot"] for item in saved["items"]}, {"none", "weapon", "armor"})
+        quest, = saved["quests"]
+        scene = json.loads((output / "scenes/SnowPass.sharkscene").read_bytes(), object_pairs_hook=unique)
+        self.assertEqual(saved["scene_id"], scene["scene_id"])
+        names = {e["entity_id"]: e["components"]["shark.name"]["value"] for e in scene["entities"]}
+        self.assertEqual((names[quest["giver"]], names[quest["target"]]), ("Warden Mira", "Frost wolf"))
+        self.assertEqual((quest["reward_item"], quest["reward_count"]), (saved["items"][0]["id"], 2))
 
     def test_cell_prepare_export_and_independent_owned_binary_inspection(self):
         # Separate static source; FeatureWorld intentionally retains its camera.

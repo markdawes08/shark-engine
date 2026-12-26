@@ -2,6 +2,7 @@
 
 #include "console_log.hpp"
 
+#include <nlohmann/json_fwd.hpp>
 #include <shark/scene_query.hpp>
 #include <shark/tools/authoring_protocol.hpp>
 
@@ -12,6 +13,12 @@
 #include <string_view>
 
 namespace shark::editor {
+
+// For methods whose only successful outcome is a complete result. Panels
+// with retained nested failures must inspect the original reply instead.
+// Only an explicit owner rejection proves that a write had no effect.
+[[nodiscard]] Result<nlohmann::json> checked_result(const tools::AuthoringProtocolReply& reply,
+                                                    bool* rejected_before_effect = nullptr);
 
 struct ProjectState {
     bool open{false};

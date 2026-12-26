@@ -91,6 +91,7 @@ TERMINAL_SURFACES = {
     'terminal.protocol.discover', 'terminal.schema.components', 'terminal.project.open',
     'terminal.project.status', 'terminal.project.close', 'terminal.scene.query',
     'terminal.scene.inspect', 'terminal.scene.continue',
+    'terminal.wayfarer.read', 'terminal.wayfarer.validate', 'terminal.wayfarer.write',
     'terminal.scene.cell.prepare', 'terminal.scene.cell.export', 'terminal.cell.inspect',
 }
 TERMINAL_EDITING_SURFACES = {

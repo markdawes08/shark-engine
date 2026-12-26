@@ -1,5 +1,6 @@
 #include "shark/tools/project_files.hpp"
 
+#include "authoring_wayfarer.hpp"
 #include "project_files_native.hpp"
 #include "shark/tools/asset_import.hpp"
 #include "utf8.hpp"
@@ -385,6 +386,31 @@ Result<FileCommit> ProjectFiles::write_development_cache(std::string bytes,
         return FileCommit{std::move(revision), durability};
     });
 }
+Result<std::optional<FileRevision>> ProjectFiles::read_wayfarer() {
+    return boundary<std::optional<FileRevision>>(
+        "wayfarer.read", [&]() -> std::optional<FileRevision> {
+            impl_->check_owner();
+            const auto path = checked(ProjectPath::parse(AuthoringWayfarer::filename));
+            if (!checked(impl_->native->exists(path)))
+                return {};
+            return make_revision(
+                path, checked(impl_->native->read(path, AuthoringWayfarer::maximum_bytes)));
+        });
+}
+
+Result<FileCommit> ProjectFiles::write_wayfarer(std::string bytes,
+                                                std::optional<FileRevision> expected) {
+    return boundary<FileCommit>("wayfarer.write", [&] {
+        impl_->check_owner();
+        const auto path = checked(ProjectPath::parse(AuthoringWayfarer::filename));
+        const auto prior = expected_bytes(path, expected);
+        auto revision = make_revision(path, std::move(bytes));
+        const auto durability = checked(impl_->native->replace(path, revision.data_->bytes, prior,
+                                                               AuthoringWayfarer::maximum_bytes));
+        return FileCommit{std::move(revision), durability};
+    });
+}
+
 std::string_view ProjectFiles::revision_bytes(const FileRevision& revision) const {
     impl_->check_owner();
     if (!revision.data_ || revision.data_->root != impl_->root.native_path()) {

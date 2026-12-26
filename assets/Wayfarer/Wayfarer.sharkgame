@@ -1,0 +1,40 @@
+{
+  "format": "shark.wayfarer",
+  "items": [
+    {
+      "id": "70000000-0000-4000-8000-000000000001",
+      "name": "Trail ration",
+      "power": 0,
+      "slot": "none",
+      "stack_limit": 10
+    },
+    {
+      "id": "70000000-0000-4000-8000-000000000002",
+      "name": "Iron axe",
+      "power": 6,
+      "slot": "weapon",
+      "stack_limit": 1
+    },
+    {
+      "id": "70000000-0000-4000-8000-000000000003",
+      "name": "Snowhide coat",
+      "power": 3,
+      "slot": "armor",
+      "stack_limit": 1
+    }
+  ],
+  "project_id": "71000000-0000-4000-8000-000000000001",
+  "quests": [
+    {
+      "count": 1,
+      "giver": "71000000-0000-4000-8000-000000000005",
+      "id": "70000000-0000-4000-8000-000000000004",
+      "name": "Clear the snow pass",
+      "reward_count": 2,
+      "reward_item": "70000000-0000-4000-8000-000000000001",
+      "target": "71000000-0000-4000-8000-000000000006"
+    }
+  ],
+  "scene_id": "71000000-0000-4000-8000-000000000003",
+  "schema_version": 1
+}

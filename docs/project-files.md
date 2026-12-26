@@ -7,6 +7,11 @@ over the existing [source codec](source-documents.md) and
 Core, Runtime and Server never load these documents. Follow the
 [persistence checkpoints](roadmap/persistence-plan.md) for qualification status.
 
+[Wayfarer](wayfarer-catalog.md) uses the same owner for one bounded file
+at `Wayfarer.sharkgame`. Its private reader and writer retain the exact
+source revision and check project and scene path conflicts through the
+protocol. There is no caller-selected catalog path.
+
 ## Root ownership and paths
 
 Open an existing native project directory. Its canonical location and native

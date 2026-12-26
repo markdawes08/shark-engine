@@ -1,5 +1,10 @@
 # Terminal authoring protocol
 
+[Wayfarer](wayfarer-catalog.md) adds `wayfarer.read`, `wayfarer.validate` and
+`wayfarer.write` on an open project. Use the latest catalog revision from
+the same session, save the scene first and stop play before writing. These
+commands only affect local reference game content.
+
 [Offline audio](audio-play.md) adds the `audio` observation to `scene.physics`
 start, status and sequenced receipts. Supply current client imports for all
 referenced clips. Status and request replay never advance the mixer.
@@ -222,6 +227,9 @@ Query the actual host rather than assuming a method count or device capability:
 | `text.read` | `path` | Script text and opaque content-revision token |
 | `text.write` | `path`, `text`, `expected_revision` token or null | Publication and replacement content-revision token |
 | `text.release` | `revision` token | `{ "released": true }` after releasing a retained text observation |
+| [`wayfarer.read`](wayfarer-catalog.md) | `{}` | Catalog, NPC choices, path and source token or null |
+| `wayfarer.validate` | Complete `catalog` | `{ "valid": true }` for the current scene |
+| `wayfarer.write` | Complete `catalog` and `expected_revision` token or null | Path, fresh source token and publication receipt |
 | `asset.importers` | `{}` | `{importers:[...]}` with actual native descriptors and settings schemas |
 | `asset.metadata.read` | `path` | `{path,metadata,revision}` with the complete native metadata envelope and opaque file token |
 | `asset.metadata.write` | `path`, `metadata`, `expected_revision` token or null | `{path,revision,publication}` |

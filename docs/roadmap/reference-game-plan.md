@@ -1,0 +1,25 @@
+# M07. Wayfarer
+
+Build one small MMORPG loop on the existing session, gameplay, region,
+persistence and presentation services. Follow [the M07 gate](mmorpg-plan.md#m07---small-mmorpg-reference-gameplay-and-ui)
+and [ADR 0090](../architecture/0090-wayfarer-catalog.md). Each new authoring
+operation must be available through both the Editor and the public terminal
+service. Keep player input separate from those development commands.
+
+| Step | What it delivers |
+| --- | --- |
+| [M07a](../handoffs/M07a-wayfarer-catalog.md) | The [Snow Pass project](../wayfarer-catalog.md), item and quest definitions, shared validation, save and reopen. Native interaction is deferred under BL-M07A-UI-01. |
+| M07b | Character selection and world entry. List only the authenticated account's characters, admit the selected character through the existing owner and reconnect without a second writer or a life reset. Expose connection and recovery state to the client. |
+| M07c | Durable item ownership, bounded slots, stacking, split and merge. Check capacity, stale versions, retries and full bags. |
+| M07d | Equip and unequip owned gear. Derive server modifiers and replicate visual choices through the character appearance owner. |
+| M07e | Use committed combat outcomes for quest progress and loot. Deliver a reward once across retries and disconnects. Preserve death and respawn rules. |
+| M07f | Two-player trade with offer revisions, both confirmations and one atomic exchange. Resolve disconnects and uncertain outcomes from the original transaction. |
+| M07g | Party membership, visibility during handoff and bounded authenticated chat with flood handling. |
+| M07h | Connected HUD for health, targets, actions, quest progress and recovery. Distinguish prediction, pending commands and confirmed results. Keep the world running while UI owns input. |
+| M07i | Inventory, equipment, trade, party and chat controls. Show durable results, rejection and recovery, with keyboard and text focus. |
+| M07j | Two distinct authenticated local clients complete the loop across an internal boundary with trade in flight, party visibility and correct logout and reconnect. Exercise concurrent rewards and trades, ownership failures, full inventory, disconnects and chat limits. |
+
+Full REQ-M07 remains NOT_RUN. Keep manual UI and listening checks paused
+until the user resumes them. Record outstanding interaction in the
+[backlog](../backlog.md#deferred-items) and use the [testing policy](../testing-policy.md)
+for focused automated checks. M09 owns wider MMOWorld qualification.

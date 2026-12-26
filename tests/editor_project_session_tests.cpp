@@ -1,4 +1,5 @@
 #include "../editor/project_session.hpp"
+#include "../editor/wayfarer_panel.hpp"
 
 #include <shark/tools/project_files.hpp>
 
@@ -88,7 +89,7 @@ void write(const fs::path& path, std::string_view bytes) {
 
 class Fixture final {
   public:
-    Fixture() {
+    explicit Fixture(bool two_npcs = false) {
         tree = fs::temp_directory_path() /
                ("shark-editor-session-" + take(generate_stable_id()).to_string());
         REQUIRE(fs::create_directory(tree));
@@ -107,6 +108,9 @@ class Fixture final {
             project.startup_scene,
             {},
             {{AuthoredEntityId{take(StableId::parse(entity_id))}, {}, {"Original"}, {}, "{}"}}};
+        if (two_npcs)
+            scene.entities.push_back(
+                {AuthoredEntityId{take(generate_stable_id())}, {}, {"Wolf"}, {}, "{}"});
         static_cast<void>(take(files->write_scene(project, scene, std::nullopt)));
         static_cast<void>(take(files->write_project(
             take(ProjectPath::parse("Project.sharkproject")), project, std::nullopt)));
@@ -124,6 +128,67 @@ class Fixture final {
     }
 };
 } // namespace
+
+TEST_CASE("Wayfarer validates saved scene references and reconciles a lost receipt", "[wayfarer]") {
+    Fixture fixture{true};
+    auto editor = take(ProjectSession::create(fixture.root, "Project.sharkproject"));
+    auto lose_reply = true;
+    WayfarerPanel panel{
+        *editor,
+        [&](ProjectSession& session, std::string_view method,
+            std::string_view params) -> Result<AuthoringProtocolReply> {
+            auto result = session.request(method, params);
+            if (method == "wayfarer.write" && result && !result.value().failed &&
+                std::exchange(lose_reply, false))
+                return Error{ErrorCode::io_failure, "Lost receipt", {.operation = "fixture.write"}};
+            return result;
+        }};
+    REQUIRE(panel.load());
+    CHECK_FALSE(panel.has_changes());
+    REQUIRE(panel.add_item());
+    REQUIRE(panel.add_quest());
+    REQUIRE(panel.validate());
+    const auto path = fixture.root / "Wayfarer.sharkgame";
+    panel.draft()["items"][0]["power"] = 5;
+    rejected(panel.write(), ErrorCode::invalid_configuration);
+    CHECK_FALSE(panel.uncertain());
+    CHECK_FALSE(fs::exists(path));
+    panel.draft()["items"][0]["slot"] = "weapon";
+    rename(*editor, "Scout");
+    rejected(panel.write(), ErrorCode::conflict);
+    REQUIRE(editor->save(editor->state().revision));
+    const auto scene = read(fixture.scene_path());
+    rejected(panel.write(), ErrorCode::io_failure);
+    REQUIRE(panel.uncertain());
+    rejected(panel.write(), ErrorCode::conflict);
+    rejected(panel.load(), ErrorCode::conflict);
+    const auto saved = read(path);
+    auto external = Json::parse(saved);
+    external["items"][0]["name"] = "From elsewhere";
+    write(path, external.dump());
+    rejected(panel.reconcile(), ErrorCode::conflict);
+    CHECK(panel.uncertain());
+    write(path, saved);
+    REQUIRE(panel.reconcile());
+    CHECK_FALSE(panel.has_changes());
+    CHECK(panel.catalog() == Json::parse(saved));
+    panel.draft()["items"][0]["name"] = "Bronze sword";
+    REQUIRE(panel.write());
+    CHECK_FALSE(panel.has_changes());
+    const auto update = read(path);
+    CHECK(Json::parse(update) == panel.catalog());
+    CHECK(read(fixture.scene_path()) == scene);
+    CHECK_FALSE(editor->state().dirty);
+    write(path, update + " ");
+    panel.draft()["quests"][0]["count"] = 3;
+    rejected(panel.write(), ErrorCode::conflict);
+    CHECK(panel.has_changes());
+    CHECK_FALSE(panel.uncertain());
+    CHECK(read(path) == update + " ");
+    REQUIRE(panel.discard());
+    REQUIRE(panel.load());
+    CHECK(panel.catalog() == Json::parse(update));
+}
 
 TEST_CASE("Editor project session retains shared dirty history and releases one writer",
           "[editor-project-session]") {

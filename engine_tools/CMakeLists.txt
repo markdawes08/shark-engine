@@ -6,12 +6,12 @@ add_library(EngineTools STATIC src/build_info.cpp src/source_document.cpp src/pr
     src/audio_asset.cpp src/audio_decode.cpp
     src/scene_runner.cpp src/feature_world.cpp src/gltf_source.cpp src/gltf_image_decoder.cpp
     src/gltf_asset.cpp src/character_presentation.cpp src/prepared_content.cpp src/client_export.cpp
-    src/authoring_protocol.cpp src/authoring_physics.cpp src/authoring_prefabs.cpp src/authoring_world_cells.cpp src/authoring_wire.cpp src/authoring_assets.cpp src/authoring_asset_wire.cpp
+    src/authoring_protocol.cpp src/authoring_wayfarer.cpp src/authoring_physics.cpp src/authoring_prefabs.cpp src/authoring_world_cells.cpp src/authoring_wire.cpp src/authoring_assets.cpp src/authoring_asset_wire.cpp
     src/authoring_run.cpp src/authoring_execution_wire.cpp src/authoring_export.cpp src/export_content_stage.cpp)
 target_include_directories(EngineTools PUBLIC include PRIVATE "${PROJECT_SOURCE_DIR}/engine/core/src")
 # Mixed hosts receive their single matching mixer from EngineClient.
 target_link_libraries(EngineTools PRIVATE "$<$<NOT:$<BOOL:$<TARGET_PROPERTY:SHARK_CLIENT_HOST>>>:EngineAudio>")
-target_link_libraries(EngineTools PUBLIC EngineCore PRIVATE nlohmann_json::nlohmann_json Shark::Cgltf Shark::StbImage SharkAudioCodecs)
+target_link_libraries(EngineTools PUBLIC EngineCore PRIVATE SharkWayfarer nlohmann_json::nlohmann_json Shark::Cgltf Shark::StbImage SharkAudioCodecs)
 shark_configure_target(EngineTools)
 # The private C++ parser allocator aborts on exhaustion before cgltf's unsafe
 # partial-allocation cleanup. Permit unwinding through its C-linkage functions;

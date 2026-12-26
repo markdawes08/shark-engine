@@ -138,6 +138,10 @@ class ProjectFiles final {
 
   private:
     friend class AssetImports;
+    friend class AuthoringWayfarer;
+    [[nodiscard]] Result<std::optional<FileRevision>> read_wayfarer();
+    [[nodiscard]] Result<FileCommit> write_wayfarer(std::string bytes,
+                                                    std::optional<FileRevision> expected);
     [[nodiscard]] Result<FileRevision> read_asset_bytes(const ProjectPath& source);
     [[nodiscard]] Result<std::optional<FileRevision>> read_development_cache();
     [[nodiscard]] Result<FileCommit> write_development_cache(std::string bytes,

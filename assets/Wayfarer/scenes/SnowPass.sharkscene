@@ -1,0 +1,70 @@
+{
+  "entities": [
+    {
+      "components": {
+        "shark.name": {
+          "schema_version": 1,
+          "value": "Warden Mira"
+        },
+        "shark.transform": {
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "schema_version": 1,
+          "translation": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "entity_id": "71000000-0000-4000-8000-000000000005",
+      "extras": {},
+      "parent": null
+    },
+    {
+      "components": {
+        "shark.name": {
+          "schema_version": 1,
+          "value": "Frost wolf"
+        },
+        "shark.transform": {
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "schema_version": 1,
+          "translation": [
+            12.0,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "entity_id": "71000000-0000-4000-8000-000000000006",
+      "extras": {},
+      "parent": null
+    }
+  ],
+  "extras": {},
+  "format": "shark.scene",
+  "project_id": "71000000-0000-4000-8000-000000000001",
+  "scene_id": "71000000-0000-4000-8000-000000000003",
+  "schema_version": 1,
+  "world_origin": null
+}

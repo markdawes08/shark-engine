@@ -1,0 +1,15 @@
+{
+  "extras": {},
+  "format": "shark.project",
+  "name": "Wayfarer",
+  "project_id": "71000000-0000-4000-8000-000000000001",
+  "scenes": [
+    {
+      "path": "scenes/SnowPass.sharkscene",
+      "scene_id": "71000000-0000-4000-8000-000000000003"
+    }
+  ],
+  "schema_version": 1,
+  "startup_scene": "71000000-0000-4000-8000-000000000003",
+  "world_id": "71000000-0000-4000-8000-000000000002"
+}

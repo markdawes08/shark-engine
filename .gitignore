@@ -50,7 +50,7 @@
 # Storage inventories, cleanup receipts and verified evidence archives also stay in out/.
 # Keep tools/archive_evidence.py and its tests eligible for versioning.
 # Keep independently authored database fixtures and storage documentation eligible for versioning.
-# Authored .sharkproject/.sharkscene fixtures and format documentation stay versioned.
+# Authored .sharkproject/.sharkscene/.sharkgame fixtures and format documentation stay versioned.
 /build/
 /out/
 /dist/

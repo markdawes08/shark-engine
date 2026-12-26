@@ -1,0 +1,5 @@
+add_library(SharkWayfarer STATIC src/catalog.cpp)
+target_include_directories(SharkWayfarer PUBLIC include)
+target_link_libraries(SharkWayfarer PUBLIC EngineCore)
+shark_configure_target(SharkWayfarer)
+shark_classify_target(SharkWayfarer reference)

@@ -7,6 +7,7 @@
 #include "authoring_physics.hpp"
 #include "authoring_prefabs.hpp"
 #include "authoring_run.hpp"
+#include "authoring_wayfarer.hpp"
 #include "authoring_wire.hpp"
 #include "authoring_world_cells.hpp"
 #include "export_content_stage.hpp"
@@ -228,7 +229,9 @@ Json discovery(bool export_available, bool capture_available, bool characters) {
          {"else", {{"not", {{"required", {"parent_id"}}}}}}}};
     Json methods = Json::array();
     const auto add = [&](std::string name, Json parameters, Json result, Json example) {
-        const bool requires_open_project = name.starts_with("scene.") || name.starts_with("text.");
+        const bool requires_open_project = name.starts_with("scene.") ||
+                                           name.starts_with("text.") ||
+                                           name.starts_with("wayfarer.");
         const bool requires_project_root = name == "project.open" || name == "project.create";
         Json request{{"jsonrpc", "2.0"},
                      {"protocol_version", authoring_protocol_version},
@@ -382,6 +385,35 @@ Json discovery(bool export_available, bool capture_available, bool characters) {
     add("text.release", object_schema({{"revision", id_schema()}}, {"revision"}),
         object_schema({{"released", {{"const", true}}}}, {"released"}),
         {{"revision", "00000000-0000-4000-8000-000000000008"}});
+    const auto catalog = AuthoringWayfarer::schema(id_schema());
+    const Json game_path{{"const", AuthoringWayfarer::filename}};
+    const Json game_token{{"oneOf", {id_schema(), Json{{"type", "null"}}}}};
+    const Json example_game{{"format", "shark.wayfarer"},
+                            {"schema_version", 1},
+                            {"project_id", "70000000-0000-4000-8000-000000000001"},
+                            {"scene_id", "70000000-0000-4000-8000-000000000003"},
+                            {"items", Json::array()},
+                            {"quests", Json::array()}};
+    const auto npc =
+        object_schema({{"id", id_schema()}, {"name", {{"type", "string"}}}}, {"id", "name"});
+    add("wayfarer.read", empty,
+        object_schema(
+            {{"path", game_path},
+             {"revision", game_token},
+             {"catalog", catalog},
+             {"npcs",
+              {{"type", "array"}, {"maxItems", AuthoringWayfarer::maximum_npcs}, {"items", npc}}}},
+            {"path", "revision", "catalog", "npcs"}),
+        Json::object());
+    add("wayfarer.validate", object_schema({{"catalog", catalog}}, {"catalog"}),
+        object_schema({{"valid", {{"const", true}}}}, {"valid"}), {{"catalog", example_game}});
+    add("wayfarer.write",
+        object_schema({{"catalog", catalog}, {"expected_revision", game_token}},
+                      {"catalog", "expected_revision"}),
+        object_schema(
+            {{"path", game_path}, {"revision", id_schema()}, {"publication", publication}},
+            {"path", "revision", "publication"}),
+        {{"catalog", example_game}, {"expected_revision", nullptr}});
     methods.push_back(AuthoringPhysics::method_schema());
     for (auto& method : AuthoringPrefabs::methods())
         methods.push_back(std::move(method));
@@ -419,6 +451,7 @@ Json discovery(bool export_available, bool capture_available, bool characters) {
               {"script_preview", true},
               {"prefabs", true},
               {"world_cells", true},
+              {"wayfarer", true},
               {"standalone_export", export_available}}},
             {"methods", std::move(methods)},
             {"components", components}};
@@ -485,6 +518,7 @@ struct Session {
     std::unique_ptr<AuthoringAssets> assets{};
     std::unique_ptr<AuthoringPrefabs> prefabs{};
     std::unique_ptr<AuthoringPhysics> physics{};
+    AuthoringWayfarer wayfarer{};
 };
 
 Json status(const Session* session) {
@@ -533,6 +567,7 @@ struct Dispatch {
     bool failed{false};
     std::optional<AuthoringAssetReply> assets{};
     std::optional<AuthoringPrefabReply> prefabs{};
+    std::optional<AuthoringWayfarer> wayfarer{};
 };
 
 } // namespace
@@ -620,14 +655,14 @@ struct AuthoringProtocol::Impl {
                  current.path.text());
     }
 
-    void check_text_path(const Session& current, const ProjectPath& path) {
+    void check_content_path(const Session& current, const ProjectPath& path) {
         if (overlaps(path, current.path))
-            fail(-32000, ErrorCode::conflict, "Text access overlaps an owned project source path",
+            fail(-32000, ErrorCode::conflict, "Content path overlaps an owned project source path",
                  path.text());
         for (const auto& scene : current.project.scenes) {
             if (overlaps(path, scene.path))
-                fail(-32000, ErrorCode::conflict, "Text access overlaps an owned scene source path",
-                     path.text());
+                fail(-32000, ErrorCode::conflict,
+                     "Content path overlaps an owned scene source path", path.text());
         }
     }
 
@@ -689,7 +724,7 @@ struct AuthoringProtocol::Impl {
                     std::size_t total = 0;
                     for (const auto& value : paths) {
                         auto path = take(ProjectPath::parse(value));
-                        check_text_path(current, path);
+                        check_content_path(current, path);
                         auto source = take(current.files->read_text(path));
                         if (source.text.size() > script_runtime_maximum_total_source_bytes - total)
                             fail(-32000, ErrorCode::invalid_argument,
@@ -706,7 +741,7 @@ struct AuthoringProtocol::Impl {
             const auto validate_scripts = [&]() -> Result<void> {
                 try {
                     for (const auto& [path, revision] : script_revisions) {
-                        check_text_path(current, path);
+                        check_content_path(current, path);
                         auto observed = take(current.files->read_text(path));
                         if (observed.revision != revision)
                             fail(-32000, ErrorCode::conflict,
@@ -737,12 +772,54 @@ struct AuthoringProtocol::Impl {
             return result;
         }
         if ((method == "scene.mutate" || method == "scene.preview" || method == "scene.reload" ||
-             method == "text.write" || method == "prefab.write" || method == "prefab.prepare" ||
-             method == "prefab.instantiate" || method == "asset.metadata.write" ||
-             method == "scene.cell.export") &&
+             method == "text.write" || method == "wayfarer.write" || method == "prefab.write" ||
+             method == "prefab.prepare" || method == "prefab.instantiate" ||
+             method == "asset.metadata.write" || method == "scene.cell.export") &&
             session && session->physics && session->physics->active())
             fail(-32000, ErrorCode::conflict,
                  "Stop offline play before changing project content or reloading source");
+        if (method == "wayfarer.read" || method == "wayfarer.validate" ||
+            method == "wayfarer.write") {
+            auto& current = require_session();
+            const bool writing = method == "wayfarer.write";
+            if (method == "wayfarer.read")
+                empty_parameters(parameters);
+            else if (!parameters.contains("catalog") || parameters.size() != (writing ? 2u : 1u) ||
+                     (writing && !parameters.contains("expected_revision")))
+                fail(-32602, ErrorCode::invalid_argument,
+                     "Expected a catalog and, for write, its revision", "/params");
+            check_content_path(current, take(ProjectPath::parse(AuthoringWayfarer::filename)));
+            if (writing)
+                check_source_files(current);
+            else
+                check_project_file(current);
+            const auto captured = take(current.owner->capture());
+            Dispatch reply;
+            if (method == "wayfarer.read") {
+                reply.wayfarer = current.wayfarer;
+                reply.result = take(reply.wayfarer->read(*current.files, captured.scene));
+                return reply;
+            }
+            const auto& catalog = parameters.at("catalog");
+            if (auto valid = AuthoringWayfarer::validate(catalog, captured.scene); !valid)
+                throw ProtocolFailure{-32602, valid.error()};
+            if (!writing)
+                return {Json{{"valid", true}}};
+            if (captured.dirty)
+                fail(-32000, ErrorCode::conflict,
+                     "Save the active scene before writing the Wayfarer catalog");
+            std::optional<std::string> expected;
+            if (!parameters.at("expected_revision").is_null())
+                expected = parameter_id(parameters, "expected_revision").to_string();
+            reply.wayfarer = current.wayfarer;
+            const auto saved =
+                take(reply.wayfarer->write(*current.files, catalog, std::move(expected)));
+            outcome_may_have_changed = true;
+            reply.result = Json{{"path", AuthoringWayfarer::filename},
+                                {"revision", reply.wayfarer->token()},
+                                {"publication", publication_json(saved)}};
+            return reply;
+        }
         if (method == "cell.inspect") {
             if (!fields(parameters, {"path"}) || !parameters.contains("path") ||
                 !text(parameters.at("path"), 4096))
@@ -1158,7 +1235,7 @@ struct AuthoringProtocol::Impl {
             auto path = parameter_path(parameters, "path");
             auto& current = require_session();
             check_project_file(current);
-            check_text_path(current, path);
+            check_content_path(current, path);
             if (current.text_revisions.size() >= maximum_text_revisions)
                 fail(-32000, ErrorCode::conflict,
                      "Text revision limit reached; release an unused token or reuse a retained "
@@ -1205,7 +1282,7 @@ struct AuthoringProtocol::Impl {
                      "/params/text");
             auto& current = require_session();
             check_project_file(current);
-            check_text_path(current, path);
+            check_content_path(current, path);
             std::optional<std::string> consumed;
             std::optional<FileRevision> expected;
             if (!parameters.at("expected_revision").is_null()) {
@@ -1295,7 +1372,7 @@ struct AuthoringProtocol::Impl {
     }
 
     Result<AuthoringProtocolReply> failure(int code, Error error, const Json& id, bool notification,
-                                           bool play_request = false) const {
+                                           bool report_outcome = false) const {
         if (notification)
             return AuthoringProtocolReply{{}, true};
         if (error.context.operation.empty())
@@ -1310,7 +1387,7 @@ struct AuthoringProtocol::Impl {
                     {"entity_id", error.context.entity_id},
                     {"asset_id", error.context.asset_id}}},
                   {"protocol_version", authoring_protocol_version}};
-        if (play_request)
+        if (report_outcome)
             data["outcome_may_have_changed"] = outcome_may_have_changed;
         if (code == -32001)
             data["supported_versions"] = Json::array({authoring_protocol_version});
@@ -1336,7 +1413,7 @@ struct AuthoringProtocol::Impl {
     Result<AuthoringProtocolReply> handle(std::string_view request) {
         Json id = nullptr;
         bool notification = false;
-        bool play_request = false;
+        bool report_outcome = false;
         outcome_may_have_changed = false;
         try {
             if (request.size() > authoring_protocol_maximum_request_bytes)
@@ -1365,7 +1442,7 @@ struct AuthoringProtocol::Impl {
                 fail(-32602, ErrorCode::invalid_argument, "Method params must be an object",
                      "/params");
             const auto& method = envelope.at("method").get_ref<const std::string&>();
-            play_request = method == "scene.physics";
+            report_outcome = method == "scene.physics" || method == "wayfarer.write";
             auto prepared = dispatch(method, parameters);
             Json response{{"jsonrpc", "2.0"},
                           {"protocol_version", authoring_protocol_version},
@@ -1404,6 +1481,8 @@ struct AuthoringProtocol::Impl {
                     outcome_may_have_changed = true;
                 require_session().assets->admit(*prepared.assets);
             }
+            if (prepared.wayfarer && (!notification || method == "wayfarer.write"))
+                require_session().wayfarer = std::move(*prepared.wayfarer);
             if (prepared.prefabs)
                 require_session().prefabs->admit(*prepared.prefabs);
             if (prepared.opening)
@@ -1414,13 +1493,13 @@ struct AuthoringProtocol::Impl {
                                           prepared.failed};
         } catch (ProtocolFailure& rejected) {
             return failure(rejected.code, std::move(rejected.error), id, notification,
-                           play_request);
+                           report_outcome);
         } catch (AuthoringAssetFailure& rejected) {
             return failure(rejected.code, std::move(rejected.error), id, notification,
-                           play_request);
+                           report_outcome);
         } catch (AuthoringPrefabFailure& rejected) {
             return failure(rejected.code, std::move(rejected.error), id, notification,
-                           play_request);
+                           report_outcome);
         } catch (...) {
             if (outcome_may_have_changed)
                 return failure(-32603,
@@ -1428,7 +1507,7 @@ struct AuthoringProtocol::Impl {
                                 "Reply preparation failed after operation dispatch; inspect state "
                                 "and retained outcomes before retrying",
                                 {.operation = "authoring.protocol.reconcile"}},
-                               id, notification, play_request);
+                               id, notification, report_outcome);
             throw;
         }
     }

@@ -54,13 +54,21 @@ native interactive checks to [BL-20D-UI-01](docs/backlog.md#deferred-items) and
 authorized 20e; unperformed checks remain NOT_RUN and full REQ-20 stays NOT_RUN.
 Preserve prior evidence and failures.
 
-**Current handoff: [24g, FeatureWorld audio](docs/handoffs/24g-audio-acceptance.md).**
+**Current handoff: [M07a, Wayfarer catalog](docs/handoffs/M07a-wayfarer-catalog.md).**
+Follow the [reference game plan](docs/roadmap/reference-game-plan.md),
+[ADR 0090](docs/architecture/0090-wayfarer-catalog.md) and
+[catalog contract](docs/wayfarer-catalog.md). Keep game rules in SharkWayfarer
+and source I/O in Tools. Preserve project and scene identity, exact file revisions
+and atomic item/quest validation. Authoring never grants player or server authority.
+M07b adds character selection, authenticated world entry and reconnect.
+Manual UI and audible checks remain paused.
+
+The [24g handoff](docs/handoffs/24g-audio-acceptance.md) remains applicable.
 Follow [audio acceptance](docs/audio-acceptance.md). Keep the four-entity
 baseline stable. Copy the companion beacon project into scratch before import.
 Compare real mixed blocks and keep the terminal example silent. The 24f
 listening failure remains open. Full REQ-24 stays NOT_RUN for paused audible
-and native UI checks. Next in manifest order is M07, reference MMORPG gameplay
-and UI.
+and native UI checks.
 
 The [24f handoff](docs/handoffs/24f-audio-output.md) remains applicable.
 Follow [Windows output](docs/audio-output.md) and [ADR 0089](docs/architecture/0089-audio-output.md).
@@ -732,7 +740,8 @@ allocation boundary.
 | --- | --- |
 | EngineCore | Shared scene/math/timing/networking and CPU contracts; no presentation/authoring dependencies |
 | EngineClient / Engine | Client presentation; Engine is the client composition interface |
-| EngineTools | CPU authoring/imports using Core, independently buildable without Client/Editor |
+| SharkWayfarer | Reference game definitions using only Core, with file access and JSON kept in EngineTools |
+| EngineTools | CPU authoring and imports using Core, with private Wayfarer validation, independently buildable without Client or Editor |
 | Editor | Tools and Client; adapters use shared authoring services |
 | Runtime | Engine only; no Editor, Tools, ImGui/ImGuizmo, source parsers/decoders or offline shader compiler |
 | EngineStorage / Server | Private SQLite belongs only to server Storage; Server uses Core/Storage without GPU/display/audio/authoring SDKs |

@@ -67,10 +67,16 @@ Error decode_error(const Json& envelope) {
     return result;
 }
 
-Json result_value(const tools::AuthoringProtocolReply& reply) {
+Json result_value(const tools::AuthoringProtocolReply& reply,
+                  bool* rejected_before_effect = nullptr) {
     const auto document = Json::parse(reply.json);
-    if (document.contains("error"))
-        throw Failure{decode_error(document.at("error"))};
+    if (document.contains("error")) {
+        const auto& error = document.at("error");
+        auto decoded = decode_error(error);
+        if (rejected_before_effect)
+            *rejected_before_effect = !error.at("data").value("outcome_may_have_changed", true);
+        throw Failure{std::move(decoded)};
+    }
     if (reply.failed)
         fail(ErrorCode::execution_failed,
              "Authoring returned a rejected nested result; inspect its retained outcome");
@@ -127,6 +133,13 @@ SaveReceipt decode_save(const Json& value) {
     return result;
 }
 } // namespace
+
+Result<nlohmann::json> checked_result(const tools::AuthoringProtocolReply& reply,
+                                      bool* rejected_before_effect) {
+    if (rejected_before_effect)
+        *rejected_before_effect = false;
+    return boundary<Json>([&] { return result_value(reply, rejected_before_effect); });
+}
 
 struct ProjectSession::Impl {
     const std::thread::id thread{std::this_thread::get_id()};

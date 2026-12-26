@@ -8,6 +8,11 @@ evidence effort; historical full-profile counts are not recurring run lists.
 
 ## Current state
 
+[M07a](../handoffs/M07a-wayfarer-catalog.md) adds [Wayfarer item and quest authoring](../wayfarer-catalog.md)
+through the Editor and SharkAuthor. The sample project has two named scene
+entities, three items and a quest. Full REQ-M07 remains NOT_RUN pending the
+[remaining checkpoints](../roadmap/reference-game-plan.md).
+
 [24a](../handoffs/24a-audio-clips.md) adds client [WAV and Ogg Vorbis import](../audio-clips.md)
 and device-free PCM reads. [24b](../handoffs/24b-offline-audio-mixer.md)
 adds [offline mixing](../audio-mixer.md), bounded command delivery and voice

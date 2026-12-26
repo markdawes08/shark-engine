@@ -250,9 +250,8 @@ class Shell {
             if (ImGui::BeginPopupModal("Unapplied authoring drafts", nullptr,
                                        ImGuiWindowFlags_AlwaysAutoResize)) {
                 ImGui::TextWrapped(
-                    "Inspector, asset metadata or script drafts contain unapplied edits. "
-                    "Scene Save does not apply these drafts. Keep editing to apply "
-                    "the inspector or explicitly write metadata or script source.");
+                    "Scene Save leaves workspace drafts unapplied. Keep editing to apply "
+                    "or write them. Discarding a draft cannot undo a file already written.");
                 if (ImGui::Button("Keep editing")) {
                     pending_draft_close_ = false;
                     exit_after_close_ = false;

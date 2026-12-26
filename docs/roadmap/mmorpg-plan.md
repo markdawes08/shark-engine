@@ -439,7 +439,8 @@ that hides gameplay-relevant entities. Original static assets remain supported.
 
 ### M07 - Small MMORPG reference gameplay and UI
 
-After 23/24 and M03-M06. Build a small game module/data set: character selection,
+Follow the [Wayfarer checkpoints](reference-game-plan.md) after 23/24 and M03-M06.
+Build a small game module and data set covering character selection,
 equipment/inventory, a combat/loot/quest loop, death/respawn, atomic two-player
 trade, party and bounded authenticated chat. Add HUD/input focus for health,
 targeting, actions, confirmed inventory and connection/recovery status. EngineCore

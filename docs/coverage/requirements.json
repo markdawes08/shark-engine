@@ -1,6 +1,6 @@
 {
   "schema_version": 3,
-  "current_assignment": "M06",
+  "current_assignment": "M07",
   "qualification_profile": "current-machine",
   "scope_document": "docs/architecture/0010-current-machine-scope.md",
   "product_profile": "seamless-open-world-mmorpg",
@@ -888,7 +888,7 @@
       "planned_fixture": "MMOWorld/QuestTradePartyLoop, ConcurrentTradeDisconnect, CharacterReconnectUI and BoundedChat fixtures.",
       "verification": {
         "status": "NOT_RUN",
-        "reason": "Planning amendment only; MMORPG implementation and qualification belong to M07. No server/network/persistence/streaming/load result is claimed."
+        "reason": "M07a supplies Wayfarer item and quest authoring. Character entry, authoritative gameplay, persistence, social features, client UI and connected two-player acceptance remain open. Native authoring interaction is deferred under BL-M07A-UI-01."
       }
     },
     {
@@ -1012,6 +1012,17 @@
   ],
   "implemented_surface": {
     "features": [
+      {
+        "id": "wayfarer.catalog",
+        "name": "Wayfarer item, gear and quest definitions",
+        "requirement_ids": ["REQ-M07", "REQ-CROSS-HUMAN-AGENT"],
+        "test_ids": ["shark.editor.wayfarer", "shark.tools.authoring-protocol-process", "shark.boundary"],
+        "test_sources": ["tests/editor_project_session_tests.cpp", "tools/tests/test_authoring_protocol_process.py", "cmake/CheckRuntimeBoundary.cmake"],
+        "fixtures": ["games/wayfarer/src/catalog.cpp", "examples/wayfarer.py", "assets/Wayfarer/Wayfarer.sharkproject", "assets/Wayfarer/scenes/SnowPass.sharkscene", "assets/Wayfarer/Wayfarer.sharkgame", "docs/wayfarer-catalog.md"],
+        "fixture_reason": "The public example creates a named giver, target, gear, one stackable item and one quest. The Editor model and protocol use the same retained owner.",
+        "external_fixture_reason": "Game data and project file conflicts need a separate reference project and real temporary files outside the generic FeatureWorld scene.",
+        "featureworld_cases": []
+      },
       {
         "id": "audio.featureworld",
         "name": "FeatureWorld spatial and script-driven audio across play sessions and export",
@@ -4382,6 +4393,39 @@
         "fixtures": ["docs/character-authoring.md", "tests/fixtures/gltf_character/rig.gltf", "tests/fixtures/gltf_character/rig.bin", "editor/asset_widget.cpp"],
         "fixture_reason": "Public discovery and a fresh terminal process inspect the same saved rig, clip phase, attachment and LOD through retained imports. The Editor adapter exercises typed preparation, ownable pose data and stale dependency rejection.",
         "external_fixture_reason": "The asset inventory, cache and exact metadata revisions need real project files and process owners. They do not mutate a FeatureWorld Scene.",
+        "featureworld_cases": []
+      },
+      {
+        "id": "terminal.wayfarer.read",
+        "name": "SharkAuthor JSON-RPC wayfarer.read",
+        "requirement_ids": ["REQ-M07", "REQ-15", "REQ-16"],
+        "test_ids": ["shark.tools.authoring-protocol-process", "shark.editor.wayfarer"],
+        "test_sources": ["tools/tests/test_authoring_protocol_process.py", "tests/editor_project_session_tests.cpp"],
+        "fixtures": ["engine_tools/src/authoring_wayfarer.cpp", "editor/wayfarer_panel.cpp", "examples/wayfarer.py", "docs/wayfarer-catalog.md"],
+        "fixture_reason": "Inspect the scene NPC choices, reopen authored content and repair stale NPC references.",
+        "external_fixture_reason": "Dedicated project sessions and process pipes exercise the local game file. Native Editor interaction is deferred under BL-M07A-UI-01.",
+        "featureworld_cases": []
+      },
+      {
+        "id": "terminal.wayfarer.validate",
+        "name": "SharkAuthor JSON-RPC wayfarer.validate",
+        "requirement_ids": ["REQ-M07", "REQ-15", "REQ-16"],
+        "test_ids": ["shark.tools.authoring-protocol-process", "shark.editor.wayfarer"],
+        "test_sources": ["tools/tests/test_authoring_protocol_process.py", "tests/editor_project_session_tests.cpp"],
+        "fixtures": ["engine_tools/src/authoring_wayfarer.cpp", "editor/wayfarer_panel.cpp", "examples/wayfarer.py", "docs/wayfarer-catalog.md"],
+        "fixture_reason": "Check strict schema, project and scene identity, equipment, rewards and distinct authored NPCs.",
+        "external_fixture_reason": "Dedicated project sessions and process pipes exercise the local game file. Native Editor interaction is deferred under BL-M07A-UI-01.",
+        "featureworld_cases": []
+      },
+      {
+        "id": "terminal.wayfarer.write",
+        "name": "SharkAuthor JSON-RPC wayfarer.write",
+        "requirement_ids": ["REQ-M07", "REQ-15", "REQ-16"],
+        "test_ids": ["shark.tools.authoring-protocol-process", "shark.editor.wayfarer"],
+        "test_sources": ["tools/tests/test_authoring_protocol_process.py", "tests/editor_project_session_tests.cpp"],
+        "fixtures": ["engine_tools/src/authoring_wayfarer.cpp", "editor/wayfarer_panel.cpp", "examples/wayfarer.py", "docs/wayfarer-catalog.md"],
+        "fixture_reason": "Exercise exact replacements, dirty and play guards, external edits and lost receipt recovery.",
+        "external_fixture_reason": "Dedicated project sessions and process pipes exercise the local game file. Native Editor interaction is deferred under BL-M07A-UI-01.",
         "featureworld_cases": []
       },
       {

@@ -9,6 +9,7 @@
 #include "prefab_panel.hpp"
 #include "scene_panel.hpp"
 #include "script_panel.hpp"
+#include "wayfarer_panel.hpp"
 #include "world_cell_panel.hpp"
 #include <shark/client/action_bindings.hpp>
 #include <shark/client/shader_bundle.hpp>
@@ -72,6 +73,50 @@ bool selectable_literal(const std::string& text, bool selected) {
     ImGui::GetWindowDrawList()->AddText(position, ImGui::GetColorU32(ImGuiCol_Text), text.data(),
                                         text.data() + text.size());
     return clicked;
+}
+
+// Use stable IDs for selection and widget identity. Names can be duplicated,
+// edited in place or contain ImGui label syntax.
+const nlohmann::json* wayfarer_choice(const char* label, nlohmann::json& selection,
+                                      const nlohmann::json& choices) {
+    const auto caption = [](const nlohmann::json& row) {
+        const auto& id = row.at("id").get_ref<const std::string&>();
+        return id.substr(id.size() - 8) + "  " + row.at("name").get_ref<const std::string&>();
+    };
+    const nlohmann::json* selected = nullptr;
+    for (const auto& row : choices) {
+        if (row.at("id") == selection) {
+            selected = &row;
+            break;
+        }
+    }
+    const auto preview = selected ? caption(*selected) : "Missing: " + selection.get<std::string>();
+    if (ImGui::BeginCombo(label, preview.c_str())) {
+        ImGuiListClipper clipper;
+        clipper.Begin(static_cast<int>(choices.size()));
+        while (clipper.Step()) {
+            for (int index = clipper.DisplayStart; index < clipper.DisplayEnd; ++index) {
+                const auto& row = choices.at(static_cast<std::size_t>(index));
+                const auto& id = row.at("id").get_ref<const std::string&>();
+                ImGui::PushID(id.c_str());
+                if (selectable_literal(caption(row), selected == &row)) {
+                    selection = id;
+                    selected = &row;
+                }
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("%s", id.c_str());
+                ImGui::PopID();
+            }
+        }
+        ImGui::EndCombo();
+    }
+    return selected;
+}
+
+void wayfarer_number(const char* label, nlohmann::json& field, int minimum, int maximum) {
+    int number = field.get<int>();
+    if (ImGui::SliderInt(label, &number, minimum, maximum, "%d", ImGuiSliderFlags_AlwaysClamp))
+        field = number;
 }
 } // namespace
 
@@ -210,6 +255,9 @@ struct WorkspacePanel::Impl {
     ScriptPanel script;
     PrefabPanel prefab;
     WorldCellPanel world_cell;
+    WayfarerPanel wayfarer;
+    std::optional<Error> wayfarer_error;
+    nlohmann::json selected_item, selected_quest;
     std::array<char, 4097> cell_path{};
     std::array<char, 21> cell_version{};
     std::array<char, 65> cell_target{};
@@ -267,7 +315,8 @@ struct WorkspacePanel::Impl {
         : session(owner), input_trace(trace), hierarchy(owner), gizmo(hierarchy),
           inspector(hierarchy), inspector_widget(inspector, hierarchy), assets(owner),
           asset_widget(assets, owner), physics(owner), script(owner), prefab(owner),
-          world_cell(owner), vertex(vs), pixel(ps), skin_path(std::move(shader_path)) {
+          world_cell(owner), wayfarer(owner), vertex(vs), pixel(ps),
+          skin_path(std::move(shader_path)) {
         text_buffer(script_path, "scripts/main.lua");
         text_buffer(prefab_path, "assets/object.sharkprefab");
         text_buffer(create_name, "Entity");
@@ -1388,6 +1437,140 @@ struct WorkspacePanel::Impl {
         if (prefab_error)
             error_text(*prefab_error);
     }
+    bool wayfarer_result(Result<void> outcome) {
+        if (!outcome) {
+            wayfarer_error = outcome.error();
+            return false;
+        }
+        wayfarer_error.reset();
+        return true;
+    }
+    void draw_definitions(bool items) {
+        auto& catalog = wayfarer.draft();
+        auto& rows = catalog.at(items ? "items" : "quests");
+        auto& selection = items ? selected_item : selected_quest;
+        ImGui::SeparatorText(items ? "Items" : "Quests");
+        const bool missing = !items && (wayfarer.npcs().size() < 2 || catalog.at("items").empty());
+        ImGui::BeginDisabled(missing || rows.size() >= (items ? 32U : 16U));
+        if (ImGui::Button(items ? "Add item" : "Add quest") &&
+            wayfarer_result(items ? wayfarer.add_item() : wayfarer.add_quest()))
+            selection = rows.back().at("id");
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::TextDisabled("%zu / %d", rows.size(), items ? 32 : 16);
+        if (missing)
+            ImGui::TextWrapped("Add a reward item and two named scene entities. Reload after "
+                               "changing the scene.");
+        if (rows.empty())
+            return;
+        if (std::ranges::none_of(rows, [&](const auto& row) { return row.at("id") == selection; }))
+            selection = rows.front().at("id");
+        wayfarer_choice(items ? "Item" : "Quest", selection, rows);
+        const auto found =
+            std::ranges::find_if(rows, [&](const auto& row) { return row.at("id") == selection; });
+        auto& row = *found;
+        const auto& id = row.at("id").get_ref<const std::string&>();
+        ImGui::PushID(id.c_str());
+        ImGui::TextDisabled("%s", id.c_str());
+        std::array<char, 65> name{};
+        text_buffer(name, row.at("name").get_ref<const std::string&>());
+        if (ImGui::InputText("Name", name.data(), name.size()))
+            row.at("name") = name.data();
+        if (items) {
+            auto& slot = row.at("slot");
+            if (ImGui::BeginCombo("Slot", slot.get_ref<const std::string&>().c_str())) {
+                for (const auto* option : {"none", "weapon", "armor"}) {
+                    if (ImGui::Selectable(option, slot == option)) {
+                        slot = option;
+                        if (slot == "none")
+                            row.at("power") = 0;
+                        else
+                            row.at("stack_limit") = 1;
+                    }
+                }
+                ImGui::EndCombo();
+            }
+            if (slot == "none")
+                wayfarer_number("Stack limit", row.at("stack_limit"), 1, 999);
+            else
+                wayfarer_number("Power", row.at("power"), 0, 100);
+        } else {
+            wayfarer_choice("Giver", row.at("giver"), wayfarer.npcs());
+            wayfarer_choice("Target", row.at("target"), wayfarer.npcs());
+            if (row.at("giver") == row.at("target"))
+                ImGui::TextWrapped("Choose a different target from the quest giver.");
+            wayfarer_number("Defeats", row.at("count"), 1, 100);
+            const auto* reward =
+                wayfarer_choice("Reward", row.at("reward_item"), catalog.at("items"));
+            if (reward) {
+                const int limit = reward->at("stack_limit").get<int>();
+                wayfarer_number("Quantity", row.at("reward_count"), 1, limit);
+                if (row.at("reward_count") > limit && ImGui::Button("Reduce to one stack"))
+                    row.at("reward_count") = limit;
+            }
+        }
+        const bool in_use = items && std::ranges::any_of(catalog.at("quests"), [&](const auto& q) {
+                                return q.at("reward_item") == selection;
+                            });
+        ImGui::BeginDisabled(in_use);
+        if (ImGui::Button(items ? "Remove item" : "Remove quest"))
+            rows.erase(found);
+        ImGui::EndDisabled();
+        if (in_use)
+            ImGui::TextDisabled("Used as a quest reward.");
+        ImGui::PopID();
+    }
+    void draw_wayfarer(bool blocked) {
+        const bool playing = physics.state().active || physics.state().uncertain;
+        ImGui::TextWrapped("Wayfarer.sharkgame is written separately from Scene Save and undo.");
+        if (playing)
+            ImGui::TextDisabled("Stop play before editing the catalog.");
+        else if (session.state().dirty)
+            ImGui::TextDisabled("Save the scene before writing the catalog.");
+        ImGui::BeginDisabled(blocked || playing || !session.state_current());
+        ImGui::BeginDisabled(wayfarer.has_changes());
+        if (ImGui::Button(wayfarer.loaded() ? "Reload catalog" : "Open catalog"))
+            wayfarer_result(wayfarer.load());
+        ImGui::EndDisabled();
+        if (wayfarer.loaded()) {
+            ImGui::SameLine();
+            if (wayfarer.uncertain()) {
+                if (ImGui::Button("Reconcile write"))
+                    wayfarer_result(wayfarer.reconcile());
+            } else {
+                if (ImGui::Button("Validate"))
+                    wayfarer_result(wayfarer.validate());
+                ImGui::SameLine();
+                ImGui::BeginDisabled(!wayfarer.has_changes() || session.state().dirty);
+                if (ImGui::Button("Write catalog"))
+                    wayfarer_result(wayfarer.write());
+                ImGui::EndDisabled();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Discard catalog draft"))
+                wayfarer_result(wayfarer.discard());
+        }
+        if (wayfarer_error)
+            error_text(*wayfarer_error);
+        else if (!wayfarer.notice().empty())
+            ImGui::TextWrapped("Last result: %s", wayfarer.notice().c_str());
+        if (wayfarer.loaded()) {
+            if (wayfarer.uncertain())
+                ImGui::TextWrapped("Write outcome unknown. Discarding cannot undo publication.");
+            else if (wayfarer.has_changes())
+                ImGui::TextDisabled("Unwritten catalog edits");
+            ImGui::BeginDisabled(wayfarer.uncertain());
+            if (ImGui::BeginTable("Catalog", 2, ImGuiTableFlags_BordersInnerV)) {
+                ImGui::TableNextColumn();
+                draw_definitions(true);
+                ImGui::TableNextColumn();
+                draw_definitions(false);
+                ImGui::EndTable();
+            }
+            ImGui::EndDisabled();
+        }
+        ImGui::EndDisabled();
+    }
     Result<std::vector<ActionEvent>> sample_gameplay(const InputSnapshot& input) {
         if (gameplay)
             return gameplay->sample(input);
@@ -1455,8 +1638,8 @@ struct WorkspacePanel::Impl {
         ImGui::BeginDisabled(physics.state().active || physics.state().uncertain || !camera ||
                              !session.state_current() || inspector_widget.has_changes() ||
                              asset_widget.has_changes() || script.has_changes() ||
-                             prefab.has_changes() || gizmo.has_changes() ||
-                             hierarchy.needs_reconciliation());
+                             prefab.has_changes() || wayfarer.has_changes() ||
+                             gizmo.has_changes() || hierarchy.needs_reconciliation());
         if (ImGui::Button("Play")) {
             cancel_gizmo();
             operation(physics.start(camera->id, camera->revision, target.data(), now), true);
@@ -1705,6 +1888,12 @@ void WorkspacePanel::draw(const GraphicsWindowFrame& frame, bool blocked, Monoto
             value.draw_world_cell(blocked);
             ImGui::EndTabItem();
         }
+        if (ImGui::BeginTabItem("Wayfarer")) {
+            ImGui::BeginChild("Wayfarer catalog", {0, 0}, ImGuiChildFlags_Borders);
+            value.draw_wayfarer(blocked);
+            ImGui::EndChild();
+            ImGui::EndTabItem();
+        }
         if (ImGui::BeginTabItem("Console")) {
             value.console.draw(value.session);
             ImGui::EndTabItem();
@@ -1726,7 +1915,7 @@ void WorkspacePanel::cancel_confirmation() noexcept {
 bool WorkspacePanel::has_unapplied_drafts() const noexcept {
     return impl_->gizmo.has_changes() || impl_->inspector_widget.has_changes() ||
            impl_->asset_widget.has_changes() || impl_->script.has_changes() ||
-           impl_->prefab.has_changes();
+           impl_->prefab.has_changes() || impl_->wayfarer.has_changes();
 }
 Result<void> WorkspacePanel::discard_drafts() {
     impl_->cancel_gizmo();
@@ -1737,7 +1926,10 @@ Result<void> WorkspacePanel::discard_drafts() {
     if (!result)
         return result;
     impl_->inspector_widget.discard_draft();
-    return impl_->script.discard();
+    result = impl_->script.discard();
+    if (!result)
+        return result;
+    return impl_->wayfarer.discard();
 }
 const client::SceneViewportRequest* WorkspacePanel::viewport() const noexcept {
     return impl_->image_drawn && impl_->view ? &*impl_->view : nullptr;
